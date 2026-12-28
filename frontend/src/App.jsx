@@ -1100,6 +1100,10 @@ export default function App() {
                 )}
 
                 <div className="form-section-title">04 · Size &amp; quality</div>
+                <Collapse style={{ marginBottom: 12 }} items={[{
+                  key: "defaults",
+                  label: `Pipeline defaults — ${resolution} · ${((Number(videoLength) || 0) / 24).toFixed(1)}s · ${steps} steps${modelType ? ` · ${modelType}` : " · auto model"}`,
+                  children: (
                 <Row gutter={12}>
                   <Col xs={24} md={12}>
                     <Form.Item label="Model type (WanGP id)" tooltip="Official ids from WanGP docs/MODELS.md — type freely or pick.">
@@ -1131,6 +1135,8 @@ export default function App() {
                     </Form.Item>
                   </Col>
                 </Row>
+                  ),
+                }]} />
 
                 <Collapse items={[{
                   key: "adv", label: "Advanced settings (model-specific JSON) & API key",
