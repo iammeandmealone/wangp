@@ -38,6 +38,20 @@ def load_saved() -> dict:
         return {}
 
 
+def _set_llm(*, api_key: str | None = None, base_url: str | None = None,
+             model: str | None = None) -> None:
+    """Set Oris LLM config together with its ANTWAN_LLM_* aliases."""
+    if api_key is not None:
+        config.ORIS_LLM_API_KEY = api_key
+        config.ANTWAN_LLM_API_KEY = api_key
+    if base_url is not None:
+        config.ORIS_LLM_BASE_URL = base_url
+        config.ANTWAN_LLM_BASE_URL = base_url
+    if model is not None:
+        config.ORIS_LLM_MODEL = model
+        config.ANTWAN_LLM_MODEL = model
+
+
 def _apply(saved: dict) -> None:
     """Push saved values into config (only fields that are set). Unknown or
     empty values leave the env/default config untouched."""
@@ -52,21 +66,17 @@ def _apply(saved: dict) -> None:
         config.WANGP_COLAB_TOKEN = token
     key = str(saved.get("llm_api_key") or "").strip()
     if key:
-        config.ORIS_LLM_API_KEY = key
-        config.ANTWAN_LLM_API_KEY = key
+        _set_llm(api_key=key)
     base = str(saved.get("llm_base_url") or "").strip()
     if base:
-        config.ORIS_LLM_BASE_URL = base
-        config.ANTWAN_LLM_BASE_URL = base
+        _set_llm(base_url=base)
     model = str(saved.get("llm_model") or "").strip()
     if model:
-        config.ORIS_LLM_MODEL = model
-        config.ANTWAN_LLM_MODEL = model
+        _set_llm(model=model)
     elif config.ORIS_LLM_API_KEY and not config.ORIS_LLM_MODEL:
         # key present (from env or saved) but no explicit model anywhere:
         # fall back to the one standard model, same rule as config.py.
-        config.ORIS_LLM_MODEL = config.ORIS_LLM_MODEL_DEFAULT
-        config.ANTWAN_LLM_MODEL = config.ORIS_LLM_MODEL_DEFAULT
+        _set_llm(model=config.ORIS_LLM_MODEL_DEFAULT)
 
 
 def apply_saved_credentials() -> dict:
@@ -153,12 +163,10 @@ def save_credentials(payload: dict) -> dict:
         env_token = _env_value("WANGP_COLAB_TOKEN")
         config.WANGP_COLAB_TOKEN = env_token
     if payload.get("clear_llm_key") and "llm_api_key" not in saved:
-        config.ORIS_LLM_API_KEY = _env_value(
-            "ORIS_LLM_API_KEY", "ANTWAN_LLM_API_KEY", "OPENAI_API_KEY")
-        config.ANTWAN_LLM_API_KEY = config.ORIS_LLM_API_KEY
+        _set_llm(api_key=_env_value(
+            "ORIS_LLM_API_KEY", "ANTWAN_LLM_API_KEY", "OPENAI_API_KEY"))
         if not config.ORIS_LLM_API_KEY:
-            config.ORIS_LLM_MODEL = ""
-            config.ANTWAN_LLM_MODEL = ""
+            _set_llm(model="")
     _apply(saved)
     return status()
 

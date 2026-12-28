@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Alert, App as AntApp, AutoComplete, Badge, Button, Card, Col, Collapse,
+  Alert, App as AntApp, AutoComplete, Badge, Button, Card, Checkbox, Col, Collapse,
   Descriptions, Empty, Form, Input, InputNumber, Layout, Popconfirm, Progress,
   Row, Segmented, Select, Space, Tag, Typography, Upload,
 } from "antd";
@@ -123,27 +123,36 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadHealth(); loadModels(); loadJobs(); loadWangp();
+    loadHealth(); loadModels(); loadJobs(); loadWangp(); loadCredentials();
     const t = setInterval(loadJobs, 2000);
     return () => clearInterval(t);
-  }, [loadHealth, loadModels, loadJobs, loadWangp]);
+  }, [loadHealth, loadModels, loadJobs, loadWangp, loadCredentials]);
 
-  // ---------------- create job ----------------
+  // ---------------- create job / validate (shared form handling) ----------------
+  // Both actions submit the same form fields; parse + pack them in one place.
+  function parseFormSettings() {
+    if (!settingsText.trim()) return {};
+    try { return JSON.parse(settingsText); }
+    catch { setFormError("Advanced settings is not valid JSON."); return null; }
+  }
+
+  function buildJobFormData(extra) {
+    const fd = new FormData();
+    fd.set("mode", mode); fd.set("prompt", prompt); fd.set("negative_prompt", negativePrompt);
+    fd.set("model_type", modelType); fd.set("resolution", resolution);
+    fd.set("video_length", String(videoLength)); fd.set("num_inference_steps", String(steps));
+    fd.set("seed", String(seed)); fd.set("settings", JSON.stringify(extra));
+    files.forEach((f) => fd.append("files", f));
+    return fd;
+  }
+
   async function submitJob() {
     setFormError("");
-    let extra = {};
-    if (settingsText.trim()) {
-      try { extra = JSON.parse(settingsText); } catch { setFormError("Advanced settings is not valid JSON."); return; }
-    }
+    const extra = parseFormSettings();
+    if (extra === null) return;
     setSubmitting(true);
     try {
-      const fd = new FormData();
-      fd.set("mode", mode); fd.set("prompt", prompt); fd.set("negative_prompt", negativePrompt);
-      fd.set("model_type", modelType); fd.set("resolution", resolution);
-      fd.set("video_length", String(videoLength)); fd.set("num_inference_steps", String(steps));
-      fd.set("seed", String(seed)); fd.set("settings", JSON.stringify(extra));
-      files.forEach((f) => fd.append("files", f));
-      await apiJson("/api/jobs", { method: "POST", body: fd, headers: authHeaders() });
+      await apiJson("/api/jobs", { method: "POST", body: buildJobFormData(extra), headers: authHeaders() });
       message.success("Job created — watch its progress below.");
       setPrompt(""); setFiles([]);
       loadJobs();
@@ -153,20 +162,12 @@ export default function App() {
 
   async function validateWithWangp() {
     setFormError("");
-    let extra = {};
-    if (settingsText.trim()) {
-      try { extra = JSON.parse(settingsText); } catch { setFormError("Advanced settings is not valid JSON."); return; }
-    }
+    const extra = parseFormSettings();
+    if (extra === null) return;
     setWangpValidating(true);
     setWangpResult(null);
     try {
-      const fd = new FormData();
-      fd.set("mode", mode); fd.set("prompt", prompt); fd.set("negative_prompt", negativePrompt);
-      fd.set("model_type", modelType); fd.set("resolution", resolution);
-      fd.set("video_length", String(videoLength)); fd.set("num_inference_steps", String(steps));
-      fd.set("seed", String(seed)); fd.set("settings", JSON.stringify(extra));
-      files.forEach((f) => fd.append("files", f));
-      const res = await apiJson("/api/wangp/validate", { method: "POST", body: fd, headers: authHeaders() });
+      const res = await apiJson("/api/wangp/validate", { method: "POST", body: buildJobFormData(extra), headers: authHeaders() });
       setWangpResult(res);
       if (res.valid) message.success("Real WanGP accepted these settings ([OK] dry-run).");
       else message.warning("WanGP dry-run did not pass — see the details below.");

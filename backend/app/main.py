@@ -54,6 +54,59 @@ def _check_key(x_api_key: str | None) -> None:
         raise HTTPException(status_code=401, detail="Missing/invalid X-API-Key")
 
 
+# --- shared job-form handling (create job + WanGP dry-run validate) -------- #
+JOB_MODES = {"text_to_video", "image_to_video", "video_recreate", "text_to_image"}
+_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
+_VIDEO_SUFFIXES = (".mp4", ".mov", ".webm", ".mkv", ".avi")
+
+
+def _validated_extra_settings(mode: str, prompt: str, files, settings_raw: str) -> dict:
+    """Validate the shared job-form fields; return the parsed settings dict."""
+    if mode not in JOB_MODES:
+        raise HTTPException(422, f"Unknown mode {mode!r}")
+    if mode != "text_to_video" and not prompt.strip() and not files:
+        raise HTTPException(422, "Provide a prompt and/or a reference file")
+    try:
+        extra = json.loads(settings_raw or "{}")
+        if not isinstance(extra, dict):
+            raise ValueError()
+    except Exception:
+        raise HTTPException(422, "settings must be a JSON object")
+    return extra
+
+
+async def _save_form_uploads(files, dest_dir: Path) -> list[Path]:
+    """Save multipart uploads into dest_dir (safe names, size/type checked)."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    saved: list[Path] = []
+    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
+    for f in files or []:
+        if not f.filename:
+            continue
+        ext = Path(f.filename).suffix.lower()
+        if ext not in config.ALLOWED_EXTENSIONS:
+            raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
+        dest = dest_dir / _safe_name(f.filename)
+        size = 0
+        with dest.open("wb") as out:
+            while chunk := await f.read(1024 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    dest.unlink(missing_ok=True)
+                    raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
+                out.write(chunk)
+        saved.append(dest)
+    return saved
+
+
+def _require_mode_files(mode: str, saved: list[Path]) -> None:
+    """Modes that cannot run without an uploaded start frame / reference video."""
+    if mode == "image_to_video" and not any(p.name.lower().endswith(_IMAGE_SUFFIXES) for p in saved):
+        raise HTTPException(422, "image_to_video needs an image upload (start frame)")
+    if mode == "video_recreate" and not any(p.name.lower().endswith(_VIDEO_SUFFIXES) for p in saved):
+        raise HTTPException(422, "video_recreate needs a reference video upload")
+
+
 @app.get("/api/health")
 def health():
     oris_info = {
@@ -110,43 +163,12 @@ async def wangp_validate(
     Validation only: no job is queued and no generation/downloads happen.
     """
     _check_key(x_api_key)
-    if mode not in {"text_to_video", "image_to_video", "video_recreate", "text_to_image"}:
-        raise HTTPException(422, f"Unknown mode {mode!r}")
-    if mode != "text_to_video" and not prompt.strip() and not files:
-        raise HTTPException(422, "Provide a prompt and/or a reference file")
-    try:
-        extra = json.loads(settings or "{}")
-        if not isinstance(extra, dict):
-            raise ValueError()
-    except Exception:
-        raise HTTPException(422, "settings must be a JSON object")
+    extra = _validated_extra_settings(mode, prompt, files, settings)
 
     work = config.OUTPUT_DIR / "wangp_validation_uploads" / uuid.uuid4().hex
-    work.mkdir(parents=True, exist_ok=True)
     try:
-        saved: list[Path] = []
-        max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
-        for f in files or []:
-            if not f.filename:
-                continue
-            ext = Path(f.filename).suffix.lower()
-            if ext not in config.ALLOWED_EXTENSIONS:
-                raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
-            dest = work / _safe_name(f.filename)
-            size = 0
-            with dest.open("wb") as out:
-                while chunk := await f.read(1024 * 1024):
-                    size += len(chunk)
-                    if size > max_bytes:
-                        dest.unlink(missing_ok=True)
-                        raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
-                    out.write(chunk)
-            saved.append(dest)
-
-        if mode == "image_to_video" and not any(p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} for p in saved):
-            raise HTTPException(422, "image_to_video needs an image upload (start frame)")
-        if mode == "video_recreate" and not any(p.suffix.lower() in {".mp4", ".mov", ".webm", ".mkv", ".avi"} for p in saved):
-            raise HTTPException(422, "video_recreate needs a reference video upload")
+        saved = await _save_form_uploads(files, work)
+        _require_mode_files(mode, saved)
 
         job = {
             "mode": mode, "prompt": prompt, "negative_prompt": negative_prompt,
@@ -217,49 +239,17 @@ async def create_job(
     x_api_key: str | None = Header(default=None),
 ):
     _check_key(x_api_key)
-    if mode not in {"text_to_video", "image_to_video", "video_recreate", "text_to_image"}:
-        raise HTTPException(422, f"Unknown mode {mode!r}")
-    if mode != "text_to_video" and not prompt.strip() and not files:
-        raise HTTPException(422, "Provide a prompt and/or a reference file")
-    try:
-        extra = json.loads(settings or "{}")
-        if not isinstance(extra, dict):
-            raise ValueError()
-    except Exception:
-        raise HTTPException(422, "settings must be a JSON object")
+    extra = _validated_extra_settings(mode, prompt, files, settings)
 
     job = db.create_job(
         mode=mode, prompt=prompt, negative_prompt=negative_prompt, model_type=model_type,
         resolution=resolution, video_length=video_length,
         num_inference_steps=num_inference_steps, seed=seed, settings=extra,
     )
-    upload_dir = db.job_dir(job["id"])
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    saved: list[str] = []
-    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
-    for f in files or []:
-        if not f.filename:
-            continue
-        ext = Path(f.filename).suffix.lower()
-        if ext not in config.ALLOWED_EXTENSIONS:
-            raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
-        dest = upload_dir / _safe_name(f.filename)
-        size = 0
-        with dest.open("wb") as out:
-            while chunk := await f.read(1024 * 1024):
-                size += len(chunk)
-                if size > max_bytes:
-                    dest.unlink(missing_ok=True)
-                    raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
-                out.write(chunk)
-        saved.append(str(dest))
+    saved = await _save_form_uploads(files, db.job_dir(job["id"]))
+    _require_mode_files(mode, saved)
 
-    if mode == "image_to_video" and not any(p.lower().endswith((".png", ".jpg", ".jpeg", ".webp")) for p in saved):
-        raise HTTPException(422, "image_to_video needs an image upload (start frame)")
-    if mode == "video_recreate" and not any(p.lower().endswith((".mp4", ".mov", ".webm", ".mkv", ".avi")) for p in saved):
-        raise HTTPException(422, "video_recreate needs a reference video upload")
-
-    db.update_job(job["id"], inputs=saved)
+    db.update_job(job["id"], inputs=[str(p) for p in saved])
     return _public_job(db.get_job(job["id"]))
 
 
