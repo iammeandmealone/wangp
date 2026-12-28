@@ -78,6 +78,8 @@ export default function App() {
   const [lightbox, setLightbox] = useState(null); // {job, name} open in the viewer
   const [usingGalleryItem, setUsingGalleryItem] = useState(false);
   const [jobDetail, setJobDetail] = useState(null); // job snapshot shown in the details drawer
+  const [gallerySelected, setGallerySelected] = useState(() => new Set()); // "jobId/name" keys picked for ZIP
+  const [galleryZipBusy, setGalleryZipBusy] = useState(false);
   const [formError, setFormError] = useState("");
 
   // create-job form state (also used as Agent "template" defaults)
@@ -804,6 +806,48 @@ export default function App() {
     galleryType === "all"
     || (galleryType === "video" && /\.(mp4|webm|mov|gif)$/i.test(name))
     || (galleryType === "image" && /\.(png|jpe?g|webp)$/i.test(name)));
+  const galleryKey = (job, name) => `${job.id}/${name}`;
+  const toggleGalleryItem = (job, name, checked) => setGallerySelected((prev) => {
+    const next = new Set(prev);
+    if (checked) next.add(galleryKey(job, name)); else next.delete(galleryKey(job, name));
+    return next;
+  });
+  const selectShownGallery = () => setGallerySelected(new Set(galleryShown.map(({ job, name }) => galleryKey(job, name))));
+  const clearGallerySelection = () => setGallerySelected(new Set());
+  // Drop picks whose job/output disappeared (deleted job, refreshed list).
+  useEffect(() => {
+    setGallerySelected((prev) => {
+      if (!prev.size) return prev;
+      const valid = new Set(galleryItems.map(({ job, name }) => galleryKey(job, name)));
+      const next = new Set([...prev].filter((k) => valid.has(k)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [galleryItems]);
+  async function downloadSelectedGallery() {
+    if (!gallerySelected.size) return;
+    const items = [...gallerySelected].map((k) => {
+      const [job_id, ...rest] = k.split("/");
+      return { job_id, name: rest.join("/") };
+    });
+    setGalleryZipBusy(true);
+    try {
+      const res = await fetch("/api/gallery/download-selected", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items }),
+      });
+      if (!res.ok) throw new Error(`Download failed (${res.status})`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "antwan-gallery-selected.zip"; a.click();
+      URL.revokeObjectURL(url);
+      const n = Number(res.headers.get("x-selected-count") || items.length);
+      message.success(`Downloaded ${n} selected output(s)`);
+    } catch {
+      message.error("Could not download the selected outputs — try Download all ZIP");
+    } finally {
+      setGalleryZipBusy(false);
+    }
+  }
 
   const formatElapsed = (createdAt) => {
     const s = Math.max(0, Math.floor((Date.now() - new Date(createdAt).getTime()) / 1000));
@@ -1252,7 +1296,7 @@ export default function App() {
                 children: (<Row gutter={[16, 16]} align="top">
                   <Col span={24}>
                     <Card className="section-card" title="Gallery" extra={(
-                        <Space>
+                        <Space wrap>
                           <Segmented size="small" value={galleryType} onChange={setGalleryType}
                             options={[{ label: "All", value: "all" }, { label: "Videos", value: "video" }, { label: "Images", value: "image" }]} />
                           <Tag>{galleryShown.length} outputs</Tag>
@@ -1260,6 +1304,16 @@ export default function App() {
                             <Button size="small" icon={<DownloadOutlined />} href="/api/gallery/download-all" download>
                               Download all ZIP
                             </Button>)}
+                          {galleryItems.length > 0 && (<>
+                            <Button size="small" onClick={selectShownGallery}>Select shown</Button>
+                            <Button size="small" icon={<DownloadOutlined />} disabled={!gallerySelected.size}
+                              loading={galleryZipBusy} onClick={downloadSelectedGallery}>
+                              ZIP selected{gallerySelected.size ? ` (${gallerySelected.size})` : ""}
+                            </Button>
+                            {gallerySelected.size > 0 && (
+                              <Button size="small" type="link" onClick={clearGallerySelection}>Clear</Button>
+                            )}
+                          </>)}
                         </Space>)}>
                       {galleryItems.length === 0 ? (
                         <Empty className="empty-state" description="No outputs yet — finished jobs will appear here.">
@@ -1271,8 +1325,9 @@ export default function App() {
                         <div className="gallery-grid">
                           {galleryShown.map(({ job, name }) => {
                             const url = `/api/jobs/${job.id}/files/${encodeURIComponent(name)}`;
+                            const key = galleryKey(job, name);
                             return (
-                              <div className="gallery-tile" key={`${job.id}/${name}`}>
+                              <div className="gallery-tile" key={key}>
                                 <Card size="small" className="job-card gallery-card" hoverable>
                                   <div onClick={() => setLightbox({ job, name })} title="Click to view" style={{ cursor: "zoom-in" }}>
                                     {/\.(mp4|webm|mov)$/i.test(name)
@@ -1280,6 +1335,11 @@ export default function App() {
                                       : <img className="job-media gallery-media" alt={name} src={url} />}
                                   </div>
                                   <Paragraph className="gallery-caption" ellipsis={{ rows: 2 }}>{job.prompt || name}</Paragraph>
+                                  <div style={{ marginBottom: 8 }}>
+                                    <Checkbox checked={gallerySelected.has(key)} onChange={(e) => toggleGalleryItem(job, name, e.target.checked)}>
+                                      Select for ZIP
+                                    </Checkbox>
+                                  </div>
                                   <Space wrap>
                                     <Button size="small" href={url} target="_blank">Open</Button>
                                     <Button size="small" icon={<DownloadOutlined />} href={url} download>Download</Button>

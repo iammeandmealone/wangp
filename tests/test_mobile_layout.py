@@ -269,3 +269,11 @@ def test_job_details_drawer():
     assert "job details" in app
     assert "Settings JSON" in app
     assert "const detailJob" in app
+
+
+def test_gallery_selected_zip_ui():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "/api/gallery/download-selected" in app
+    assert "ZIP selected" in app
+    assert "Select for ZIP" in app
+    assert "Select shown" in app

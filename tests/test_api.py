@@ -213,3 +213,27 @@ def test_health_reports_queue_state():
         assert h["queue"]["worker_alive"] is True
         assert isinstance(h["queue"]["counts"], dict)
         assert all(isinstance(v, int) for v in h["queue"]["counts"].values())
+
+
+def test_gallery_download_selected_zip():
+    import io
+    import zipfile
+    with TestClient(app) as client:
+        r = client.post("/api/jobs", data={"mode": "text_to_video", "prompt": "selected zip check",
+                                           "video_length": 24, "resolution": "640x360"})
+        assert r.status_code == 201
+        job = wait_for(client, r.json()["id"])
+        assert job["status"] == "succeeded", job
+        name = job["output_names"][0]
+        z = client.post("/api/gallery/download-selected", json={"items": [
+            {"job_id": job["id"], "name": name},
+            {"job_id": job["id"], "name": "../../etc/passwd"},
+        ]})
+        assert z.status_code == 200 and z.headers["content-type"] == "application/zip"
+        assert z.headers.get("x-selected-count") == "1"
+        assert zipfile.ZipFile(io.BytesIO(z.content)).namelist() == [f"{job['id'][:8]}/{name}"]
+        assert client.post("/api/gallery/download-selected", json={"items": []}).status_code == 400
+        assert client.post("/api/gallery/download-selected", json={"items": [
+            {"job_id": "../x", "name": name}]}).status_code == 400
+        assert client.post("/api/gallery/download-selected", json={"items": [
+            {"job_id": job["id"], "name": "../../etc/passwd"}]}).status_code == 404

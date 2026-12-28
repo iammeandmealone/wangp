@@ -361,6 +361,47 @@ def download_gallery_all():
         headers={"Content-Disposition": 'attachment; filename="antwan-gallery.zip"'})
 
 
+@app.post("/api/gallery/download-selected")
+def download_gallery_selected(payload: dict = Body(...)):
+    """ZIP only the requested existing job outputs (validated server-side)."""
+    items = payload.get("items") if isinstance(payload, dict) else None
+    if not isinstance(items, list) or not items:
+        raise HTTPException(400, "items must be a non-empty list")
+    if len(items) > 200:
+        raise HTTPException(400, "too many items (max 200)")
+    entries = []
+    seen = set()
+    for item in items:
+        if not isinstance(item, dict):
+            raise HTTPException(400, "each item needs job_id and name")
+        job_id = str(item.get("job_id") or "")
+        name = Path(str(item.get("name") or "")).name
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", job_id) or not name:
+            raise HTTPException(400, "each item needs a valid job_id and name")
+        if (job_id, name) in seen:
+            continue
+        seen.add((job_id, name))
+        job = db.get_job(job_id)
+        if not job:
+            continue
+        outputs = {Path(raw).name: Path(raw) for raw in (job.get("outputs") or [])}
+        fp = outputs.get(name)
+        if fp is not None and fp.is_file():
+            entries.append((fp, f"{job_id[:8]}/{name}"))
+    if not entries:
+        raise HTTPException(404, "no selected outputs found")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for fp, arcname in entries:
+            zf.write(fp, arcname=arcname)
+    buf.seek(0)
+    return StreamingResponse(
+        buf, media_type="application/zip",
+        headers={
+            "Content-Disposition": 'attachment; filename="antwan-gallery-selected.zip"',
+            "X-Selected-Count": str(len(entries)),
+        })
+
 @app.get("/api/jobs/{job_id}/download-all")
 def download_all(job_id: str):
     """Download every output file of a job as one ZIP."""
