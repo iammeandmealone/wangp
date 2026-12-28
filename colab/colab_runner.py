@@ -90,6 +90,13 @@ def gpu_warnings(info: dict) -> list[str]:
     return []
 
 
+def pause_step(enabled: bool, message: str, input_fn=input) -> None:
+    """--slow mode: stop between notebook steps so each stage can be read
+    (and the website checked) before the next one runs."""
+    if enabled:
+        input_fn(f"{message}  [Enter to continue, Ctrl-C to stop] ")
+
+
 def ready_box(url: str | None, token: str, gpu) -> str:
     return "\n".join([
         "=" * 48,
@@ -252,6 +259,7 @@ def main(argv=None) -> int:
     ap.add_argument("--skip-install", action="store_true", help="skip pip installs (still clones if missing)")
     ap.add_argument("--no-tunnel", action="store_true", help="skip the cloudflare tunnel (local/LAN only)")
     ap.add_argument("--detach", action="store_true", help="leave bridge+tunnel running and exit (like the notebook)")
+    ap.add_argument("--slow", action="store_true", help="pause between steps so you can follow along stage by stage")
     args = ap.parse_args(argv)
 
     wan_root = args.wan_root or default_wan_root()
@@ -263,21 +271,26 @@ def main(argv=None) -> int:
 
     print("== 1) GPU ==")
     check_gpu()
+    pause_step(args.slow, "Step 1/6 GPU check done.")
     print("== 2) WanGP + dependencies ==")
     ensure_wangp(wan_root, install=not args.skip_install)
+    pause_step(args.slow, f"Step 2/6 WanGP ready at {wan_root}.")
 
     token = resolve_token(args.token)
     print("== 4) Tunnel ==")
     tunnel_proc, tunnel_url = (None, None) if args.no_tunnel else start_tunnel(args.port)
+    pause_step(args.slow, f"Step 4/6 tunnel: {tunnel_url or 'local only (no tunnel)'}")
 
     print("== 5) Bridge ==")
     bridge_proc = start_bridge(bridge_path, wan_root, args.port, token, args.data_dir, args.log)
     local = wait_health(f"http://localhost:{args.port}", token, log_path=args.log)
     print("bridge up:", local)
+    pause_step(args.slow, "Step 5/6 bridge up and answering health checks.")
 
     print("== 6) Verify + READY ==")
     local, public = verify(args.port, token, tunnel_url)
     print("\n" + ready_box(tunnel_url, token, local.get("gpu")))
+    pause_step(args.slow, "Step 6/6 verified — READY box above. Open Antwan Setup and paste it in.")
     if not public and not args.no_tunnel:
         print("(tunnel check has not answered yet — wait a few seconds, then test in Antwan)")
 

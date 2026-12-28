@@ -61,3 +61,15 @@ def test_wait_health_failure_includes_log_tail(tmp_path):
     with pytest.raises(RuntimeError) as ei:
         cr.wait_health("http://127.0.0.1:9", "t", timeout=1, interval=0.1, log_path=str(log))
     assert "boom: import error" in str(ei.value)
+
+
+def test_pause_step_slow_mode_prompts():
+    seen = []
+    cr.pause_step(True, "Step 3/6 done", input_fn=lambda prompt: seen.append(prompt))
+    assert seen and "Step 3/6 done" in seen[0] and "Enter" in seen[0]
+
+
+def test_pause_step_disabled_never_prompts():
+    def boom(prompt):
+        raise AssertionError("should not prompt")
+    cr.pause_step(False, "x", input_fn=boom)
