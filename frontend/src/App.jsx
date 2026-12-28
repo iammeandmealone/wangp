@@ -16,6 +16,7 @@ const { Header, Content } = Layout;
 export default function App() {
   const { message } = AntApp.useApp();
   const [page, setPage] = useState("create");
+  const [reuseJob, setReuseJob] = useState(null);
   const core = useAntwanCore(message);
 
   useEffect(() => {
@@ -56,6 +57,7 @@ export default function App() {
           validating={core.validating}
           formError={core.formError}
           wangpResult={core.wangpResult}
+          reuseJob={reuseJob}
         />
       ),
     },
@@ -70,6 +72,7 @@ export default function App() {
           onCancel={core.cancelJob}
           onRetry={core.retryJob}
           onDelete={core.deleteJob}
+          onReuse={(job) => { setReuseJob({ ...job, _nonce: Date.now() }); setPage("create"); }}
           onGoCreate={() => setPage("create")}
         />
       ),

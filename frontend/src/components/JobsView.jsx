@@ -29,6 +29,7 @@ export default function JobsView({
   onCancel,
   onRetry,
   onDelete,
+  onReuse,
   onGoCreate,
 }) {
   const [statusFilter, setStatusFilter] = useState("all");
@@ -135,6 +136,9 @@ export default function JobsView({
                   )}
 
                   <Space wrap size="small" style={{ marginTop: 10 }}>
+                    {onReuse && (
+                      <Button size="small" onClick={() => onReuse(job)}>Reuse</Button>
+                    )}
                     {(job.status === "queued" || job.status === "running") && (
                       <Button size="small" icon={<StopOutlined />} onClick={() => onCancel?.(job.id)}>
                         Cancel

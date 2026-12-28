@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Alert, AutoComplete, Button, Col, Collapse, Form, Input, InputNumber,
   Row, Segmented, Select, Space, Tag, Typography, Upload,
@@ -63,6 +63,7 @@ export default function CreateView({
   validating,
   formError,
   wangpResult,
+  reuseJob,
 }) {
   const [mode, setMode] = useState("text_to_video");
   const [prompt, setPrompt] = useState("");
@@ -78,6 +79,18 @@ export default function CreateView({
   const [endImage, setEndImage] = useState(null);
   const [refVideo, setRefVideo] = useState(null);
   const [templateName, setTemplateName] = useState("");
+
+  useEffect(() => {
+    if (!reuseJob) return;
+    if (reuseJob.mode) setMode(reuseJob.mode);
+    if (typeof reuseJob.prompt === "string") setPrompt(reuseJob.prompt);
+    if (typeof reuseJob.negative_prompt === "string") setNegativePrompt(reuseJob.negative_prompt);
+    if (reuseJob.model_type) setModelType(reuseJob.model_type);
+    if (reuseJob.resolution) setResolution(reuseJob.resolution);
+    if (reuseJob.video_length) setVideoLength(Number(reuseJob.video_length));
+    if (reuseJob.num_inference_steps) setSteps(Number(reuseJob.num_inference_steps));
+    if (typeof reuseJob.seed === "number") setSeed(reuseJob.seed);
+  }, [reuseJob]);
 
   const submitLabel =
     mode === "video_recreate"
