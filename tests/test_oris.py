@@ -69,7 +69,8 @@ def test_tools_and_health():
                          "generate_image", "generate_series", "check_job", "list_jobs",
                          "list_models", "model_info", "validate_settings",
                          "inspect_media", "regenerate_job", "list_templates",
-                         "set_default_template", "clear_default_template"}
+                         "set_default_template", "clear_default_template",
+                         "cancel_job", "delete_job"}
         assert body["agent"]["name"] == "Oris" and "discover" in body["agent"]["workflow"][0]
         # former-name alias routes still respond identically
         assert client.get("/api/antwan/tools").status_code == 200
