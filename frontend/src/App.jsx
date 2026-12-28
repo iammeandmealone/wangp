@@ -22,6 +22,7 @@ const NAV_ITEMS = [
 export default function App() {
   const { message } = AntApp.useApp();
   const [page, setPage] = useState("oris");
+  const [copilotOpen, setCopilotOpen] = useState(false);
   const [reuseJob, setReuseJob] = useState(null);
   const core = useAntwanCore(message);
 
@@ -101,6 +102,16 @@ export default function App() {
             <span className="studio-meta-pill">
               {core.health?.mode || "colab"} · {core.health?.wangp_found ? "wangp ready" : "checking"}
             </span>
+            {page !== "oris" && (
+              <button
+                type="button"
+                className={`studio-copilot-toggle ${copilotOpen ? "active" : ""}`}
+                onClick={() => setCopilotOpen((v) => !v)}
+              >
+                <RobotOutlined />
+                <span>Oris</span>
+              </button>
+            )}
           </div>
         </header>
 
@@ -161,6 +172,29 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {page !== "oris" && copilotOpen && (
+        <aside className="studio-copilot" aria-label="Oris copilot">
+          <div className="studio-copilot-head">
+            <span><RobotOutlined /> Oris</span>
+            <button type="button" className="studio-copilot-close" onClick={() => setCopilotOpen(false)}>×</button>
+          </div>
+          <div className="studio-copilot-body">
+            <OrisView
+              sessions={core.sessions}
+              sessionId={core.sessionId}
+              onSelectSession={core.setSessionId}
+              onNewSession={core.newSession}
+              onDeleteSession={core.deleteSession}
+              messages={core.messages}
+              sending={core.agentSending}
+              error={core.agentError}
+              onSend={core.sendToOris}
+              onStop={core.stopOris}
+            />
+          </div>
+        </aside>
+      )}
 
       <nav className="mobile-tabbar" aria-label="Primary navigation">
         {NAV_ITEMS.map((item) => (
