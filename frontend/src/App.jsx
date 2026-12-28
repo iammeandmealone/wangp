@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert, App as AntApp, AutoComplete, Button, Card, Checkbox, Col, Collapse,
-  Descriptions, Empty, Form, Input, InputNumber, Layout, Popconfirm, Progress,
+  Descriptions, Modal, Empty, Form, Input, InputNumber, Layout, Popconfirm, Progress,
   Row, Segmented, Select, Space, Tag, Tabs, Typography, Upload,
 } from "antd";
 import {
@@ -72,6 +72,8 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false);
   const [jobFilter, setJobFilter] = useState("all");
   const [jobSearch, setJobSearch] = useState("");
+  const [galleryType, setGalleryType] = useState("all"); // all | video | image
+  const [lightbox, setLightbox] = useState(null); // {job, name} open in the viewer
   const [formError, setFormError] = useState("");
 
   // create-job form state (also used as Agent "template" defaults)
@@ -579,6 +581,10 @@ export default function App() {
   const galleryItems = jobs.flatMap((j) => (j.output_names || [])
     .filter((name) => /\.(mp4|webm|mov|gif|png|jpe?g|webp)$/i.test(name))
     .map((name) => ({ job: j, name })));
+  const galleryShown = galleryItems.filter(({ name }) =>
+    galleryType === "all"
+    || (galleryType === "video" && /\.(mp4|webm|mov|gif)$/i.test(name))
+    || (galleryType === "image" && /\.(png|jpe?g|webp)$/i.test(name)));
 
   const formatElapsed = (createdAt) => {
     const s = Math.max(0, Math.floor((Date.now() - new Date(createdAt).getTime()) / 1000));
@@ -950,21 +956,30 @@ export default function App() {
                 label: `Gallery${galleryItems.length ? ` · ${galleryItems.length}` : ""}`,
                 children: (<Row gutter={[16, 16]} align="top">
                   <Col span={24}>
-                    <Card className="section-card" title="Gallery" extra={<Tag>{galleryItems.length} outputs</Tag>}>
+                    <Card className="section-card" title="Gallery" extra={(
+                        <Space>
+                          <Segmented size="small" value={galleryType} onChange={setGalleryType}
+                            options={[{ label: "All", value: "all" }, { label: "Videos", value: "video" }, { label: "Images", value: "image" }]} />
+                          <Tag>{galleryShown.length} outputs</Tag>
+                        </Space>)}>
                       {galleryItems.length === 0 ? (
                         <Empty className="empty-state" description="No outputs yet — finished jobs will appear here.">
                           <Button type="primary" onClick={() => setPage("create")}>Make something</Button>
                         </Empty>
+                      ) : galleryShown.length === 0 ? (
+                        <Empty className="empty-state" description={`No ${galleryType === "video" ? "videos" : "images"} yet.`} />
                       ) : (
                         <Row gutter={[12, 12]}>
-                          {galleryItems.map(({ job, name }) => {
+                          {galleryShown.map(({ job, name }) => {
                             const url = `/api/jobs/${job.id}/files/${encodeURIComponent(name)}`;
                             return (
                               <Col key={`${job.id}/${name}`} xs={12} sm={8} lg={6} xl={4}>
                                 <Card size="small" className="job-card gallery-card" hoverable>
-                                  {/\.(mp4|webm|mov)$/i.test(name)
-                                    ? <video className="job-media gallery-media" controls preload="metadata" src={url} />
-                                    : <img className="job-media gallery-media" alt={name} src={url} />}
+                                  <div onClick={() => setLightbox({ job, name })} title="Click to view" style={{ cursor: "zoom-in" }}>
+                                    {/\.(mp4|webm|mov)$/i.test(name)
+                                      ? <video className="job-media gallery-media" controls preload="metadata" src={url} />
+                                      : <img className="job-media gallery-media" alt={name} src={url} />}
+                                  </div>
                                   <Paragraph className="gallery-caption" ellipsis={{ rows: 2 }}>{job.prompt || name}</Paragraph>
                                   <Space wrap>
                                     <Button size="small" href={url} target="_blank">Open</Button>
@@ -978,6 +993,26 @@ export default function App() {
                         </Row>
                       )}
                     </Card>
+                    <Modal open={!!lightbox} onCancel={() => setLightbox(null)} footer={null} width={880}
+                      destroyOnClose title={lightbox ? (lightbox.job.prompt || lightbox.name) : ""}>
+                      {lightbox && (() => {
+                        const url = `/api/jobs/${lightbox.job.id}/files/${encodeURIComponent(lightbox.name)}`;
+                        const isVid = /\.(mp4|webm|mov|gif)$/i.test(lightbox.name);
+                        return (<>
+                          {isVid
+                            ? <video src={url} controls autoPlay className="lightbox-media" />
+                            : <img src={url} alt={lightbox.name} className="lightbox-media" />}
+                          <Space wrap style={{ marginTop: 12 }}>
+                            <Button href={url} target="_blank">Open original</Button>
+                            <Button icon={<DownloadOutlined />} href={url} download>Download</Button>
+                            <Button onClick={() => { reuseJob(lightbox.job); setLightbox(null); }}>Reuse settings</Button>
+                          </Space>
+                          <div style={{ marginTop: 8 }}>
+                            <Text type="secondary">{lightbox.name} · {lightbox.job.mode} · {lightbox.job.model_type || "default model"}</Text>
+                          </div>
+                        </>);
+                      })()}
+                    </Modal>
                   </Col>
                 </Row>),
               },

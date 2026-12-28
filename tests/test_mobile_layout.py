@@ -86,3 +86,11 @@ def test_empty_states_have_actions_and_i2v_example():
     assert "Create your first video" in app and "Make something" in app
     assert "Clear filter &amp; search" in app
     assert "She turns and smiles at the camera" in app  # i2v motion example
+
+
+def test_gallery_lightbox_and_type_filter():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
+    assert "galleryShown" in app and "setLightbox" in app and "<Modal" in app
+    assert "lightbox-media" in app and ".lightbox-media" in css
+    assert 'label: "Videos"' in app and 'label: "Images"' in app
