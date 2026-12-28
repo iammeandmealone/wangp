@@ -326,10 +326,14 @@ def delete_job(job_id: str, x_api_key: str | None = Header(default=None)):
 @app.get("/api/jobs/{job_id}/files/{filename}")
 def serve_file(job_id: str, filename: str):
     """Serve an input/output file (range requests handled by FileResponse)."""
+    # job_id comes straight from the URL: without a format check, ".." would
+    # resolve the base dirs onto DATA_DIR itself (credentials.json lives there).
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", job_id):
+        raise HTTPException(404, "file not found")
     name = Path(filename).name  # strips any ../ traversal
     for base in (db.job_output_dir(job_id), db.job_dir(job_id)):
-        candidate = base / name
-        if candidate.is_file():
+        candidate = (base / name).resolve()
+        if candidate.is_file() and candidate.parent == base.resolve():
             media = mimetypes.guess_type(name)[0] or "application/octet-stream"
             return FileResponse(candidate, media_type=media, filename=name)
     raise HTTPException(404, "file not found")

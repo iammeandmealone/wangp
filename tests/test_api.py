@@ -189,3 +189,19 @@ def test_list_jobs_limit_is_clamped():
     neg = client.get("/api/jobs?limit=-5")
     assert neg.status_code == 200  # clamped to 1..500, never SQL LIMIT -1 (unbounded)
     assert len(neg.json()["jobs"]) <= 500
+
+
+def test_serve_file_rejects_traversal_job_ids():
+    with TestClient(app) as client:
+        r = client.post("/api/jobs", data={"mode": "text_to_video", "prompt": "traversal check",
+                                           "video_length": 24, "resolution": "640x360"})
+        job = wait_for(client, r.json()["id"])
+        assert job["status"] == "succeeded", job
+        name = job["output_names"][0]
+        ok = client.get(f"/api/jobs/{job['id']}/files/{name}")
+        assert ok.status_code == 200  # legitimate file still serves
+        for evil in ("..", "%2E%2E", "..%2F.."):
+            resp = client.get(f"/api/jobs/{evil}/files/credentials.json")
+            assert resp.status_code == 404, (evil, resp.status_code)
+        trav = client.get(f"/api/jobs/{job['id']}/files/..%2F..%2Fcredentials.json")
+        assert trav.status_code == 404
