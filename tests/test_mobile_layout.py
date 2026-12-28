@@ -116,3 +116,10 @@ def test_rice_polish_present():
     assert "linear-gradient(135deg, #6366f1" in css  # glowing primary buttons
     assert "translateY(-3px)" in css                 # lifted media cards
     assert "scrollbar-width: thin" in css
+
+
+def test_create_panel_seed_seconds_and_json_feedback():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert 'aria-label="Random seed"' in app
+    assert "at 24fps (live timing)" in app
+    assert "settingsJsonState" in app and "Valid JSON — merged over the fields above." in app

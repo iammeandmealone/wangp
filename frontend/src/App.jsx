@@ -183,6 +183,17 @@ export default function App() {
     return null;
   }
 
+  const settingsJsonState = (() => {
+    const t = settingsText.trim();
+    if (!t) return null;
+    try {
+      const v = JSON.parse(t);
+      return (v && typeof v === "object" && !Array.isArray(v))
+        ? { ok: true }
+        : { ok: false, msg: 'Settings must be a JSON object, e.g. {"denoising_strength":0.8}' };
+    } catch (e) { return { ok: false, msg: `Invalid JSON: ${e.message}` }; }
+  })();
+
   const submitLabel = mode === "text_to_image" ? "Create image"
     : mode === "video_recreate" ? "Recreate video"
     : mode === "image_to_video" ? "Animate image"
@@ -728,28 +739,34 @@ export default function App() {
 
                 <div className="form-section-title">Settings</div>
                 <Row gutter={12}>
-                  <Col span={12}>
+                  <Col xs={24} md={12}>
                     <Form.Item label="Model type (WanGP id)" tooltip="Official ids from WanGP docs/MODELS.md — type freely or pick.">
                       <AutoComplete value={modelType} onChange={setModelType} allowClear
                         placeholder="bernini / vace_14B / t2v_2_2 …"
                         options={models.filter((m) => m.model_type).map((m) => ({ value: m.model_type, label: `${m.model_type} — ${m.name}` }))} />
                     </Form.Item>
                   </Col>
-                  <Col span={12}>
+                  <Col xs={24} md={12}>
                     <Form.Item label="Resolution" tooltip="832x480 is the balanced default. 720x1280 is vertical (Reels/Shorts). Bigger = slower + more GPU memory.">
                       <Select value={resolution} onChange={setResolution} options={[
                         "832x480", "1280x720", "720x1280", "1024x1024", "640x360",
                       ].map((v) => ({ value: v, label: v }))} />
                     </Form.Item>
                   </Col>
-                  <Col span={8}>
-                    <Form.Item label="Video length (frames)" tooltip="How many frames. ~24fps in live mode; WanGP models use their own timing (81 ≈ 5 seconds is typical)."><InputNumber min={1} max={2000} value={videoLength} onChange={setVideoLength} style={{ width: "100%" }} /></Form.Item>
+                  <Col xs={12} md={8}>
+                    <Form.Item label="Video length (frames)" tooltip="How many frames. ~24fps in live mode; WanGP models use their own timing (81 ≈ 5 seconds is typical)."
+                      extra={"≈ " + ((Number(videoLength) || 0) / 24).toFixed(1) + "s at 24fps (live timing)"}><InputNumber min={1} max={2000} value={videoLength} onChange={setVideoLength} style={{ width: "100%" }} /></Form.Item>
                   </Col>
-                  <Col span={8}>
+                  <Col xs={12} md={8}>
                     <Form.Item label="Inference steps" tooltip="More steps = slower but finer detail. Distilled models: 8. Standard models: 30."><InputNumber min={1} max={200} value={steps} onChange={setSteps} style={{ width: "100%" }} /></Form.Item>
                   </Col>
-                  <Col span={8}>
-                    <Form.Item label="Seed (-1 = random)"><InputNumber value={seed} onChange={setSeed} style={{ width: "100%" }} /></Form.Item>
+                  <Col xs={24} md={8}>
+                    <Form.Item label="Seed (-1 = random)" tooltip="Same seed = same result. The button picks a fresh reproducible seed.">
+                      <Space.Compact style={{ width: "100%" }}>
+                        <InputNumber value={seed} onChange={setSeed} style={{ width: "100%" }} />
+                        <Button onClick={() => setSeed(Math.floor(Math.random() * 1000000000))} icon={<ReloadOutlined />} title="Random seed" aria-label="Random seed" />
+                      </Space.Compact>
+                    </Form.Item>
                   </Col>
                 </Row>
 
@@ -758,6 +775,9 @@ export default function App() {
                   children: (<>
                     <Input.TextArea rows={4} value={settingsText} onChange={(e) => setSettingsText(e.target.value)}
                       placeholder='Official keys (docs/SETTINGS.md), e.g. {"video_prompt_type":"V","denoising_strength":0.8} — these override the fields above.' />
+                    {settingsJsonState && (settingsJsonState.ok
+                      ? <Text type="success" style={{ display: "block", marginTop: 6, fontSize: 12.5 }}>Valid JSON — merged over the fields above.</Text>
+                      : <Text type="danger" style={{ display: "block", marginTop: 6, fontSize: 12.5 }}>{settingsJsonState.msg}</Text>)}
                     <Form.Item label="API key (only if the server requires it)" style={{ marginTop: 14, marginBottom: 0 }}>
                       <Input.Password value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="optional" />
                     </Form.Item>
