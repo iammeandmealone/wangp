@@ -601,6 +601,39 @@ html, body { overflow-x: clip; }
 .studio-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 .studio-dot.ok { background: #059669; }
 .studio-dot.warn { background: #d97706; }
+.studio-dot.err { background: #dc2626; }
+.studio-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #f0f0ea;
+  margin-bottom: 4px;
+}
+.studio-recent-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #8a8d94;
+  padding: 0 6px 4px;
+}
+.studio-recent-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #404040;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.studio-recent-item:hover { background: #f4f4f0; color: #171717; }
+.studio-recent-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .studio-console-line {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11px;

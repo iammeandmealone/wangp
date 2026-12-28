@@ -77,6 +77,22 @@ export default function App() {
         </nav>
 
         <div className="studio-sidebar-footer">
+          {core.jobs.length > 0 && (
+            <div className="studio-recent">
+              <div className="studio-recent-title">Recent</div>
+              {core.jobs.slice(0, 3).map((j) => (
+                <button
+                  key={j.id}
+                  type="button"
+                  className="studio-recent-item"
+                  onClick={() => setPage("jobs")}
+                >
+                  <span className={`studio-dot ${j.status === "completed" ? "ok" : j.status === "failed" ? "err" : "warn"}`} />
+                  <span className="studio-recent-text">{(j.prompt || j.mode || "Video").slice(0, 26)}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <button
             type="button"
             className="studio-status-btn"
