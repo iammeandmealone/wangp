@@ -175,6 +175,7 @@ Recreate without an attached video returns `needs_input` instead of guessing.
 | `GET /api/deepy/tools` | Tool defs + default templates + active planner |
 | `GET/POST /api/deepy/sessions`, `GET/DELETE /api/deepy/sessions/{id}` | Saved sessions (persisted in SQLite) |
 | `POST /api/deepy/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}` |
+| `POST /api/deepy/sessions/{id}/series` (multipart) | Simple Series UI: `topic`, `shot_count`, `mode`, … → one queued job per shot (`series_id`, `shot_index`) |
 
 **Give Deepy a brain (optional):** any OpenAI-compatible endpoint works —
 OpenAI, Ollama, LM Studio, a local Qwen server, …
@@ -252,6 +253,40 @@ docker compose up --build        # demo mode on :8000
 ```
 
 ---
+
+## 🎬 Single or Series — the simple Deepy UI
+
+Deepy's panel starts with one switch:
+
+- **🎬 Single video** — chat as before: *“Make a video of…”*, attach a clip for
+  recreate, *“Check latest job”*.
+- **🎞️ Series (multi-shot)** — a tiny builder: topic → number of shots (2–8) →
+  optional consistency style (“same character, same cinematic style”) → optional
+  reference attachment → **Generate series**. Deepy plans the shots and queues
+  **one job per shot, in order**, on the normal serial queue. In Jobs they appear
+  grouped as **🎞️ Series — {topic}** with Shot 1…N players/downloads and a done count.
+  The main form's Mode/Model/Resolution/Length/Steps act as the series template
+  (Recreate series needs the attached reference video).
+
+Series also works purely by chat — *“Make a series of 4 videos about a robot
+learning to surf”* → Deepy tool `generate_series`. API: `POST /api/deepy/sessions/{id}/series`
+(multipart: `topic`, `shot_count`, `mode`, `model_type`, `style_prompt`, `resolution`,
+`video_length`, `num_inference_steps`, `seed`, `files[]`) → `{series_id, shots:[{shot,prompt,job_id}]}`,
+recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`/`shot_count`.
+
+## License — is Deepy open source?
+
+- **Official WanGP Deepy:** source is public in the WanGP repo, but under the
+  **WanGP Community License 2.0** (GitHub SPDX: `NOASSERTION`) — *not* MIT/Apache.
+  The license explicitly covers Deepy's agentic workflows. Plain-English terms:
+  free locally incl. inside a company; modify for own use; sell outputs you create
+  (credit WanGP when directly selling an output); **no selling/redistributing
+  WanGP itself, white-labeling, embedding in a paid product, or paid API/SaaS/hosted
+  access without a separate commercial license.** Model weights/third-party code
+  keep their own licenses. (Summary only — read upstream `LICENSE.txt`.)
+- **This repo (our site + our Deepy, `backend/app/deepy.py`):** **MIT** — see
+  `LICENSE`. Our Deepy code is ours; driving a real WanGP install (`WANGP_MODE=cli|api`)
+  means WanGP + the chosen models stay under their own licenses above.
 
 ## Going further (not included, by design)
 

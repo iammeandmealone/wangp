@@ -2,12 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert, App as AntApp, AutoComplete, Badge, Button, Card, Col, Collapse,
   Descriptions, Empty, Form, Input, InputNumber, Layout, Popconfirm, Progress,
-  Row, Select, Space, Tag, Typography, Upload,
+  Row, Segmented, Select, Space, Tag, Typography, Upload,
 } from "antd";
 import {
   CloudUploadOutlined, DeleteOutlined, DownloadOutlined, PaperClipOutlined,
-  PlusOutlined, ReloadOutlined, RobotOutlined, SendOutlined,
-  SyncOutlined, UserOutlined,
+  AppstoreOutlined, PlusOutlined, ReloadOutlined, RobotOutlined, SendOutlined,
+  SyncOutlined, UserOutlined, VideoCameraOutlined,
 } from "@ant-design/icons";
 import { Bubble, Conversations, Prompts, Sender, ThoughtChain, Welcome } from "@ant-design/x";
 
@@ -61,6 +61,15 @@ export default function App() {
   const [deepyFiles, setDeepyFiles] = useState([]);
   const [deepySending, setDeepySending] = useState(false);
   const [deepyError, setDeepyError] = useState("");
+
+  // Simple UI: Single video vs Series (multi-shot) — Deepy panel switch
+  const [deepyMode, setDeepyMode] = useState("single"); // "single" | "series"
+  const [seriesTopic, setSeriesTopic] = useState("");
+  const [seriesShots, setSeriesShots] = useState(4);
+  const [seriesStyle, setSeriesStyle] = useState("");
+  const [seriesFiles, setSeriesFiles] = useState([]);
+  const [seriesBusy, setSeriesBusy] = useState(false);
+  const [seriesError, setSeriesError] = useState("");
   const chatEndRef = useRef(null);
 
   const authHeaders = useCallback(() => {
@@ -189,6 +198,37 @@ export default function App() {
     finally { setDeepySending(false); }
   }
 
+  async function generateSeries() {
+    setSeriesError("");
+    if (!seriesTopic.trim()) { setSeriesError("Describe your series first (e.g. “a robot learning to surf”)."); return; }
+    setSeriesBusy(true);
+    try {
+      let sid = sessionId;
+      if (!sid) {
+        const s = await apiJson("/api/deepy/sessions", {
+          method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}",
+        });
+        sid = s.id; setSessionId(sid);
+      }
+      const fd = new FormData();
+      fd.set("topic", seriesTopic.trim());
+      fd.set("shot_count", String(seriesShots));
+      fd.set("mode", mode); // reuse the main form's mode/model as the series template
+      fd.set("model_type", modelType);
+      fd.set("style_prompt", seriesStyle);
+      fd.set("resolution", resolution);
+      fd.set("video_length", String(videoLength));
+      fd.set("num_inference_steps", String(steps));
+      fd.set("seed", String(seed));
+      seriesFiles.forEach((f) => fd.append("files", f));
+      const result = await apiJson(`/api/deepy/sessions/${sid}/series`, { method: "POST", body: fd, headers: authHeaders() });
+      message.success(`🎞️ Series queued: ${result.shots.length} shots (see Jobs)`);
+      setSeriesFiles([]);
+      await loadMessages(sid); await loadSessions(); loadJobs();
+    } catch (e) { setSeriesError(e.message); }
+    finally { setSeriesBusy(false); }
+  }
+
   const deepy = health?.deepy || {};
   const pipelineFake = health?.mode === "fake";
 
@@ -208,7 +248,9 @@ export default function App() {
               description: s.job_id ? `job ${s.job_id.slice(0, 8)}…` : undefined,
               content: (
                 <pre className="tool-detail">
-                  {s.shots ? JSON.stringify(s.shots, null, 1)
+                  {s.shots?.length && s.shots[0].job_id
+                    ? s.shots.map((sh) => `Shot ${sh.shot}: ${sh.prompt}  [job ${String(sh.job_id).slice(0, 8)}…]`).join("\n")
+                    : s.shots ? JSON.stringify(s.shots, null, 1)
                     : s.settings ? JSON.stringify(s.settings, null, 1)
                     : s.summary || ""}
                 </pre>
@@ -219,6 +261,29 @@ export default function App() {
       </div>
     ),
   }));
+
+  // Group series jobs (shared series_id) into ordered shot lists for display
+  const seriesGroups = [];
+  {
+    const byId = new Map();
+    for (const j of jobs) {
+      if (!j.series_id) continue;
+      if (!byId.has(j.series_id)) byId.set(j.series_id, []);
+      byId.get(j.series_id).push(j);
+    }
+    for (const shots of byId.values()) {
+      shots.sort((a, b) => a.shot_index - b.shot_index);
+      seriesGroups.push(shots);
+    }
+  }
+  const singleJobs = jobs.filter((j) => !j.series_id);
+
+  const jobMedia = (job) => (job.output_names || []).map((name) => {
+    const url = `/api/jobs/${job.id}/files/${encodeURIComponent(name)}`;
+    if (/\.(mp4|webm|mov)$/i.test(name)) return <video key={name} className="job-media" controls preload="metadata" src={url} />;
+    if (/\.(gif|png|jpe?g|webp)$/i.test(name)) return <img key={name} className="job-media" alt="result" src={url} />;
+    return null;
+  });
 
   return (
     <Layout style={{ minHeight: "100vh" }}>
@@ -318,7 +383,33 @@ export default function App() {
               <Text type="secondary">One GPU job runs at a time (queue). Progress updates automatically.</Text>
               {jobs.length === 0 ? (
                 <Empty description="No jobs yet — create one on the left." style={{ marginTop: 24 }} />
-              ) : jobs.map((job) => (
+              ) : (
+                <>
+                  {seriesGroups.map((shots) => (
+                    <Card key={shots[0].series_id} size="small" style={{ marginTop: 12 }}
+                      title={<Space>🎞️ <span>Series — {shots[0].series_title || "untitled"}</span>
+                        <Tag color="purple">{shots.filter((j) => j.status === "succeeded").length}/{shots.length} done</Tag></Space>}>
+                      <Row gutter={[12, 12]}>
+                        {shots.map((job) => (
+                          <Col key={job.id} xs={24} md={12}>
+                            <Card size="small" title={<Space><Tag>Shot {job.shot_index + 1}</Tag><Tag color={STATUS_COLORS[job.status]}>{job.status}</Tag></Space>}>
+                              <Paragraph ellipsis={{ rows: 2 }} style={{ marginBottom: 4 }}>{job.prompt}</Paragraph>
+                              {["running", "queued"].includes(job.status) && <Progress percent={job.progress} status="active" />}
+                              {job.error && <Alert type="error" message={job.error} showIcon />}
+                              {jobMedia(job)}
+                              <Space wrap style={{ marginTop: 8 }}>
+                                {(job.output_names || []).map((name) => (
+                                  <Button key={name} size="small" icon={<DownloadOutlined />}
+                                    href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name}</Button>
+                                ))}
+                              </Space>
+                            </Card>
+                          </Col>
+                        ))}
+                      </Row>
+                    </Card>
+                  ))}
+                  {singleJobs.map((job) => (
                 <Card key={job.id} size="small" style={{ marginTop: 12 }}
                   title={<Space><span>{job.mode}</span><Tag color={STATUS_COLORS[job.status]}>{job.status}{["running", "queued"].includes(job.status) ? ` · ${job.progress}%` : ""}</Tag></Space>}>
                   <Paragraph style={{ marginBottom: 4 }}>{job.prompt || "(no prompt)"}</Paragraph>
@@ -352,7 +443,9 @@ export default function App() {
                     )}
                   </Space>
                 </Card>
-              ))}
+                  ))}
+                </>
+              )}
             </Card>
           </Col>
 
@@ -368,6 +461,65 @@ export default function App() {
                 recreating/animating. Deepy is <em>our</em> agent in this repo — not WanGP’s built-in Deepy.
                 Tools: {(deepy.tools || []).join(", ")}
               </Paragraph>
+
+              {/* Simple UI: one video, or a whole series */}
+              <Segmented
+                size="large" value={deepyMode} onChange={setDeepyMode}
+                options={[
+                  { label: "🎬 Single video", value: "single", icon: <VideoCameraOutlined /> },
+                  { label: "🎞️ Series (multi-shot)", value: "series", icon: <AppstoreOutlined /> },
+                ]}
+                style={{ marginBottom: 16 }}
+              />
+              {deepyMode === "series" && (
+                <Card size="small" title="🎞️ Make a series — same simple flow, one job per shot, in order"
+                  style={{ marginBottom: 16, borderColor: "#6b4e12" }}>
+                  <Row gutter={12} align="bottom">
+                    <Col xs={24} lg={10}>
+                      <Text strong>Series topic</Text>
+                      <Input value={seriesTopic} onChange={(e) => setSeriesTopic(e.target.value)}
+                        placeholder="e.g. a robot learning to surf" style={{ marginTop: 6 }} />
+                    </Col>
+                    <Col xs={12} lg={3}>
+                      <Text strong>Shots</Text>
+                      <div style={{ marginTop: 6 }}>
+                        <Segmented value={seriesShots} onChange={setSeriesShots}
+                          options={[2, 3, 4, 5, 6, 8].map((n) => ({ label: String(n), value: n }))} />
+                      </div>
+                    </Col>
+                    <Col xs={12} lg={5}>
+                      <Text strong>Keep consistent (style)</Text>
+                      <Input value={seriesStyle} onChange={(e) => setSeriesStyle(e.target.value)}
+                        placeholder="same character, same cinematic style" style={{ marginTop: 6 }} />
+                    </Col>
+                    <Col xs={24} lg={6}>
+                      <Space wrap>
+                        <Upload multiple accept="video/*,image/*,audio/*" showUploadList={false}
+                          beforeUpload={(file) => { setSeriesFiles((prev) => [...prev, file]); return false; }}>
+                          <Button icon={<PaperClipOutlined />}>Attach reference (optional)</Button>
+                        </Upload>
+                        <Button type="primary" icon={<AppstoreOutlined />} loading={seriesBusy} onClick={generateSeries}>
+                          Generate series
+                        </Button>
+                      </Space>
+                    </Col>
+                  </Row>
+                  {seriesFiles.length > 0 && (
+                    <Space wrap style={{ marginTop: 8 }}>
+                      {seriesFiles.map((f, i) => (
+                        <Tag key={f.name + i} closable onClose={() => setSeriesFiles(seriesFiles.filter((_, x) => x !== i))}>📎 {f.name}</Tag>
+                      ))}
+                    </Space>
+                  )}
+                  <Paragraph type="secondary" style={{ margin: "10px 0 0" }}>
+                    Uses the Mode / Model / Resolution / Length / Steps from the form on the left as the series template
+                    (Recreate mode needs an attached reference video). Shots queue one-by-one and appear grouped
+                    under <b>Jobs → 🎞️ Series</b>. Or just chat: <i>“Make a series of 4 videos about…”</i>
+                  </Paragraph>
+                  {seriesError && <Alert type="error" message={seriesError} showIcon style={{ marginTop: 10 }} />}
+                </Card>
+              )}
+
               <Row gutter={16} align="top">
                 <Col xs={24} lg={6}>
                   <Space style={{ marginBottom: 8 }}>
@@ -407,6 +559,7 @@ export default function App() {
                       { key: "plan", icon: <SyncOutlined />, label: "Plan 3 shots", description: "📋 storyboard for a coffee ad" },
                       { key: "recreate", icon: <ReloadOutlined />, label: "Recreate attached video", description: "♻️ same motion, neon night" },
                       { key: "check", icon: <RobotOutlined />, label: "Check latest job", description: "🔍 status report" },
+                      { key: "series", icon: <AppstoreOutlined />, label: "Make a series", description: "🎞️ 4 videos, one robot surfer" },
                     ]}
                     onItemClick={(info) => {
                       const q = {
@@ -414,8 +567,9 @@ export default function App() {
                         plan: "Plan a 3-shot storyboard for an ad about a coffee brand",
                         recreate: "Recreate this video: same motion and camera, but rainy neon street at night",
                         check: "Check latest job",
+                        series: "Make a series of 4 videos about a robot learning to surf",
                       }[info?.data?.key];
-                      if (q) setDeepyInput(q);
+                      if (q) { setDeepyInput(q); if (info?.data?.key === "series") setDeepyMode("series"); }
                     }} />
 
                   {deepyFiles.length > 0 && (

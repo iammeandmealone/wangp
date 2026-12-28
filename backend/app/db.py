@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     inputs_json TEXT NOT NULL DEFAULT '[]',
     outputs_json TEXT NOT NULL DEFAULT '[]',
     settings_json TEXT NOT NULL DEFAULT '{}',
+    series_id TEXT NOT NULL DEFAULT '',
+    series_title TEXT NOT NULL DEFAULT '',
+    shot_index INTEGER NOT NULL DEFAULT 0,
+    shot_count INTEGER NOT NULL DEFAULT 0,
     error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -46,6 +50,16 @@ def connect() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    # migrate pre-series databases
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
+    for col, ddl in {
+        "series_id": "TEXT NOT NULL DEFAULT ''",
+        "series_title": "TEXT NOT NULL DEFAULT ''",
+        "shot_index": "INTEGER NOT NULL DEFAULT 0",
+        "shot_count": "INTEGER NOT NULL DEFAULT 0",
+    }.items():
+        if col not in cols:
+            conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {ddl}")
     return conn
 
 
@@ -67,7 +81,8 @@ def create_job(**kw) -> dict:
         id=job_id, mode="text_to_video", prompt="", negative_prompt="",
         model_type="", resolution="832x480", video_length=81,
         num_inference_steps=30, seed=-1, status="queued", progress=0, stage="Queued",
-        inputs=[], outputs=[], settings={}, error="", created_at=now, updated_at=now,
+        inputs=[], outputs=[], settings={}, series_id="", series_title="",
+        shot_index=0, shot_count=0, error="", created_at=now, updated_at=now,
     )
     values.update(kw)
     values["inputs_json"] = json.dumps(values.pop("inputs"))

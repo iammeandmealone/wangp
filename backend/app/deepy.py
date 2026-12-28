@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS deepy_messages (
 );
 """
 
-TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_image", "check_job", "list_jobs"}
+TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_image", "generate_series", "check_job", "list_jobs"}
 MODES = {"text_to_video", "image_to_video", "video_recreate", "text_to_image"}
 
 TOOL_DEFS = [
@@ -62,6 +62,8 @@ TOOL_DEFS = [
      "params": ["mode", "model_type", "prompt", "negative_prompt", "resolution", "video_length", "num_inference_steps", "seed"]},
     {"name": "generate_image", "description": "Queue an image job through the WanGP pipeline.",
      "params": ["model_type", "prompt", "negative_prompt", "resolution", "seed"]},
+    {"name": "generate_series", "description": "Plan a multi-shot series and queue one job per shot (same pipeline queue, in order).",
+     "params": ["topic", "shot_count", "mode", "model_type", "style_prompt", "resolution", "video_length", "num_inference_steps", "seed"]},
     {"name": "check_job", "description": "Report status/outputs of a job (job_id or 'latest').",
      "params": ["job_id"]},
     {"name": "list_jobs", "description": "List recent jobs and their statuses.",
@@ -157,6 +159,7 @@ def _add_message(session_id, role, content, steps=None, attachments=None) -> dic
 def _clean_prompt(message: str) -> str:
     p = re.sub(r"^(please\s+)?(make|create|generate|animate|recreate|remake|edit|restyle|transform|plan)\b", "", message.strip(), flags=re.I)
     p = re.sub(r"^(\d+[- ]shots?( storyboard)?|storyboard|script|shot list)\s+for\s+(an?|the)\s+", "", p.strip(), flags=re.I)
+    p = re.sub(r"^(a\s+)?(series|sequence)\s+of\s+(\d+\s+)?(videos?|clips?|shots?|parts?|episodes?)?\s*(about|of|showing)?\s*", "", p.strip(), flags=re.I)
     p = re.sub(r"^(a|an|the)\s+(video|clip|film|movie|animation|image|picture|photo)\s+(of|about|showing)?\s*", "", p.strip(), flags=re.I)
     p = re.sub(r"\s+(video|clip|film|movie|animation)\s*$", "", p.strip(), flags=re.I)
     return p.strip(" .") or message.strip()
@@ -164,6 +167,16 @@ def _clean_prompt(message: str) -> str:
 
 def _has(msg: str, *words: str) -> bool:
     return any(w in msg for w in words)
+
+
+def _shots_for(topic: str, shot_count: int, style_prompt: str = "") -> list[dict]:
+    """Deterministic shot beats, shared by plan_shots and series generation."""
+    n = max(1, min(int(shot_count or 1), 12))
+    beats = ["wide establishing shot", "main action (the key moment)", "detail / close-up",
+             "reaction or consequence", "final moment / hero shot"]
+    suffix = f" — style: {style_prompt.strip()}" if style_prompt and style_prompt.strip() else ""
+    return [{"shot": i + 1, "prompt": f"{topic} — {beats[min(i, len(beats) - 1)]}{suffix}"}
+            for i in range(n)]
 
 
 def local_plan(message: str, attachments: list[Path], context: dict | None = None) -> dict:
@@ -178,8 +191,9 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
            "video_length": int(context.get("video_length") or 81),
            "seed": int(context.get("seed") if context.get("seed") is not None else -1),
            "negative_prompt": ""}
-    m = re.search(r"(\d+)\s*(shots?|scenes?)", msg)
-    shot_count = int(m.group(1)) if m else (3 if _has(msg, "storyboard", "script", " ad ", "film", "story") else 1)
+    m = re.search(r"(\d+)\s*(shots?|scenes?|videos?|parts?|episodes?)", msg)
+    shot_count = int(m.group(1)) if m else (3 if _has(msg, "storyboard", "script", " ad ", "film", "story", "series") else 1)
+    is_series = _has(msg, "series", "sequence of", "episodes") or bool(m and shot_count > 1 and m.group(2) not in {"s"}) and _has(msg, "series", "shots", "scenes", "videos", "parts", "episodes")
     wants_plan = _has(msg, "plan", "storyboard", "script", "shots", "shot list") or shot_count > 1
     wants_gen = _has(msg, "make", "create", "generate", "animate", "recreate", "remake", "restyle", "edit", "transform", "turn ")
 
@@ -200,7 +214,7 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
         return {"reply": "Here are your recent jobs.", "steps": [{"tool": "list_jobs", "params": {}}]}
 
     steps: list[dict] = []
-    if wants_plan:
+    if wants_plan and not (is_series and wants_gen):
         steps.append({"tool": "plan_shots", "params": {"topic": prompt, "shot_count": max(shot_count, 1)}})
     if not wants_gen and not wants_plan:
         # Plain description -> treat as a video request anyway (Deepy is action-first).
@@ -232,7 +246,12 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
     elif _has(msg, "720p", "1280x720", "wide", "16:9"):
         gen["resolution"] = "1280x720"
 
-    if wants_gen:
+    if wants_gen and is_series:
+        steps.append({"tool": "generate_series", "params": {
+            "topic": prompt, "shot_count": max(shot_count, 2), "mode": mode, "model_type": model,
+            "style_prompt": str(context.get("style_prompt") or ""), **gen,
+            "num_inference_steps": int(context.get("num_inference_steps") or TEMPLATES[mode]["num_inference_steps"])}})
+    elif wants_gen:
         steps.append({"tool": "generate_video", "params": {
             "mode": mode, "model_type": model, "prompt": prompt, **gen,
             "num_inference_steps": int(context.get("num_inference_steps") or TEMPLATES[mode]["num_inference_steps"])}})
@@ -240,7 +259,9 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
              "On it — generating now:" if wants_gen else "Here's my plan:")
     if alive := (mode == "video_recreate" and not has_video):
         reply = "I can recreate that video for you — attach the reference video to your next message and I'll start. "
-    if wants_plan and wants_gen:
+    elif is_series and wants_gen:
+        reply = f"🎞️ Series time — planned {max(shot_count, 2)} shots and queued them all in order (see Jobs)."
+    elif wants_plan and wants_gen:
         reply += " I've planned the shots and queued shot 1; check it in Jobs, then tell me 'continue' for the next shot."
     return {"reply": reply, "steps": steps}
 
@@ -323,6 +344,8 @@ def _queue_job(session_id, mode, params, attachments) -> dict:
         video_length=_params_int(params, "video_length", 81),
         num_inference_steps=_params_int(params, "num_inference_steps", TEMPLATES.get(mode, {}).get("num_inference_steps", 30)),
         seed=_params_int(params, "seed", -1),
+        series_id=str(params.get("_series_id") or ""), series_title=str(params.get("_series_title") or ""),
+        shot_index=_params_int(params, "_shot_index", 0), shot_count=_params_int(params, "_shot_count", 0),
     )
     dest_dir = db.job_dir(job["id"])
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -338,6 +361,53 @@ def _queue_job(session_id, mode, params, attachments) -> dict:
     return db.get_job(job["id"])
 
 
+def _needs_input(mode: str, attachments: list[Path]) -> str | None:
+    if mode == "video_recreate" and not any(p.suffix.lower() in {".mp4", ".mov", ".webm", ".mkv", ".avi"} for p in attachments):
+        return "Attach the reference video to continue (recreate needs a source video)."
+    if mode == "image_to_video" and not any(p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} for p in attachments):
+        return "Attach a start image to continue (image-to-video needs one)."
+    return None
+
+
+def generate_series_jobs(session_id: str, params: dict, attachments: list[Path]) -> dict:
+    """Plan a series and queue one job per shot, in order, on the normal queue.
+
+    Returns {"status": "queued"|"needs_input", "series_id", "shots":[{shot,prompt,job_id}]}.
+    Jobs carry series_id/shot_index so the UI can group them as one series.
+    """
+    topic = str(params.get("topic") or params.get("prompt") or "").strip()
+    mode = params.get("mode") if params.get("mode") in MODES else "text_to_video"
+    need = _needs_input(mode, attachments)
+    if need:
+        return {"status": "needs_input", "summary": need, "series_id": "", "shots": []}
+    if not topic:
+        return {"status": "needs_input", "summary": "Give the series a topic/prompt.", "series_id": "", "shots": []}
+    shots = _shots_for(topic, _params_int(params, "shot_count", 3), str(params.get("style_prompt") or ""))
+    series_id = uuid.uuid4().hex
+    out_shots = []
+    for shot in shots:
+        job_params = {**params, "prompt": shot["prompt"],
+                      "_series_id": series_id, "_series_title": topic,
+                      "_shot_index": shot["shot"] - 1, "_shot_count": len(shots)}
+        if mode == "text_to_image":
+            job = _queue_job(session_id, mode, job_params, [])
+        else:
+            job = _queue_job(session_id, mode, job_params, attachments)
+        out_shots.append({**shot, "job_id": job["id"]})
+    return {"status": "queued", "series_id": series_id,
+            "summary": f"Queued series of {len(out_shots)} shot(s) for: {topic} — watch them in Jobs, in order.",
+            "shots": out_shots}
+
+
+def record_series_message(session_id: str, topic: str, result: dict, attachments=None) -> dict:
+    """Persist a series generation as an assistant message (endpoint path)."""
+    step = {"tool": "generate_series", "status": result.get("status", "queued"),
+            "series_id": result.get("series_id", ""), "summary": result.get("summary", ""),
+            "shots": result.get("shots", [])}
+    return _add_message(session_id, "assistant",
+                        f"🎞️ {result.get('summary', 'Series queued.')}", steps=[step], attachments=attachments or [])
+
+
 def execute_steps(session_id: str, steps: list[dict], attachments: list[Path]) -> list[dict]:
     results = []
     for st in steps:
@@ -345,14 +415,10 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path]) -
         try:
             if tool == "plan_shots":
                 topic = str(params.get("topic") or "video")
-                n = max(1, min(_params_int(params, "shot_count", 3), 12))
-                shots = []
-                beats = ["wide establishing shot", "main action (the key moment)", "detail / close-up",
-                         "reaction or consequence", "final moment / hero shot"]
-                for i in range(n):
-                    shots.append({"shot": i + 1, "prompt": f"{topic} — {beats[min(i, len(beats)-1)]}"})
+                shots = _shots_for(topic, _params_int(params, "shot_count", 3),
+                                   str(params.get("style_prompt") or ""))
                 results.append({"tool": tool, "status": "done",
-                                "summary": f"Planned {n} shot(s) for: {topic}", "shots": shots})
+                                "summary": f"Planned {len(shots)} shot(s) for: {topic}", "shots": shots})
             elif tool == "build_settings":
                 mode = params.get("mode") if params.get("mode") in MODES else "text_to_video"
                 demo_job = {"mode": mode, "prompt": params.get("prompt", ""), "model_type": params.get("model_type", ""),
@@ -377,6 +443,11 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path]) -
                 job = _queue_job(session_id, "text_to_image", params, [])
                 results.append({"tool": tool, "status": "queued", "job_id": job["id"],
                                 "summary": f"Queued image job {job['id'][:8]}… · {job['model_type']} — watch it in Jobs."})
+            elif tool == "generate_series":
+                res = generate_series_jobs(session_id, params, attachments)
+                results.append({"tool": tool, "status": res["status"], "series_id": res.get("series_id", ""),
+                                "job_ids": [s["job_id"] for s in res.get("shots", [])],
+                                "summary": res.get("summary", ""), "shots": res.get("shots", [])})
             elif tool == "check_job":
                 wanted = str(params.get("job_id") or "latest")
                 job = None
@@ -423,6 +494,8 @@ def handle_message(session_id: str, message: str, attachments: list[Path] | None
     results = execute_steps(session_id, plan.get("steps") or [], attachments)
     reply = plan.get("reply") or "On it."
     job_ids = [r["job_id"] for r in results if r.get("job_id")]
+    for r in results:
+        job_ids.extend(r.get("job_ids") or [])
     if job_ids:
         reply += f" Job(s) started: {', '.join(j[:8] + '…' for j in job_ids)} (see Jobs panel)."
     assistant_msg = _add_message(session_id, "assistant", reply, steps=results)

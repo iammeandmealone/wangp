@@ -321,6 +321,62 @@ async def deepy_send_message(
         raise HTTPException(404, "session not found")
 
 
+@app.post("/api/deepy/sessions/{session_id}/series", status_code=201)
+async def deepy_generate_series(
+    session_id: str,
+    topic: str = Form(""),
+    shot_count: int = Form(3),
+    mode: str = Form("text_to_video"),
+    model_type: str = Form(""),
+    style_prompt: str = Form(""),
+    resolution: str = Form("832x480"),
+    video_length: int = Form(81),
+    num_inference_steps: int = Form(30),
+    seed: int = Form(-1),
+    files: list[UploadFile] = File(default=[]),
+    x_api_key: str | None = Header(default=None),
+):
+    """Simple Series UI backend: plan N shots, queue one job per shot in order."""
+    _check_key(x_api_key)
+    if not deepy.get_session(session_id):
+        raise HTTPException(404, "session not found")
+    if not topic.strip():
+        raise HTTPException(422, "topic is required")
+    if mode not in deepy.MODES:
+        raise HTTPException(422, f"Unknown mode {mode!r}")
+    upload_dir = deepy.deepy_upload_dir(session_id)
+    attachments: list[Path] = []
+    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
+    for f in files or []:
+        if not f.filename:
+            continue
+        ext = Path(f.filename).suffix.lower()
+        if ext not in config.ALLOWED_EXTENSIONS:
+            raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
+        dest = upload_dir / _safe_name(f.filename)
+        if dest.exists():
+            dest = upload_dir / f"{uuid.uuid4().hex[:6]}_{_safe_name(f.filename)}"
+        size = 0
+        with dest.open("wb") as out:
+            while chunk := await f.read(1024 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    dest.unlink(missing_ok=True)
+                    raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
+                out.write(chunk)
+        attachments.append(dest)
+    result = deepy.generate_series_jobs(session_id, {
+        "topic": topic.strip(), "shot_count": shot_count, "mode": mode,
+        "model_type": model_type or deepy.TEMPLATES.get(mode, {}).get("model_type", ""),
+        "style_prompt": style_prompt, "resolution": resolution,
+        "video_length": video_length, "num_inference_steps": num_inference_steps, "seed": seed,
+    }, attachments)
+    if result["status"] == "needs_input":
+        raise HTTPException(422, result["summary"])
+    deepy.record_series_message(session_id, topic.strip(), result, attachments=attachments)
+    return result
+
+
 # Serve the static frontend at / (mounted last so /api/* wins)
 if FRONTEND_DIR.is_dir():
     app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")

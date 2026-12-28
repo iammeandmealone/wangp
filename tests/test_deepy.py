@@ -39,7 +39,7 @@ def test_tools_and_health():
     with TestClient(app) as client:
         names = {t["name"] for t in client.get("/api/deepy/tools").json()["tools"]}
         assert names == {"plan_shots", "build_settings", "generate_video",
-                         "generate_image", "check_job", "list_jobs"}
+                         "generate_image", "generate_series", "check_job", "list_jobs"}
         h = client.get("/api/health").json()
         assert h["deepy"]["planner"] == "local"  # no DEEPY_LLM_MODEL in tests
 
@@ -87,6 +87,47 @@ def test_deepy_recreate_needs_attached_video():
         assert gen2["status"] == "queued", gen2
         job = wait_for(client, gen2["job_id"])
         assert job["mode"] == "video_recreate" and job["status"] == "succeeded", job
+
+
+def test_deepy_series_endpoint_queues_shots_in_order():
+    with TestClient(app) as client:
+        sid = new_session(client)
+        r = client.post(f"/api/deepy/sessions/{sid}/series", data={
+            "topic": "a robot learning to surf", "shot_count": 3, "mode": "text_to_video",
+            "style_prompt": "same robot, same cinematic style",
+        })
+        assert r.status_code == 201, r.text
+        body = r.json()
+        assert body["series_id"] and len(body["shots"]) == 3, body
+        jobs = []
+        for shot in body["shots"]:
+            job = wait_for(client, shot["job_id"])
+            assert job["status"] == "succeeded", job
+            jobs.append(job)
+        assert {j["series_id"] for j in jobs} == {body["series_id"]}
+        assert [j["shot_index"] for j in sorted(jobs, key=lambda j: j["shot_index"])] == [0, 1, 2]
+        assert all(j["shot_count"] == 3 and "robot" in j["series_title"] for j in jobs)
+        # series was recorded in the chat session
+        saved = client.get(f"/api/deepy/sessions/{sid}").json()
+        assert "series" in saved["messages"][-1]["content"].lower()
+
+
+def test_deepy_series_recreate_needs_video():
+    with TestClient(app) as client:
+        sid = new_session(client)
+        r = client.post(f"/api/deepy/sessions/{sid}/series", data={
+            "topic": "neon remake", "shot_count": 2, "mode": "video_recreate"})
+        assert r.status_code == 422, r.text  # no reference video attached
+
+
+def test_deepy_chat_series_request():
+    with TestClient(app) as client:
+        sid = new_session(client)
+        out = send(client, sid, "Make a series of 3 videos about a robot learning to surf")
+        series = [s for s in out["steps"] if s["tool"] == "generate_series"]
+        assert series and series[0]["status"] == "queued" and len(series[0].get("job_ids", [])) == 3, out["steps"]
+        for jid in series[0]["job_ids"]:
+            assert wait_for(client, jid)["series_id"] == series[0]["series_id"]
 
 
 def test_deepy_local_planner_modes():
