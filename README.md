@@ -431,7 +431,7 @@ recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`
   one GPU box. Put the backend behind a TLS reverse proxy; never expose
   open mode publicly (always set `WANGP_API_KEY`).
 - **Model list** — `/api/models` is a starting point; populate it from
-  `session.list_model_metadata(main_output="video", inputs="video")` (API mode)
+  `session.list_model_metadata(main_output="video", inputs="video")` (API mode; discovery `init()` is best-effort — a failure quietly yields the curated catalog)
   or from your WanGP install's definitions.
 - **Trim/extract frames before upload** — add an ffmpeg preprocessing step in
   the worker (extract start frame for i2v, cap length to the model's limit).

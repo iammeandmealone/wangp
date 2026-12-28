@@ -76,17 +76,17 @@ TOOL_DEFS = [
     {"name": "plan_shots", "description": "Break a request into a shot list (no generation).",
      "params": ["topic", "shot_count"]},
     {"name": "build_settings", "description": "Preview the official WanGP settings dict for a request (no generation).",
-     "params": ["mode", "model_type", "prompt"]},
+     "params": ["mode", "model_type", "template", "prompt", "negative_prompt", "resolution", "video_length", "num_inference_steps", "seed", "settings"]},
     {"name": "generate_video", "description": "Queue a video job (text/image-to-video or video recreate) through the WanGP pipeline.",
-     "params": ["mode", "model_type", "prompt", "negative_prompt", "resolution", "video_length", "num_inference_steps", "seed"]},
+     "params": ["mode", "model_type", "template", "prompt", "negative_prompt", "resolution", "video_length", "num_inference_steps", "seed", "settings"]},
     {"name": "generate_image", "description": "Queue an image job through the WanGP pipeline.",
-     "params": ["model_type", "prompt", "negative_prompt", "resolution", "seed"]},
+     "params": ["model_type", "template", "prompt", "negative_prompt", "resolution", "seed", "settings"]},
     {"name": "generate_series", "description": "Plan a multi-shot series and queue one job per shot (same pipeline queue, in order).",
      "params": ["topic", "shot_count", "mode", "model_type", "style_prompt", "resolution", "video_length", "num_inference_steps", "seed"]},
     {"name": "check_job", "description": "Report status/outputs of a job (job_id or 'latest').",
      "params": ["job_id"]},
     {"name": "list_jobs", "description": "List recent jobs and their statuses.",
-     "params": []},
+     "params": ["limit", "status"]},
     {"name": "list_models", "description": "Discover WanGP models (curated catalog; live metadata in api mode) optionally filtered by mode/query.",
      "params": ["mode", "query"]},
     {"name": "model_info", "description": "Inspect one model_type: catalog role, and in api mode its live schema/defaults/availability from WanGP.",
@@ -482,10 +482,14 @@ def make_plan(message, attachments, history=None, context=None) -> tuple[dict, s
 # Tool execution
 # --------------------------------------------------------------------------
 def _params_int(params, key, default):
+    raw = params.get(key) if params.get(key) is not None else default
     try:
-        return int(params.get(key) if params.get(key) is not None else default)
-    except Exception:
-        return default
+        return int(raw)
+    except (TypeError, ValueError):
+        try:
+            return int(float(raw))
+        except Exception:
+            return default
 
 
 def _queue_job(session_id, mode, params, attachments) -> dict:
@@ -497,6 +501,7 @@ def _queue_job(session_id, mode, params, attachments) -> dict:
         video_length=_params_int(params, "video_length", 81),
         num_inference_steps=_params_int(params, "num_inference_steps", TEMPLATES.get(mode, {}).get("num_inference_steps", 30)),
         seed=_params_int(params, "seed", -1),
+        settings=params.get("settings") if isinstance(params.get("settings"), dict) else {},
         series_id=str(params.get("_series_id") or ""), series_title=str(params.get("_series_title") or ""),
         shot_index=_params_int(params, "_shot_index", 0), shot_count=_params_int(params, "_shot_count", 0),
     )
@@ -577,9 +582,12 @@ def _live_session():
     import sys
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
-    from shared.api import init
-    _agent_session = init(root=root, output_dir=config.OUTPUT_DIR / "_agent_discovery",
-                          cli_args=config.WANGP_CLI_ARGS or None, console_output=False)
+    try:
+        from shared.api import init
+        _agent_session = init(root=root, output_dir=config.OUTPUT_DIR / "_agent_discovery",
+                              cli_args=list(config.WANGP_CLI_ARGS or []), console_output=False)
+    except Exception:
+        return None  # discovery is best-effort; the curated catalog still works
     return _agent_session
 
 
@@ -695,8 +703,17 @@ def _preflight(mode: str, params: dict, attachments: list[Path]) -> dict:
         errors.append("A prompt is required for text generation.")
     res = str(params.get("resolution") or "")
     m = re.match(r"(\d+)x(\d+)$", res)
-    if m and (int(m.group(1)) > 1920 or int(m.group(2)) > 1920):
+    if res and not m:
+        errors.append(f"Resolution must look like '832x480' (got '{res}').")
+    elif m and (int(m.group(1)) > 1920 or int(m.group(2)) > 1920):
         warnings.append(f"Resolution {res} is very large — expect high VRAM/time on real models.")
+    for _key, _label in (("video_length", "video_length"), ("num_inference_steps", "num_inference_steps")):
+        if params.get(_key) is not None:
+            try:
+                if int(float(params[_key])) < 1:
+                    errors.append(f"{_label} must be at least 1 (got {params[_key]!r}).")
+            except (TypeError, ValueError):
+                errors.append(f"{_label} must be a number (got {params[_key]!r}).")
     frames = params.get("video_length")
     try:
         if frames is not None and int(frames) > 240 and config.WANGP_MODE == "live":
@@ -711,15 +728,12 @@ def _preflight(mode: str, params: dict, attachments: list[Path]) -> dict:
 
 def _resolve_job(params: dict) -> dict | None:
     wanted = str(params.get("job_id") or "latest")
-    job = None
     if wanted != "latest":
-        job = db.get_job(wanted)
-        if job is None:
-            job = next((j for j in db.list_jobs(200) if j["id"].startswith(wanted)), None)
-    if job is None:
-        jobs = db.list_jobs(1)
-        job = jobs[0] if jobs else None
-    return job
+        # An explicit id that doesn't match means NO job — silently falling
+        # back to the latest would inspect/regenerate the wrong job.
+        return _find_job(wanted)
+    jobs = db.list_jobs(1)
+    return jobs[0] if jobs else None
 
 
 def _probe_media(path: Path) -> str:
@@ -769,9 +783,14 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                 results.append({"tool": tool, "status": "done",
                                 "summary": f"Planned {len(shots)} shot(s) for: {topic}", "shots": shots})
             elif tool == "build_settings":
+                params = _effective_params(params, context or {})
                 mode = params.get("mode") if params.get("mode") in MODES else "text_to_video"
-                demo_job = {"mode": mode, "prompt": params.get("prompt", ""), "model_type": params.get("model_type", ""),
-                            "resolution": "832x480", "video_length": 81, "num_inference_steps": 30, "seed": -1, "settings": {}}
+                demo_job = {"mode": mode, "prompt": params.get("prompt", ""), "negative_prompt": params.get("negative_prompt", ""),
+                            "model_type": params.get("model_type", ""), "resolution": params.get("resolution", "832x480"),
+                            "video_length": _params_int(params, "video_length", 81),
+                            "num_inference_steps": _params_int(params, "num_inference_steps", 30),
+                            "seed": _params_int(params, "seed", -1),
+                            "settings": params.get("settings") if isinstance(params.get("settings"), dict) else {}}
                 settings = build_settings(demo_job, attachments)
                 results.append({"tool": tool, "status": "done", "summary": "Settings preview (nothing generated)",
                                 "settings": settings})
@@ -811,7 +830,8 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                 demo_job = {"mode": mode, "prompt": params.get("prompt", ""), "model_type": params.get("model_type", ""),
                             "resolution": params.get("resolution", "832x480"), "video_length": _params_int(params, "video_length", 81),
                             "num_inference_steps": _params_int(params, "num_inference_steps", 30),
-                            "seed": _params_int(params, "seed", -1), "settings": {}}
+                            "seed": _params_int(params, "seed", -1),
+                            "settings": params.get("settings") if isinstance(params.get("settings"), dict) else {}}
                 settings = build_settings(demo_job, attachments)
                 bits = ["✅ ready"] if preflight["ok"] else ["❌ " + " ".join(preflight["errors"])]
                 if preflight["warnings"]:
@@ -881,16 +901,10 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                                 "model_type": r.get("model_type", ""), "model": r.get("model"), "live": r.get("live", {})})
             elif tool == "check_job":
                 wanted = str(params.get("job_id") or "latest")
-                job = None
-                if wanted != "latest":
-                    job = db.get_job(wanted)
-                    if job is None:  # allow short prefix
-                        job = next((j for j in db.list_jobs(200) if j["id"].startswith(wanted)), None)
+                job = _resolve_job(params)
                 if job is None:
-                    jobs = db.list_jobs(1)
-                    job = jobs[0] if jobs else None
-                if job is None:
-                    results.append({"tool": tool, "status": "error", "summary": "No jobs yet."})
+                    summary = f"No job matching '{wanted}'." if wanted != "latest" else "No jobs yet."
+                    results.append({"tool": tool, "status": "error", "summary": summary})
                 else:
                     outs = [Path(p).name for p in job.get("outputs", [])]
                     results.append({"tool": tool, "status": "done", "job_id": job["id"],
@@ -899,11 +913,17 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                                                + (f" · outputs: {', '.join(outs)}" if outs else "")
                                                + (f" · error: {job['error']}" if job.get("error") else "")})
             elif tool == "list_jobs":
-                lines = [f"{j['id'][:8]}… {j['status']} · {j['mode']} · {(j['prompt'] or '')[:40]}" for j in db.list_jobs(10)]
+                limit = max(1, min(_params_int(params, "limit", 10), 25))
+                status_filter = str(params.get("status") or "")
+                recent = db.list_jobs(200 if status_filter else limit)
+                if status_filter:
+                    recent = [j for j in recent if j["status"] == status_filter][:limit]
+                lines = [f"{j['id'][:8]}… {j['status']} · {j['mode']} · {(j['prompt'] or '')[:40]}" for j in recent]
+                label = f"Recent jobs with status {status_filter}:\n" if status_filter else "Recent jobs:\n"
                 results.append({"tool": tool, "status": "done",
-                                "summary": "Recent jobs:\n" + ("\n".join(lines) if lines else "none yet")})
+                                "summary": label + ("\n".join(lines) if lines else "none yet")})
             else:
-                results.append({"tool": str(tool), "status": "error", "summary": "Unknown tool (ignored)."})
+                results.append({"tool": str(tool), "status": "error", "summary": f"Unknown tool '{tool}' (ignored). Valid tools: {', '.join(sorted(TOOL_NAMES))}."})
         except Exception as exc:  # a failed tool step must not kill the chat
             results.append({"tool": str(tool), "status": "error", "summary": f"Tool failed: {exc}"})
     return results

@@ -23,3 +23,5 @@ frontend/dist/
 
 # Real WanGP checkout used only for local settings validation (never shipped)
 WanGP/
+
+tests/data/

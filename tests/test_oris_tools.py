@@ -1,0 +1,92 @@
+"""Oris tool-layer tests: execute_steps dispatch, argument resolution,
+preflight validation, and params plumbing (template defaults, advanced
+settings passthrough, list_jobs limit/status). Direct tool calls — no
+chat/LLM involved, no worker timing assumptions beyond DB rows.
+"""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+os.environ.setdefault("WANGP_MODE", "live")
+os.environ.setdefault("DATA_DIR", str(Path(__file__).resolve().parents[1] / "data" / "test"))
+
+from app import db, oris  # noqa: E402
+
+
+def _session():
+    return oris.create_session("tools-test")["id"]
+
+
+def _run(sid, tool, params):
+    return oris.execute_steps(sid, [{"tool": tool, "params": params}], [])[0]
+
+
+def test_resolve_job_explicit_id_never_falls_back_to_latest():
+    sid = _session()
+    job = oris._queue_job(sid, "text_to_video", {"prompt": "resolve-me"}, [])
+    assert oris._resolve_job({"job_id": job["id"][:6]})["id"] == job["id"]       # prefix works
+    assert oris._resolve_job({"job_id": "zzzz-no-such-job"}) is None            # explicit miss = None
+    assert oris._resolve_job({})["id"] == job["id"]                             # latest = just created
+
+
+def test_check_job_unknown_id_reports_the_id_not_latest():
+    sid = _session()
+    oris._queue_job(sid, "text_to_video", {"prompt": "some job exists"}, [])
+    r = _run(sid, "check_job", {"job_id": "qqqqnope"})
+    assert r["status"] == "error" and "qqqqnope" in r["summary"]
+
+
+def test_build_settings_tool_uses_template_defaults():
+    sid = _session()
+    tpl = oris.find_template("Wan Text-to-Video")
+    r = _run(sid, "build_settings", {"template": "Wan Text-to-Video", "prompt": "demo"})
+    assert r["status"] == "done"
+    assert r["settings"]["model_type"] == tpl["model_type"] == "t2v_2_2"
+    assert r["settings"]["resolution"] == tpl["defaults"]["resolution"]
+
+
+def test_generate_video_passes_advanced_settings_through():
+    sid = _session()
+    r = _run(sid, "generate_video",
+             {"prompt": "settings passthrough demo", "settings": {"denoising_strength": 0.5}})
+    assert r["status"] == "queued"
+    job = db.get_job(r["job_id"])
+    assert job["settings"] == {"denoising_strength": 0.5}
+
+
+def test_preflight_rejects_bad_resolution_and_counts():
+    pf = oris._preflight("text_to_video",
+                         {"prompt": "x", "resolution": "big", "video_length": 0,
+                          "num_inference_steps": 0}, [])
+    assert not pf["ok"]
+    joined = " ".join(pf["errors"])
+    assert "Resolution must look like" in joined
+    assert "video_length must be at least 1" in joined
+    assert "num_inference_steps must be at least 1" in joined
+
+
+def test_unknown_tool_names_itself_and_lists_valid_tools():
+    sid = _session()
+    r = _run(sid, "hail_mary", {})
+    assert r["status"] == "error" and "hail_mary" in r["summary"] and "plan_shots" in r["summary"]
+
+
+def test_list_jobs_honours_limit_and_status():
+    sid = _session()
+    oris._queue_job(sid, "text_to_video", {"prompt": "filt-first"}, [])
+    second = oris._queue_job(sid, "text_to_video", {"prompt": "filt-second"}, [])
+    r = _run(sid, "list_jobs", {"limit": 1})
+    lines = r["summary"].splitlines()
+    assert len(lines) == 2 and "filt-second" in lines[1]  # header + newest only
+    r = _run(sid, "list_jobs", {"status": "queued", "limit": 2})
+    assert "with status queued" in r["summary"]
+    assert "filt-second" in r["summary"] and "filt-first" in r["summary"]
+    assert second["status"] == "queued"
+
+
+def test_params_int_tolerates_float_strings():
+    assert oris._params_int({"n": "12.9"}, "n", 0) == 12
+    assert oris._params_int({"n": 7.0}, "n", 0) == 7
+    assert oris._params_int({"n": "abc"}, "n", 5) == 5
+    assert oris._params_int({}, "n", 5) == 5
