@@ -147,3 +147,10 @@ def test_oris_tags_clickable_and_series_template_live():
     assert 'setAgentInput("Regenerate it with a new seed")' in app
     assert "Series template (from Create)" in app
     assert "form on the left" not in app
+
+
+def test_setup_hints_match_state():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "Paste the bridge URL above" in app and "colab_runner.py" in app
+    assert "credStatus?.colab_token_set && (" in app
+    assert "credStatus?.llm_key_set && (" in app

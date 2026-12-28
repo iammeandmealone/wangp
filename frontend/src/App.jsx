@@ -1276,7 +1276,7 @@ export default function App() {
                 <Text code>WANGP_API_KEY</Text> on the server if you share the site.
               </Paragraph>
               <ol className="credential-steps">
-                <li>Run the Colab notebook to the end.</li>
+                <li>Run the Colab notebook to the end — or locally: <Text code>python colab/colab_runner.py</Text> (add <Text code>--slow</Text> to follow along).</li>
                 <li>Copy the URL + token from its READY box and paste them below (mode <Text code>colab</Text>).</li>
                 <li><strong>Save</strong>, then <strong>Test Colab bridge</strong>.</li>
               </ol>
@@ -1297,28 +1297,30 @@ export default function App() {
                   <Input.Password value={credColabToken} onChange={(e) => setCredColabToken(e.target.value)}
                     placeholder={credStatus?.colab_token_set ? "•••••••• saved — leave blank to keep" : "paste the TOKEN from your notebook"} />
                 </Form.Item>
-                <Checkbox checked={clearColabToken} onChange={(e) => setClearColabToken(e.target.checked)} style={{ marginBottom: 12 }}>
-                  Remove the saved Colab token on save
-                </Checkbox>
+                {credStatus?.colab_token_set && (
+                  <Checkbox checked={clearColabToken} onChange={(e) => setClearColabToken(e.target.checked)} style={{ marginBottom: 12 }}>
+                    Remove the saved Colab token on save
+                  </Checkbox>)}
                 <Form.Item label="Oris LLM API key (optional)" tooltip="Set it and Oris uses the good primary model below (default gpt-4o, fallback gpt-4o-mini) via the base URL; leave unset for the built-in local planner">
                   <Input.Password value={credLlmKey} onChange={(e) => setCredLlmKey(e.target.value)}
                     placeholder={credStatus?.llm_key_set ? "•••••••• saved — leave blank to keep" : "sk-… (optional)"} />
                 </Form.Item>
-                <Checkbox checked={clearLlmKey} onChange={(e) => setClearLlmKey(e.target.checked)} style={{ marginBottom: 12 }}>
-                  Remove the saved LLM key on save
-                </Checkbox>
+                {credStatus?.llm_key_set && (
+                  <Checkbox checked={clearLlmKey} onChange={(e) => setClearLlmKey(e.target.checked)} style={{ marginBottom: 12 }}>
+                    Remove the saved LLM key on save
+                  </Checkbox>)}
                 <Row gutter={12}>
-                  <Col span={12}>
+                  <Col xs={24} lg={12}>
                     <Form.Item label="LLM base URL (OpenAI-compatible)">
                       <Input value={credLlmBase} onChange={(e) => setCredLlmBase(e.target.value)} placeholder="https://api.openai.com/v1" />
                     </Form.Item>
                   </Col>
-                  <Col span={12}>
+                  <Col xs={24} md={12} lg={6}>
                     <Form.Item label="LLM model (primary)" tooltip="The good model tried first (default gpt-4o).">
                       <Input value={credLlmModel} onChange={(e) => setCredLlmModel(e.target.value)} placeholder="gpt-4o" />
                     </Form.Item>
                   </Col>
-                  <Col span={12}>
+                  <Col xs={24} md={12} lg={6}>
                     <Form.Item label="LLM fallback model" tooltip="Tried automatically if the primary fails (default gpt-4o-mini); clear both models + key for the local planner.">
                       <Input value={credLlmFallback} onChange={(e) => setCredLlmFallback(e.target.value)} placeholder="gpt-4o-mini" />
                     </Form.Item>
@@ -1340,10 +1342,19 @@ export default function App() {
                   Send tiny test job via Colab
                 </Button>
               </Space>
-              {!(credStatus?.colab_url_set && credStatus?.mode === "colab") && (
+              {!credStatus?.colab_url_set && (
                 <Text type="secondary" style={{ display: "block", marginTop: 8 }}>
-                  Tip: after a passing bridge test, click <strong>Save credentials</strong> — then
-                  “Send tiny test job” proves the full pipeline (settings → files → GPU → output) end-to-end.
+                  Paste the bridge URL above and click <strong>Save credentials</strong> — Test and Copy unlock once it’s saved.
+                </Text>
+              )}
+              {credStatus?.colab_url_set && credStatus?.mode !== "colab" && (
+                <Text type="secondary" style={{ display: "block", marginTop: 8 }}>
+                  Bridge URL saved. Set <strong>Pipeline mode</strong> to <Text code>colab</Text> and Save — a passing bridge test switches it for you.
+                </Text>
+              )}
+              {credStatus?.colab_url_set && credStatus?.mode === "colab" && (
+                <Text type="secondary" style={{ display: "block", marginTop: 8 }}>
+                  Tip: <strong>Send tiny test job via Colab</strong> proves the full pipeline (settings → files → GPU → output) end-to-end.
                 </Text>
               )}
               {credTest && (
