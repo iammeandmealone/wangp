@@ -127,7 +127,7 @@ AGENT_PROFILES = {
                         "If the user wants something generated, finish by saying so and what to ask instead.\n"},
     "creator": {"description": "Generation-focused subagent: create jobs, validate first.",
                 "tools": {"plan_shots", "build_settings", "validate_settings", "generate_video",
-                          "generate_series", "list_models", "model_info", "list_templates",
+                          "generate_series", "list_models", "model_info", "list_templates", "list_presets",
                           "cancel_job", "delete_job"},
                 "prompt": "You are in creator mode: focus on generating. Validate with validate_settings when unsure, "
                           "then queue, and report the job id from the result.\n"},
