@@ -36,7 +36,7 @@ function MediaDropSlot({ file, onChange, label, accept }) {
           </Button>
         </Space>
       ) : (
-        <Upload
+        <Upload.Dragger
           accept={accept}
           showUploadList={false}
           beforeUpload={(f) => {
@@ -44,8 +44,11 @@ function MediaDropSlot({ file, onChange, label, accept }) {
             return false;
           }}
         >
-          <Button icon={<CloudUploadOutlined />}>{label}</Button>
-        </Upload>
+          <Space size="small">
+            <CloudUploadOutlined />
+            <span>{label} — click or drop</span>
+          </Space>
+        </Upload.Dragger>
       )}
     </div>
   );
