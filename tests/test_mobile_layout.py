@@ -201,3 +201,10 @@ def test_download_buttons_use_short_labels():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
     assert app.count('pop().toUpperCase()') >= 2  # single jobs + series shots
     assert "download>{name}</Button>" not in app  # no more giant filename pills
+
+
+def test_live_mode_labeled_as_demo_not_ai():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "Demo · CPU preview (not AI)" in app
+    assert "procedural CPU preview, NOT AI generation" in app
+    assert "Live · CPU pipeline" not in app

@@ -734,7 +734,7 @@ export default function App() {
             <Space wrap size={8}>
               <span className="status-pill">
                 <span className={`status-dot ${health.mode === "colab" ? "is-colab" : ""}`} />
-                {health.mode === "live" ? "Live · CPU pipeline"
+                {health.mode === "live" ? "Demo · CPU preview (not AI)"
                   : health.mode === "colab" ? "Colab GPU pipeline"
                   : `WanGP · ${health.mode}`}
               </span>
@@ -919,7 +919,7 @@ export default function App() {
                   <div className="pipeline-quick">
                     <Text className="pipeline-quick-label">Pipeline mode — WanGP core</Text>
                     <Select value={credMode} onChange={setCredMode} style={{ width: "100%" }} options={[
-                      { value: "live", label: "live — CPU ffmpeg in this preview" },
+                      { value: "live", label: "live — demo only: procedural CPU preview, NOT AI generation" },
                       { value: "cli", label: "cli — downloaded WanGP on this machine (GPU)" },
                       { value: "api", label: "api — WanGP in-process (GPU)" },
                       { value: "colab", label: "colab — WanGP on your Colab GPU (URL + token in Credentials)" },
@@ -1367,7 +1367,7 @@ export default function App() {
               <Form layout="vertical">
                 <Form.Item label="Pipeline mode" tooltip="live = CPU here now · cli/api = downloaded WanGP on a GPU machine · colab = your Colab GPU via the bridge below">
                   <Select value={credMode} onChange={setCredMode} options={[
-                    { value: "live", label: "live — CPU ffmpeg in this preview (no GPU)" },
+                    { value: "live", label: "live — demo only: procedural CPU preview, NOT AI generation" },
                     { value: "cli", label: "cli — downloaded WanGP on this machine (needs GPU)" },
                     { value: "api", label: "api — WanGP in-process (needs GPU)" },
                     { value: "colab", label: "colab — WanGP on your Colab GPU (needs URL + token below)" },
