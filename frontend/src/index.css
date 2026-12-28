@@ -260,9 +260,16 @@ pre.tool-detail {
   .mobile-tab-spacer { display: block; height: 72px; }
 }
 
+@media (max-width: 900px) {
+  .header-wangp-tag { display: none; }   /* the pill already says the mode; save the row */
+  .brand-mark { width: 36px; height: 36px; border-radius: 10px; font-size: 17px; }
+  .header-inner { padding: 8px 14px; gap: 8px; }
+  .status-pill { padding: 5px 10px; font-size: 12px; }
+}
+
 @media (max-width: 560px) {
   .brand-sub { display: none; }
-  .status-pill { font-size: 12px; padding: 6px 10px; }
+  .ant-steps-item-title { font-size: 11px; white-space: nowrap; }
 }
 
 /* ---------- fine polish: no sideways scroll, snappy taps, fitted overlays ---------- */

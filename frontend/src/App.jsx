@@ -739,8 +739,8 @@ export default function App() {
                   : `WanGP · ${health.mode}`}
               </span>
               {health.wangp_found
-                ? <Tag color="geekblue">WanGP ready</Tag>
-                : <Tag color="error">WanGP not found</Tag>}
+                ? <Tag className="header-wangp-tag" color="geekblue">WanGP ready</Tag>
+                : <Tag className="header-wangp-tag" color="error">WanGP not found</Tag>}
             </Space>
           ) : (
             <span className="status-pill"><span className="status-dot warn" />Connecting…</span>

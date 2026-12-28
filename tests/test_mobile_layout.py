@@ -188,3 +188,10 @@ def test_jobs_sort_toggle():
 def test_jobs_polling_limit_and_hidden_skip():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
     assert "/api/jobs?limit=500" in app and "!document.hidden" in app
+
+
+def test_mobile_header_compact_and_steps_titles():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
+    assert "header-wangp-tag" in app and ".header-wangp-tag { display: none; }" in css
+    assert ".ant-steps-item-title { font-size: 11px" in css
