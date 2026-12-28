@@ -131,10 +131,29 @@ class FakePipeline:
             progress_cb(100, "Done (fake pipeline)")
             return [dest]
 
+        if job.get("mode") == "text_to_image":
+            dest = output_dir / f"generated_{job['id'][:8]}.png"
+            self._render_text_png(job.get("prompt", "WanGP"), dest)
+            progress_cb(100, "Done (fake pipeline)")
+            return [dest]
+
         dest = output_dir / f"generated_{job['id'][:8]}.gif"
         self._render_text_gif(job.get("prompt", "WanGP"), dest, is_cancelled)
         progress_cb(100, "Done (fake pipeline)")
         return [dest]
+
+    @staticmethod
+    def _render_text_png(prompt: str, dest: Path) -> None:
+        try:
+            from PIL import Image, ImageDraw
+        except ImportError as exc:  # pragma: no cover
+            raise PipelineError("Fake pipeline needs Pillow: pip install pillow") from exc
+        img = Image.new("RGB", (512, 320), (24, 32, 64))
+        d = ImageDraw.Draw(img)
+        d.ellipse([226, 110, 286, 170], fill=(255, 190, 60))
+        d.text((16, 280), (prompt or "generated image")[:70], fill=(255, 255, 255))
+        d.text((16, 16), "FAKE image (no GPU pipeline)", fill=(160, 200, 255))
+        img.save(dest)
 
     @staticmethod
     def _render_text_gif(prompt: str, dest: Path, is_cancelled) -> None:

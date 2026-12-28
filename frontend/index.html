@@ -24,6 +24,7 @@
           <option value="text_to_video">Text → Video</option>
           <option value="image_to_video">Image → Video (start frame)</option>
           <option value="video_recreate" selected>Video Recreate / Edit (reference video + prompt)</option>
+          <option value="text_to_image">Text → Image</option>
         </select>
       </label>
 
@@ -81,6 +82,42 @@
     <div class="row-between"><h2>Jobs</h2><button id="refresh-btn" type="button">↻ Refresh</button></div>
     <p class="hint">One GPU job runs at a time (queue). Progress updates automatically.</p>
     <div id="jobs"><p class="empty">No jobs yet — create one on the left.</p></div>
+  </section>
+  <section class="panel deepy" id="deepy-panel">
+    <div class="row-between">
+      <h2>🤖 Deepy — our agent</h2>
+      <span id="deepy-status" class="hint">planner: …</span>
+    </div>
+    <p class="hint">Tell Deepy what you want in plain words. It plans steps, uses the tools below (same WanGP
+    pipeline as the form), and shows its work. Attach a video/image in a message when recreating/animating.
+    Deepy is <em>our</em> agent in this repo — not WanGP’s built-in Deepy inside the WanGP app.</p>
+    <div class="row-between deepy-bar">
+      <label class="inline-label">Chat
+        <select id="deepy-session"></select>
+      </label>
+      <span>
+        <button id="deepy-new" type="button" class="secondary">＋ New chat</button>
+        <button id="deepy-delete" type="button" class="danger">Delete chat</button>
+      </span>
+    </div>
+    <div id="deepy-chat" aria-live="polite"><p class="empty">No messages yet — say hello, or try a quick action:</p></div>
+    <div class="chips">
+      <button type="button" class="chip secondary" data-q="Make a video of a cat walking on the moon, 5 seconds">🎬 Make a video</button>
+      <button type="button" class="chip secondary" data-q="Plan a 3-shot storyboard for an ad about a coffee brand">📋 Plan 3 shots</button>
+      <button type="button" class="chip secondary" data-q="Recreate this video: same motion and camera, but rainy neon street at night">♻️ Recreate attached video</button>
+      <button type="button" class="chip secondary" data-q="Check latest job">🔍 Check latest job</button>
+    </div>
+    <form id="deepy-form">
+      <div class="deepy-input-row">
+        <input id="deepy-message" type="text" placeholder="e.g. Make a vertical 5-second video of a surfer at sunset…" autocomplete="off">
+        <label class="attach-btn" title="Attach reference video/image">📎<input id="deepy-files" type="file" multiple accept="video/*,image/*,audio/*"></label>
+        <button type="submit" id="deepy-send">Send</button>
+      </div>
+      <p id="deepy-attach-name" class="hint"></p>
+      <p id="deepy-error" class="error" role="alert"></p>
+    </form>
+    <p class="hint">Deepy uses the Model/Resolution/etc. values from the form above as its defaults (like Deepy templates).
+    Tools: <span id="deepy-tools"></span></p>
   </section>
 </main>
 

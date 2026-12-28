@@ -115,7 +115,8 @@ FastAPI backend (backend/app/)
    ├── main.py        REST: POST/GET /api/jobs, cancel, retry, delete, file download
    ├── db.py          SQLite job store (queue, progress, inputs/outputs)
    ├── queue_worker.py  single FIFO worker — one GPU job at a time
-   └── pipeline.py    Fake | Cli (wgp.py --process) | Api (shared.api) adapters
+   ├── pipeline.py    Fake | Cli (wgp.py --process) | Api (shared.api) adapters
+   └── deepy.py       🤖 OUR Deepy agent: saved sessions, planner, whitelisted tools → jobs above
    │
    ▼  data/uploads/<job>/…   data/outputs/<job>/…
 WanGP checkout (WANGP_ROOT) — only needed for cli/api modes
@@ -131,7 +132,7 @@ optional `X-API-Key` auth, and a health banner showing which pipeline is live.
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/health` | `{mode, wangp_root, wangp_found, auth_required}` |
+| `GET /api/health` | `{mode, wangp_root, wangp_found, auth_required, deepy:{planner,tools}}` |
 | `GET /api/models` | Suggested `model_type` ids (free text in UI) |
 | `POST /api/jobs` (multipart) | `mode` (`text_to_video`\|`image_to_video`\|`video_recreate`), `prompt`, `negative_prompt`, `model_type`, `resolution`, `video_length`, `num_inference_steps`, `seed`, `settings` (JSON passthrough), `files[]` |
 | `GET /api/jobs` / `GET /api/jobs/{id}` | Job list/detail incl. `progress`, `stage`, `status`, `output_names` |
@@ -142,6 +143,53 @@ optional `X-API-Key` auth, and a health banner showing which pipeline is live.
 
 Status flow: `queued → running → succeeded | failed | cancelled`.
 A crash mid-run re-queues `running` jobs on startup.
+
+## 🤖 Our own Deepy (built first, before the tools)
+
+The official WanGP **Deepy** is a conversational agent *inside* WanGP (saved
+sessions/workspaces, tool templates, shared queue/gallery; **Zero** = fast single
+asset, **Prime** = multi-step projects with a local Qwen/remote LLM, plus Python
+sandbox, web search, scheduler, plugins). This repo now has **its own Deepy v1**
+(`backend/app/deepy.py`, chat panel at the bottom of the site) with the same core
+loop — *not* WanGP's Deepy, and it works with any pipeline mode (fake/cli/api):
+
+```
+your message (+ 📎 attach a video/image)
+  → Deepy plans steps        (LLM if configured, else built-in local rules — offline)
+  → executes whitelisted tools, shows the full trace
+  → generation goes into the normal Jobs queue; ask "check latest job" in chat
+```
+
+Tools (whitelist — an LLM can *only* pick these and fill their params; no shell,
+no arbitrary Python, no arbitrary file paths):
+`plan_shots` · `build_settings` (preview official settings) · `generate_video`
+(text/image-to-video, **recreate** with attached video) · `generate_image` ·
+`check_job` · `list_jobs`. Default templates map mode→model
+(`text_to_video→ltx2_25_22B_distilled` (8 steps), `image_to_video→i2v_2_2`,
+`video_recreate→bernini`, `text_to_image→krea2_turbo`); the manual form's
+model/resolution/length/steps/seed act as Deepy defaults, like templates.
+Recreate without an attached video returns `needs_input` instead of guessing.
+
+| Deepy endpoint | Description |
+|---|---|
+| `GET /api/deepy/tools` | Tool defs + default templates + active planner |
+| `GET/POST /api/deepy/sessions`, `GET/DELETE /api/deepy/sessions/{id}` | Saved sessions (persisted in SQLite) |
+| `POST /api/deepy/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}` |
+
+**Give Deepy a brain (optional):** any OpenAI-compatible endpoint works —
+OpenAI, Ollama, LM Studio, a local Qwen server, …
+
+```bash
+export DEEPY_LLM_MODEL=gpt-4o-mini          # or e.g. llama3.1 / qwen2.5 for Ollama
+export DEEPY_LLM_BASE_URL=https://api.openai.com/v1   # Ollama: http://localhost:11434/v1
+export DEEPY_LLM_API_KEY=sk-...             # or OPENAI_API_KEY; not needed for local Ollama
+```
+
+No model configured → the local rule planner runs (understands *make/animate/
+recreate/plan/check…*, “5 seconds”, “vertical”, shot counts). Any LLM/network/
+parse failure falls back to it automatically. `/api/health` reports `deepy.planner`.
+Not yet (deliberate v1 scope): Python sandbox, web search, scheduler, memory,
+image inspection/vision, audio/3D/world tools, external MCP agents.
 
 ---
 
@@ -214,9 +262,9 @@ docker compose up --build        # demo mode on :8000
 ## Files
 
 ```
-backend/app/{main,config,db,pipeline,queue_worker}.py   API, config, SQLite, pipeline adapters, GPU queue
+backend/app/{main,config,db,pipeline,queue_worker,deepy}.py  API, config, SQLite, pipeline adapters, GPU queue, our Deepy agent
 frontend/{index.html,styles.css,app.js}                  upload form + live job list/player
-tests/test_api.py                                        fake-mode end-to-end tests
+tests/{test_api,test_deepy}.py                           fake-mode end-to-end tests (incl. our Deepy)
 Dockerfile, docker-compose.yml, .env.example
 data/                                                    uploads/, outputs/, wangp.db (git-ignored)
 ```

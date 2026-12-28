@@ -8,6 +8,7 @@ import json
 import mimetypes
 import re
 import shutil
+import uuid
 from pathlib import Path
 
 from contextlib import asynccontextmanager
@@ -16,7 +17,7 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db
+from . import config, db, deepy
 from .queue_worker import request_cancel, start_worker, stop_worker
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
@@ -69,6 +70,9 @@ def health():
         "wangp_root": str(config.WANGP_ROOT),
         "wangp_found": (config.WANGP_ROOT / "wgp.py").exists(),
         "auth_required": bool(config.API_KEY),
+        "deepy": {**deepy.llm_configured(),
+                  "planner": f"llm:{config.DEEPY_LLM_MODEL}" if config.DEEPY_LLM_MODEL else "local",
+                  "tools": [t["name"] for t in deepy.TOOL_DEFS]},
     }
 
 
@@ -105,7 +109,7 @@ async def create_job(
     x_api_key: str | None = Header(default=None),
 ):
     _check_key(x_api_key)
-    if mode not in {"text_to_video", "image_to_video", "video_recreate"}:
+    if mode not in {"text_to_video", "image_to_video", "video_recreate", "text_to_image"}:
         raise HTTPException(422, f"Unknown mode {mode!r}")
     if mode != "text_to_video" and not prompt.strip() and not files:
         raise HTTPException(422, "Provide a prompt and/or a reference file")
@@ -228,6 +232,89 @@ def serve_file(job_id: str, filename: str):
             media = mimetypes.guess_type(name)[0] or "application/octet-stream"
             return FileResponse(candidate, media_type=media, filename=name)
     raise HTTPException(404, "file not found")
+
+
+# --------------------------------------------------------------------------
+# Our own Deepy agent (backend/app/deepy.py)
+# --------------------------------------------------------------------------
+@app.get("/api/deepy/tools")
+def deepy_tools():
+    return {"tools": deepy.TOOL_DEFS, "templates": deepy.TEMPLATES,
+            "planner": "llm" if config.DEEPY_LLM_MODEL else "local"}
+
+
+@app.get("/api/deepy/sessions")
+def deepy_list_sessions():
+    return {"sessions": deepy.list_sessions()}
+
+
+@app.post("/api/deepy/sessions", status_code=201)
+def deepy_create_session(payload: dict | None = None, x_api_key: str | None = Header(default=None)):
+    _check_key(x_api_key)
+    return deepy.create_session(title=(payload or {}).get("title", ""))
+
+
+@app.get("/api/deepy/sessions/{session_id}")
+def deepy_get_session(session_id: str):
+    session = deepy.get_session(session_id)
+    if not session:
+        raise HTTPException(404, "session not found")
+    return session
+
+
+@app.delete("/api/deepy/sessions/{session_id}", status_code=204)
+def deepy_delete_session(session_id: str, x_api_key: str | None = Header(default=None)):
+    _check_key(x_api_key)
+    if not deepy.get_session(session_id):
+        raise HTTPException(404, "session not found")
+    deepy.delete_session(session_id)
+    return JSONResponse(status_code=204, content=None)
+
+
+@app.post("/api/deepy/sessions/{session_id}/messages")
+async def deepy_send_message(
+    session_id: str,
+    message: str = Form(""),
+    context: str = Form("{}"),
+    files: list[UploadFile] = File(default=[]),
+    x_api_key: str | None = Header(default=None),
+):
+    _check_key(x_api_key)
+    if not deepy.get_session(session_id):
+        raise HTTPException(404, "session not found")
+    if not message.strip() and not files:
+        raise HTTPException(422, "message is empty")
+    try:
+        ctx = json.loads(context or "{}")
+        if not isinstance(ctx, dict):
+            raise ValueError()
+    except Exception:
+        raise HTTPException(422, "context must be a JSON object")
+    upload_dir = deepy.deepy_upload_dir(session_id)
+    attachments: list[Path] = []
+    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
+    for f in files or []:
+        if not f.filename:
+            continue
+        ext = Path(f.filename).suffix.lower()
+        if ext not in config.ALLOWED_EXTENSIONS:
+            raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
+        dest = upload_dir / _safe_name(f.filename)
+        if dest.exists():  # keep both versions
+            dest = upload_dir / f"{uuid.uuid4().hex[:6]}_{_safe_name(f.filename)}"
+        size = 0
+        with dest.open("wb") as out:
+            while chunk := await f.read(1024 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    dest.unlink(missing_ok=True)
+                    raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
+                out.write(chunk)
+        attachments.append(dest)
+    try:
+        return deepy.handle_message(session_id, message, attachments, ctx)
+    except KeyError:
+        raise HTTPException(404, "session not found")
 
 
 # Serve the static frontend at / (mounted last so /api/* wins)

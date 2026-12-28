@@ -99,5 +99,108 @@ $("#jobs").addEventListener("click", async (ev) => {
 });
 $("#refresh-btn").addEventListener("click", loadJobs);
 
-loadHealth(); loadModels(); loadJobs();
+// ---- Deepy (our agent) -----------------------------------------------------
+let deepySessionId = null;
+
+async function loadDeepyStatus() {
+  try {
+    const h = await (await fetch("/api/health")).json();
+    const d = h.deepy || {};
+    $("#deepy-status").textContent = d.planner?.startsWith("llm")
+      ? `planner: LLM (${d.model})` : "planner: local rules (set DEEPY_LLM_MODEL for an LLM brain)";
+    if (d.tools) $("#deepy-tools").textContent = d.tools.join(", ");
+  } catch {}
+}
+
+function deepyContextFromForm() {
+  const ctx = {};
+  const model = $("#model_type").value.trim(); if (model) ctx.model_type = model;
+  ctx.resolution = $("#resolution").value;
+  ctx.video_length = Number($("#video_length").value || 81);
+  ctx.num_inference_steps = Number($("#num_inference_steps").value || 30);
+  ctx.seed = Number($("#seed").value || -1);
+  return ctx;
+}
+
+function renderDeepyMessages(messages) {
+  const box = $("#deepy-chat");
+  if (!messages?.length) { box.innerHTML = `<p class="empty">No messages yet — say hello, or try a quick action.</p>`; return; }
+  box.innerHTML = messages.map((m) => {
+    const steps = (m.steps || []).map((s) => {
+      const detail = s.shots ? esc(JSON.stringify(s.shots, null, 1))
+        : s.settings ? esc(JSON.stringify(s.settings, null, 1))
+        : esc(s.summary || "");
+      const job = s.job_id ? ` · job <code>${esc(s.job_id.slice(0, 8))}…</code>` : "";
+      return `<details><summary>🛠️ ${esc(s.tool)} — ${esc(s.status)}${job}</summary><pre>${detail}</pre></details>`;
+    }).join("");
+    const att = m.attachments?.length ? `<br><span class="hint">📎 ${m.attachments.map(esc).join(", ")}</span>` : "";
+    return `<div class="msg ${esc(m.role)}"><span class="who">${m.role === "user" ? "You" : "🤖 Deepy"}</span>${esc(m.content)}${att}${steps}</div>`;
+  }).join("");
+  box.scrollTop = box.scrollHeight;
+}
+
+async function loadDeepySessions(keepCurrent = true) {
+  try {
+    const { sessions } = await (await fetch("/api/deepy/sessions")).json();
+    const sel = $("#deepy-session");
+    sel.innerHTML = sessions.length
+      ? sessions.map((s) => `<option value="${s.id}">${esc(s.title || "Untitled chat")} (${s.message_count})</option>`).join("")
+      : `<option value="">(no chats yet)</option>`;
+    if (!keepCurrent || !sessions.some((s) => s.id === deepySessionId)) deepySessionId = sessions[0]?.id || null;
+    if (deepySessionId) sel.value = deepySessionId;
+    await loadDeepyMessages();
+  } catch {}
+}
+
+async function loadDeepyMessages() {
+  if (!deepySessionId) { renderDeepyMessages([]); return; }
+  try {
+    const s = await (await fetch(`/api/deepy/sessions/${deepySessionId}`)).json();
+    renderDeepyMessages(s.messages);
+  } catch {}
+}
+
+async function newDeepySession() {
+  const res = await fetch("/api/deepy/sessions", { method: "POST", headers: { ...headers(), "Content-Type": "application/json" }, body: "{}" });
+  if (!res.ok) throw new Error("Could not create a chat (check API key).");
+  const s = await res.json();
+  deepySessionId = s.id;
+  await loadDeepySessions(false);
+}
+
+$("#deepy-new").addEventListener("click", async () => { try { await newDeepySession(); } catch (e) { $("#deepy-error").textContent = e.message; } });
+$("#deepy-delete").addEventListener("click", async () => {
+  if (!deepySessionId) return;
+  await fetch(`/api/deepy/sessions/${deepySessionId}`, { method: "DELETE", headers: headers() });
+  deepySessionId = null; await loadDeepySessions(false);
+});
+$("#deepy-session").addEventListener("change", (e) => { deepySessionId = e.target.value || null; loadDeepyMessages(); });
+$("#deepy-files").addEventListener("change", () => {
+  $("#deepy-attach-name").textContent = [...$("#deepy-files").files].map((f) => `📎 ${f.name}`).join("  ");
+});
+document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => {
+  $("#deepy-message").value = c.dataset.q; $("#deepy-message").focus();
+}));
+
+$("#deepy-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const err = $("#deepy-error"); err.textContent = "";
+  const message = $("#deepy-message").value.trim();
+  if (!message && !$("#deepy-files").files.length) { err.textContent = "Type a message or attach a file first."; return; }
+  $("#deepy-send").disabled = true;
+  try {
+    if (!deepySessionId) await newDeepySession();
+    const fd = new FormData();
+    fd.set("message", message);
+    fd.set("context", JSON.stringify(deepyContextFromForm()));
+    [...$("#deepy-files").files].forEach((f) => fd.append("files", f));
+    const res = await fetch(`/api/deepy/sessions/${deepySessionId}/messages`, { method: "POST", body: fd, headers: headers() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Deepy failed (${res.status})`);
+    $("#deepy-message").value = ""; $("#deepy-files").value = ""; $("#deepy-attach-name").textContent = "";
+    await loadDeepySessions(); await loadJobs();
+  } catch (e) { err.textContent = e.message; }
+  finally { $("#deepy-send").disabled = false; }
+});
+loadHealth(); loadModels(); loadJobs(); loadDeepyStatus(); loadDeepySessions(false);
 setInterval(async () => { const jobs = await loadJobs(); if (jobs.some((j) => j.status === "running" || j.status === "queued")) loadHealth(); }, 2000);
