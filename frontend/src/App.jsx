@@ -5,8 +5,8 @@ import {
   Row, Segmented, Select, Space, Tag, Typography, Upload,
 } from "antd";
 import {
-  CloudUploadOutlined, DeleteOutlined, DownloadOutlined, FolderOpenOutlined, PaperClipOutlined,
-  AppstoreOutlined, ExperimentOutlined, PlusOutlined, ReloadOutlined, RobotOutlined, SendOutlined,
+  CloudUploadOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, FolderOpenOutlined, PaperClipOutlined,
+  AppstoreOutlined, ExperimentOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, RobotOutlined, SendOutlined,
   SettingOutlined, SyncOutlined, UnorderedListOutlined, UserOutlined, VideoCameraOutlined,
 } from "@ant-design/icons";
 import { Bubble, Conversations, Prompts, Sender, ThoughtChain, Welcome } from "@ant-design/x";
@@ -54,6 +54,7 @@ export default function App() {
   const [clearLlmKey, setClearLlmKey] = useState(false);
   const [credSaving, setCredSaving] = useState(false);
   const [credTesting, setCredTesting] = useState(false);
+  const [testJobBusy, setTestJobBusy] = useState(false);
   const [credTest, setCredTest] = useState(null);
 
   // Mobile-app tab bar (rendered <=900px via CSS; see index.css)
@@ -215,6 +216,39 @@ export default function App() {
       }
     } catch (e) { setCredTest({ ok: false, error: e.message }); }
     finally { setCredTesting(false); }
+  }
+
+  async function copyColabUrl() {
+    const url = credStatus?.colab_url || credColabUrl;
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      message.success("Colab URL copied — paste it anywhere you need it.");
+    } catch {
+      message.warning("Browser blocked one-tap copy — long-press the URL field to copy it manually.");
+    }
+  }
+
+  async function sendTestJob() {
+    setTestJobBusy(true);
+    try {
+      const fd = new FormData();
+      fd.set("mode", "text_to_video");
+      fd.set("prompt", "Connection test from Antwan: a small red circle drifting across a plain background");
+      fd.set("negative_prompt", "");
+      fd.set("model_type", modelType || "ltx2_25_22B_distilled");
+      fd.set("resolution", "640x360");
+      fd.set("video_length", "17");
+      fd.set("num_inference_steps", "8");
+      fd.set("seed", "-1");
+      fd.set("settings", "{}");
+      const job = await apiJson("/api/jobs", { method: "POST", body: fd, headers: authHeaders() });
+      message.success(`Test job ${String(job.id).slice(0, 8)}… sent via the Colab pipeline — watch it in Jobs.`);
+      loadJobs();
+      setMobileTab("jobs");
+      document.getElementById("jobs-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (e) { message.error(e.message); }
+    finally { setTestJobBusy(false); }
   }
 
   async function jobAction(job, action) {
@@ -613,7 +647,20 @@ export default function App() {
                 <Button icon={<SyncOutlined />} loading={credTesting} onClick={testColab} disabled={!credStatus?.colab_url_set}>
                   Test Colab bridge
                 </Button>
+                <Button icon={<CopyOutlined />} onClick={copyColabUrl} disabled={!credStatus?.colab_url_set}>
+                  Copy URL
+                </Button>
+                <Button icon={<PlayCircleOutlined />} loading={testJobBusy} onClick={sendTestJob}
+                  disabled={!(credStatus?.colab_url_set && credStatus?.mode === "colab")}>
+                  Send tiny test job via Colab
+                </Button>
               </Space>
+              {!(credStatus?.colab_url_set && credStatus?.mode === "colab") && (
+                <Text type="secondary" style={{ display: "block", marginTop: 8 }}>
+                  Tip: after a passing bridge test, click <strong>Save credentials</strong> — then
+                  “Send tiny test job” proves the full pipeline (settings → files → GPU → output) end-to-end.
+                </Text>
+              )}
               {credTest && (
                 <Alert
                   type={credTest.ok && credTest.wan_found ? "success" : credTest.ok ? "warning" : "error"}

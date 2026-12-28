@@ -200,3 +200,4 @@ def test_colab_notebook_is_the_easy_path():
     assert "pkill -f 'cloudflared tunnel'" in whole   # ...and the tunnel
     assert "public (tunnel) health" in cells[-1]      # end-to-end check through the tunnel
     assert '"gpu": gpu' in cells[3]                   # embedded bridge matches the repo bridge
+    assert '"=" * 48' in cells[-1]                    # short copy-friendly READY box

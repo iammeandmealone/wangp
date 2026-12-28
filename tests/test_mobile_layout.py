@@ -11,6 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_mobile_tabbar_and_panel_anchors():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
     assert "mobile-tabbar" in app
+    # Easy Colab connect: one-tap URL copy + one-click end-to-end test job
+    assert "copyColabUrl" in app and "Copy URL" in app
+    assert "sendTestJob" in app and "Send tiny test job via Colab" in app
     for panel in ("create-panel", "jobs-panel", "agent-panel", "credentials-panel"):
         assert f'id="{panel}"' in app
 
