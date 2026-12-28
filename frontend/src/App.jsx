@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert, App as AntApp, AutoComplete, Button, Card, Checkbox, Col, Collapse,
   Descriptions, Modal, Empty, Form, Input, InputNumber, Layout, Popconfirm, Progress,
-  Row, Segmented, Select, Space, Tag, Tabs, Typography, Upload,
+  Row, Segmented, Select, Space, Steps, Tag, Tabs, Typography, Upload,
 } from "antd";
 import {
   CloudUploadOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, FileImageOutlined, FolderOpenOutlined, PaperClipOutlined, PictureOutlined,
@@ -616,6 +616,22 @@ export default function App() {
     .forEach((j, i) => { queuePos[j.id] = i + 1; });
   const runningCount = jobs.filter((j) => j.status === "running").length;
 
+  // ComfyUI-style pipeline strip: honest node states derived from the
+  // job's real status + progress (no invented stages).
+  const pipelineSteps = (job) => {
+    const p = job.progress || 0;
+    const failed = job.status === "failed" || job.status === "cancelled";
+    const cur = job.status === "succeeded" ? 3
+      : job.status === "queued" ? 0
+      : p >= 90 ? 2 : p > 0 ? 1 : 0;
+    return ["Queued", "Generating", "Finishing", "Done"].map((title, i) => ({
+      title,
+      status: failed && i === cur ? "error"
+        : job.status === "succeeded" || i < cur ? "finish"
+        : i === cur ? "process" : "wait",
+    }));
+  };
+
   const jobMedia = (job) => (job.output_names || []).map((name) => {
     const url = `/api/jobs/${job.id}/files/${encodeURIComponent(name)}`;
     if (/\.(mp4|webm|mov)$/i.test(name)) return <video key={name} className="job-media" controls preload="metadata" src={url} />;
@@ -958,6 +974,7 @@ export default function App() {
                     { key: "stage", label: "Stage", children: `${job.stage || ""} · ${new Date(job.created_at).toLocaleString()}${job.status === "running" ? ` · ${formatElapsed(job.created_at)} elapsed` : ""}${job.status === "queued" && queuePos[job.id] ? ` · position ${queuePos[job.id]} in queue` : ""}${job.input_names?.length ? ` · input: ${job.input_names.join(", ")}` : ""}` },
                   ]} />
                   {["running", "queued"].includes(job.status) && <Progress percent={job.progress} status="active" style={{ marginTop: 8 }} />}
+                  <Steps size="small" style={{ marginTop: 10 }} items={pipelineSteps(job)} />
                   {job.error && <Alert type="error" showIcon style={{ marginTop: 8 }} message={<span className="job-error" title={job.error}>{job.error}</span>} />}
                   {(job.output_names || []).map((name) => {
                     const url = `/api/jobs/${job.id}/files/${encodeURIComponent(name)}`;
@@ -1016,11 +1033,11 @@ export default function App() {
                       ) : galleryShown.length === 0 ? (
                         <Empty className="empty-state" description={`No ${galleryType === "video" ? "videos" : "images"} yet.`} />
                       ) : (
-                        <Row gutter={[12, 12]}>
+                        <div className="gallery-grid">
                           {galleryShown.map(({ job, name }) => {
                             const url = `/api/jobs/${job.id}/files/${encodeURIComponent(name)}`;
                             return (
-                              <Col key={`${job.id}/${name}`} xs={12} sm={8} lg={6} xl={4}>
+                              <div className="gallery-tile" key={`${job.id}/${name}`}>
                                 <Card size="small" className="job-card gallery-card" hoverable>
                                   <div onClick={() => setLightbox({ job, name })} title="Click to view" style={{ cursor: "zoom-in" }}>
                                     {/\.(mp4|webm|mov)$/i.test(name)
@@ -1034,10 +1051,10 @@ export default function App() {
                                     <Button size="small" onClick={() => reuseJob(job)}>Reuse settings</Button>
                                   </Space>
                                 </Card>
-                              </Col>
+                              </div>
                             );
                           })}
-                        </Row>
+                        </div>
                       )}
                     </Card>
                     <Modal open={!!lightbox} onCancel={() => setLightbox(null)} footer={null} width={880}

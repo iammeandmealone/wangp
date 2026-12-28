@@ -131,3 +131,11 @@ def test_jobs_filter_counts_cancelled_and_shot_actions():
     assert "jobCounts" in app and 'countLabel("Cancelled", "cancelled")' in app
     assert app.count('jobAction(job, "cancel")') >= 2  # single jobs + series shots
     assert ".job-error" in css and "-webkit-line-clamp: 4" in css
+
+
+def test_gallery_masonry_and_job_pipeline_strip():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
+    assert "gallery-grid" in app and "gallery-tile" in app and "columns: 4 240px" in css
+    assert "pipelineSteps" in app and '"Generating", "Finishing"' in app
+    assert "<Steps size=" in app
