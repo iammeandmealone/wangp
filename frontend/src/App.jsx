@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert, App as AntApp, AutoComplete, Button, Card, Checkbox, Col, Collapse,
-  Descriptions, Modal, Empty, Form, Input, InputNumber, Layout, Popconfirm, Progress,
+  Descriptions, Drawer, Modal, Empty, Form, Input, InputNumber, Layout, Popconfirm, Progress,
   Row, Segmented, Select, Space, Steps, Tag, Tabs, Typography, Upload,
 } from "antd";
 import {
   CloudUploadOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, FileImageOutlined, FolderOpenOutlined, PaperClipOutlined, PictureOutlined,
   AppstoreOutlined, ExperimentOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, RobotOutlined, SendOutlined,
-  SearchOutlined, SettingOutlined, SyncOutlined, UnorderedListOutlined, UserOutlined, VideoCameraOutlined,
+  SearchOutlined, SettingOutlined, SyncOutlined, UnorderedListOutlined, UserOutlined, VideoCameraOutlined, EyeOutlined,
 } from "@ant-design/icons";
 import { Bubble, Conversations, Prompts, Sender, ThoughtChain, Welcome } from "@ant-design/x";
 
@@ -77,6 +77,7 @@ export default function App() {
   const [galleryType, setGalleryType] = useState("all"); // all | video | image
   const [lightbox, setLightbox] = useState(null); // {job, name} open in the viewer
   const [usingGalleryItem, setUsingGalleryItem] = useState(false);
+  const [jobDetail, setJobDetail] = useState(null); // job snapshot shown in the details drawer
   const [formError, setFormError] = useState("");
 
   // create-job form state (also used as Agent "template" defaults)
@@ -412,6 +413,7 @@ export default function App() {
       } else {
         await apiJson(`/api/jobs/${job.id}/${action}`, { method: "POST", headers: authHeaders() });
       }
+      if (action === "delete") setJobDetail((cur) => (cur?.id === job.id ? null : cur));
       loadJobs();
     } catch (e) { message.error(e.message); }
   }
@@ -458,6 +460,15 @@ export default function App() {
     try {
       await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
       message.success("Job settings copied as JSON");
+    } catch {
+      message.error("Clipboard unavailable — check browser permissions");
+    }
+  }
+
+  async function copyJobId(jobId) {
+    try {
+      await navigator.clipboard.writeText(jobId);
+      message.success("Job ID copied");
     } catch {
       message.error("Clipboard unavailable — check browser permissions");
     }
@@ -828,6 +839,9 @@ export default function App() {
     return null;
   });
 
+  // Drawer shows the freshest polled copy of the job, not the click-time snapshot.
+  const detailJob = jobDetail ? (jobs.find((j) => j.id === jobDetail.id) || jobDetail) : null;
+
   const mobileTabs = [
     { key: "create", label: "Create", icon: <PlusOutlined />, target: "create-panel" },
     { key: "jobs", label: "Jobs", icon: <UnorderedListOutlined />, target: "jobs-panel" },
@@ -1150,6 +1164,7 @@ export default function App() {
                               {job.error && <Alert type="error" showIcon message={<span className="job-error" title={job.error}>{job.error}</span>} />}
                               {jobMedia(job)}
                               <Space wrap style={{ marginTop: 8 }}>
+                                <Button size="small" icon={<EyeOutlined />} onClick={() => setJobDetail(job)}>Details</Button>
                                 <Button size="small" onClick={() => reuseJob(job)}>Reuse settings</Button>
 <Button size="small" onClick={() => copyJobSettings(job)}>Copy settings</Button>
                                 {(job.output_names || []).length > 0 && (
@@ -1198,6 +1213,7 @@ export default function App() {
                     return null;
                   })}
                   <Space wrap style={{ marginTop: 10 }}>
+                    <Button size="small" icon={<EyeOutlined />} onClick={() => setJobDetail(job)}>Details</Button>
                     <Button size="small" onClick={() => reuseJob(job)}>Reuse settings</Button>
 <Button size="small" onClick={() => copyJobSettings(job)}>Copy settings</Button>
                     {(job.output_names || []).length > 0 && (
@@ -1621,6 +1637,64 @@ export default function App() {
         Antwan studio · Queue → WanGP (<code>wgp.py --process</code> / in-process / Colab bridge) ·
         Mode <code>WANGP_MODE=live|cli|api|colab</code> · Docs in README.md
       </Footer>
+
+      <Drawer
+        open={!!detailJob}
+        onClose={() => setJobDetail(null)}
+        title={detailJob ? `${MODE_OPTIONS.find((o) => o.value === detailJob.mode)?.label || detailJob.mode} — job details` : "Job details"}
+        width="min(520px, 100vw)"
+        destroyOnClose
+      >
+        {detailJob && (<>
+          <Descriptions size="small" column={1} bordered items={[
+            { key: "id", label: "Job ID", children: (<Space wrap><Text code>{detailJob.id}</Text><Button size="small" icon={<CopyOutlined />} onClick={() => copyJobId(detailJob.id)}>Copy ID</Button></Space>) },
+            { key: "status", label: "Status", children: (<Tag color={STATUS_COLORS[detailJob.status]}>{detailJob.status}{["running", "queued"].includes(detailJob.status) ? ` · ${detailJob.progress}%` : ""}</Tag>) },
+            { key: "stage", label: "Stage", children: detailJob.stage || "—" },
+            { key: "created", label: "Created", children: new Date(detailJob.created_at).toLocaleString() },
+            { key: "model", label: "Model", children: detailJob.model_type || "default model" },
+            { key: "spec", label: "Spec", children: `${detailJob.resolution || "—"} · ${detailJob.video_length ?? "—"} frames · ${detailJob.num_inference_steps ?? "—"} steps · seed ${detailJob.seed ?? "—"}` },
+            ...(detailJob.series_id ? [{ key: "series", label: "Series", children: `Shot ${(detailJob.shot_index ?? 0) + 1}` }] : []),
+            { key: "prompt", label: "Prompt", children: <span style={{ whiteSpace: "pre-wrap" }}>{detailJob.prompt || "(no prompt)"}</span> },
+            ...(detailJob.negative_prompt ? [{ key: "neg", label: "Negative prompt", children: <span style={{ whiteSpace: "pre-wrap" }}>{detailJob.negative_prompt}</span> }] : []),
+            ...(detailJob.error ? [{ key: "error", label: "Error", children: <Text type="danger">{detailJob.error}</Text> }] : []),
+          ]} />
+
+          <Paragraph strong style={{ marginTop: 18, marginBottom: 8 }}>Inputs</Paragraph>
+          {(detailJob.input_names || []).length ? (detailJob.input_names || []).map((name) => {
+            const u = `/api/jobs/${detailJob.id}/files/${encodeURIComponent(name)}`;
+            return (<div key={name} style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", marginBottom: 6 }}>
+              <Text ellipsis title={name}>{name}</Text>
+              <Space>
+                <Button size="small" href={u} target="_blank">Open</Button>
+                <Button size="small" icon={<DownloadOutlined />} href={u} download>Download</Button>
+              </Space>
+            </div>);
+          }) : <Text type="secondary">No input files recorded.</Text>}
+
+          <Paragraph strong style={{ marginTop: 18, marginBottom: 8 }}>Outputs</Paragraph>
+          {(detailJob.output_names || []).length ? (detailJob.output_names || []).map((name) => {
+            const u = `/api/jobs/${detailJob.id}/files/${encodeURIComponent(name)}`;
+            return (<div key={name} style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", marginBottom: 6 }}>
+              <Text ellipsis title={name}>{name}</Text>
+              <Space>
+                <Button size="small" href={u} target="_blank">Open</Button>
+                <Button size="small" icon={<DownloadOutlined />} href={u} download>Download</Button>
+              </Space>
+            </div>);
+          }) : <Text type="secondary">No outputs yet.</Text>}
+
+          <Paragraph strong style={{ marginTop: 18, marginBottom: 8 }}>Settings JSON</Paragraph>
+          <pre className="tool-detail" style={{ maxHeight: 260, overflow: "auto" }}>{JSON.stringify(detailJob.settings || {}, null, 2)}</pre>
+
+          <Space wrap style={{ marginTop: 14 }}>
+            <Button onClick={() => { const j = detailJob; setJobDetail(null); reuseJob(j); }}>Reuse settings</Button>
+            <Button icon={<CopyOutlined />} onClick={() => copyJobSettings(detailJob)}>Copy settings JSON</Button>
+            {(detailJob.output_names || []).length > 0 && (
+              <Button onClick={() => { const j = detailJob; setJobDetail(null); openInGallery(j, j.output_names[0]); }}>View in Gallery</Button>
+            )}
+          </Space>
+        </>)}
+      </Drawer>
 
       {/* Mobile-app bottom tab bar (<=900px only, see index.css) */}
       {(dragOver && (page === "create" || page === "agent")) && (

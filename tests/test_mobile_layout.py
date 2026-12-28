@@ -247,7 +247,7 @@ def test_gallery_output_can_be_reused_in_create():
 
 def test_jobs_outputs_open_in_gallery():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
-    assert app.count("View in Gallery") == 2
+    assert app.count("View in Gallery") >= 2
     assert "function openInGallery(job, name)" in app
     assert 'setPage("gallery")' in app
 
@@ -259,3 +259,13 @@ def test_create_draft_autosaves_locally():
     assert "localStorage.setItem(CREATE_DRAFT_KEY" in app
     assert "attached files are not saved" in app
     assert "Clear draft" in app
+
+
+def test_job_details_drawer():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "Drawer" in app
+    assert app.count("icon={<EyeOutlined />}") == 2
+    assert "Copy ID" in app
+    assert "job details" in app
+    assert "Settings JSON" in app
+    assert "const detailJob" in app
