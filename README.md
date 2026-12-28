@@ -136,6 +136,9 @@ Pipeline hardening: CLI stdout is read on a thread, so cancel/timeout fire even
 if WanGP goes silent, and CLI failures carry WanGP's last output in the job
 error; Colab polling tolerates transient tunnel blips (6 retries) before
 failing; `WANGP_TIMEOUT_SECONDS` optionally bounds cli/colab/api runs (0 = none); api mode polls `SessionJob.result(timeout=…)` so cancel/timeout work there too, understands WanGP's `StreamMessage`/`ProgressUpdate` callbacks, and surfaces `GenerationError` messages in the job error. Live ffmpeg runs honour the same timeout, cancel closes stdin before terminating (no 10s stall mid-render), and broken-pipe deaths report ffmpeg's real exit code instead of None. The Colab bridge itself bounds runs with `BRIDGE_JOB_TIMEOUT_SECONDS`, always reaps cancelled processes, compares tokens in constant time, and sweeps finished job dirs after `BRIDGE_RETENTION_SECONDS` (default 1h).
+The notebook steps also exist as runnable code — `python colab/colab_runner.py`
+(GPU check → clone/install WanGP → tunnel → bridge → READY box; `--detach`
+leaves it running in the background, `--no-tunnel` for local/LAN only).
 
 ### API
 
