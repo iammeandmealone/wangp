@@ -26,6 +26,9 @@ def test_mobile_tabbar_and_panel_anchors():
     assert "MODE_HELP" in app and "what are we making?" in app
     assert "missingMediaHint" in app
     assert "Animate image" in app and "Recreate video" in app and "Create image" in app
+    # Jobs: download-all zip + live timing/queue position
+    assert "download-all" in app and "Download all (.zip)" in app
+    assert "formatElapsed" in app and "in queue" in app
 
     css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
     assert "@media (max-width: 900px)" in css

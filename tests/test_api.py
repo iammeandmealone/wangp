@@ -122,6 +122,20 @@ def test_templates_endpoint_lists_named_templates():
         assert tpl["model_type"] == "ltx2_25_22B_distilled" and tpl["defaults"]["num_inference_steps"] == 8
 
 
+def test_download_all_zips_outputs():
+    import io
+    import zipfile
+    with TestClient(app) as client:
+        r = client.post("/api/jobs", data={"mode": "text_to_video", "prompt": "zip me"})
+        job = wait_for(client, r.json()["id"])
+        assert job["status"] == "succeeded", job
+        z = client.get(f"/api/jobs/{job['id']}/download-all")
+        assert z.status_code == 200 and "zip" in z.headers["content-type"]
+        names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
+        assert names == job["output_names"]
+        assert client.get("/api/jobs/nope/download-all").status_code == 404
+
+
 def test_wangp_checkout_endpoint():
     with TestClient(app) as client:
         health = client.get("/api/health").json()

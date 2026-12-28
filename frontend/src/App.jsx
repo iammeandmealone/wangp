@@ -500,6 +500,16 @@ export default function App() {
   }
   const singleJobs = jobs.filter((j) => !j.series_id);
 
+  const formatElapsed = (createdAt) => {
+    const s = Math.max(0, Math.floor((Date.now() - new Date(createdAt).getTime()) / 1000));
+    const m = Math.floor(s / 60); const ss = String(s % 60).padStart(2, "0");
+    return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+  };
+  const queuePos = {};
+  jobs.filter((j) => j.status === "queued")
+    .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
+    .forEach((j, i) => { queuePos[j.id] = i + 1; });
+
   const jobMedia = (job) => (job.output_names || []).map((name) => {
     const url = `/api/jobs/${job.id}/files/${encodeURIComponent(name)}`;
     if (/\.(mp4|webm|mov)$/i.test(name)) return <video key={name} className="job-media" controls preload="metadata" src={url} />;
@@ -840,7 +850,7 @@ export default function App() {
                   <Paragraph style={{ marginBottom: 4 }}>{job.prompt || "(no prompt)"}</Paragraph>
                   <Descriptions size="small" column={1} items={[
                     { key: "meta", label: "Details", children: `${job.model_type || "model: —"} · ${job.resolution} · ${job.video_length}f · ${job.num_inference_steps} steps · seed ${job.seed}` },
-                    { key: "stage", label: "Stage", children: `${job.stage || ""} · ${new Date(job.created_at).toLocaleString()}${job.input_names?.length ? ` · input: ${job.input_names.join(", ")}` : ""}` },
+                    { key: "stage", label: "Stage", children: `${job.stage || ""} · ${new Date(job.created_at).toLocaleString()}${job.status === "running" ? ` · ⏱ ${formatElapsed(job.created_at)}` : ""}${job.status === "queued" && queuePos[job.id] ? ` · position ${queuePos[job.id]} in queue` : ""}${job.input_names?.length ? ` · input: ${job.input_names.join(", ")}` : ""}` },
                   ]} />
                   {["running", "queued"].includes(job.status) && <Progress percent={job.progress} status="active" style={{ marginTop: 8 }} />}
                   {job.error && <Alert type="error" message={job.error} showIcon style={{ marginTop: 8 }} />}
@@ -855,6 +865,9 @@ export default function App() {
                       <Button key={name} size="small" icon={<DownloadOutlined />}
                         href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name}</Button>
                     ))}
+                    {(job.output_names || []).length > 1 && (
+                      <Button size="small" icon={<DownloadOutlined />} href={`/api/jobs/${job.id}/download-all`} download>Download all (.zip)</Button>
+                    )}
                     {["running", "queued"].includes(job.status) && (
                       <Button size="small" danger onClick={() => jobAction(job, "cancel")}>Cancel</Button>
                     )}

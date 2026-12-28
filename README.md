@@ -145,6 +145,7 @@ optional `X-API-Key` auth, and a health banner showing which pipeline is live.
 | `POST /api/jobs/{id}/retry` | New queued job with copied inputs |
 | `DELETE /api/jobs/{id}` | Removes job + its files (not while running) |
 | `GET /api/jobs/{id}/files/{name}` | Play/download an input or output (traversal-safe) |
+| `GET /api/jobs/{id}/download-all` | All outputs of a job as one ZIP |
 
 Status flow: `queued → running → succeeded | failed | cancelled`.
 A crash mid-run re-queues `running` jobs on startup.

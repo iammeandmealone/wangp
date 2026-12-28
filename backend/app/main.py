@@ -5,17 +5,19 @@ Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000   (from backend/)
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import mimetypes
 import re
 import shutil
 import uuid
+import zipfile
 from pathlib import Path
 
 from contextlib import asynccontextmanager
 
 from fastapi import Body, FastAPI, File, Form, Header, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import config, credentials, db, oris
@@ -330,6 +332,26 @@ def serve_file(job_id: str, filename: str):
             media = mimetypes.guess_type(name)[0] or "application/octet-stream"
             return FileResponse(candidate, media_type=media, filename=name)
     raise HTTPException(404, "file not found")
+
+
+@app.get("/api/jobs/{job_id}/download-all")
+def download_all(job_id: str):
+    """Download every output file of a job as one ZIP."""
+    job = db.get_job(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    out_dir = db.job_output_dir(job_id)
+    files = [p for p in sorted(out_dir.iterdir()) if p.is_file()] if out_dir.exists() else []
+    if not files:
+        raise HTTPException(404, "no output files for this job")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for p in files:
+            zf.write(p, arcname=p.name)
+    buf.seek(0)
+    return StreamingResponse(
+        buf, media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="antwan-{job_id[:8]}.zip"'})
 
 
 # --------------------------------------------------------------------------
