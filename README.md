@@ -226,6 +226,20 @@ Credentials panel — same fields) and the chain is used everywhere (planner,
 `/api/health`, `/api/oris/tools`); `ANTWAN_LLM_*` (the agent's former name)
 still works as a fallback for every `ORIS_LLM_*` var.
 
+**How Oris thinks:** with an LLM configured, `handle_message` runs a
+Claude-style iterative tool-use loop (`run_agent_loop` in `oris.py`): the
+model picks **one** tool, sees the real result, then picks the next step or
+finishes — so tools chain on each other's outputs, unknown-tool errors are
+recoverable, and `needs_input` results short-circuit into a question instead
+of burning turns. Without an LLM (or if the model never engages) the
+single-shot LLM planner and then the built-in local planner take over, in
+that order. Agent behaviour is composed OpenCode-style from one registry:
+`TOOL_DEFS` generates every prompt-facing tool schema, `MUTATING_TOOLS` /
+`READONLY_TOOLS` mark permissions, and `AGENT_PROFILES` bundles allow-lists
+(`general` = everything, `media` = the read-only librarian, `creator` =
+generation-focused) selectable per chat via the `agent_profile` context key.
+Tools compose through `call_tool()` — one registered tool in, result dict out.
+
 ```bash
 export ORIS_LLM_API_KEY=sk-...   # or OPENAI_API_KEY — that's all it takes: chain defaults to gpt-4o -> gpt-4o-mini -> local
 # overrides only for self-hosted OpenAI-compatible endpoints (Ollama/LM Studio):

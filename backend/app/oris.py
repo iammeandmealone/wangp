@@ -105,6 +105,40 @@ TOOL_DEFS = [
      "params": []},
 ]
 
+# Tool permissions + agent profiles (OpenCode-style composition): an agent is
+# a named bundle of a system-prompt addendum and a tool allow-list drawn from
+# the one registry above. Read-only bundles can never reach mutating tools.
+MUTATING_TOOLS = {"generate_video", "generate_image", "generate_series", "regenerate_job",
+                  "set_default_template", "clear_default_template"}
+READONLY_TOOLS = TOOL_NAMES - MUTATING_TOOLS
+
+AGENT_PROFILES = {
+    "general": {"description": "Primary agent: every tool (default).",
+                "tools": set(TOOL_NAMES), "prompt": ""},
+    "media": {"description": "Read-only librarian subagent: inspect/list/plan/preview only.",
+              "tools": set(READONLY_TOOLS),
+              "prompt": "You are in read-only media mode: inspect, list, plan and preview only - never queue generation. "
+                        "If the user wants something generated, finish by saying so and what to ask instead.\n"},
+    "creator": {"description": "Generation-focused subagent: create jobs, validate first.",
+                "tools": {"plan_shots", "build_settings", "validate_settings", "generate_video",
+                          "generate_image", "generate_series", "list_models", "model_info", "list_templates"},
+                "prompt": "You are in creator mode: focus on generating. Validate with validate_settings when unsure, "
+                          "then queue, and report the job id from the result.\n"},
+}
+
+
+def tool_schema_text(profile: str = "general") -> str:
+    """Prompt-facing tool list generated from TOOL_DEFS + the profile's
+    allow-list, so planner prompts can never drift from the real registry."""
+    allowed = AGENT_PROFILES.get(profile, AGENT_PROFILES["general"])["tools"]
+    lines = []
+    for d in TOOL_DEFS:
+        if d["name"] in allowed:
+            params = ", ".join(d["params"]) or "no params"
+            lines.append(f"- {d['name']}({params}): {d['description']}")
+    return "\n".join(lines)
+
+
 # Default templates (our equivalent of Deepy tool templates): model + steps per mode.
 TEMPLATES = {
     "text_to_video": {"model_type": "ltx2_25_22B_distilled", "num_inference_steps": 8},
@@ -433,7 +467,7 @@ def _llm_plan(message, attachments, history, context) -> dict | None:
     system = (
         "You are Oris, our own video-creation agent (built with official Deepy as reference) working on WanGP models. Reply with ONLY JSON: "
         '{"reply": str, "steps": [{"tool": ..., "params": {...}}]}. '
-        f"Allowed tools: {sorted(TOOL_NAMES)}. "
+        "Tools (name(params): purpose):\n" + tool_schema_text("general") + " "
         "Modes: text_to_video, image_to_video, video_recreate, text_to_image. "
         f"Attachments in this message (extensions): {kinds or 'none'}. "
         "video_recreate requires an attached video; image_to_video requires an attached image. "
@@ -929,6 +963,16 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
     return results
 
 
+def call_tool(session_id: str, name: str, params: dict, attachments: list[Path],
+              context: dict | None = None) -> dict:
+    """Compose tools: run exactly one registered tool, return its result dict.
+
+    The agent loop (and anything building on other tools) goes through here
+    so dispatch, error containment and result shape stay identical."""
+    return execute_steps(session_id, [{"tool": name, "params": params or {}}],
+                         attachments, context or {})[0]
+
+
 _VIDEO_OUT_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".gif"}  # WanGP may also return gifs
 _IMAGE_OUT_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
@@ -1030,6 +1074,109 @@ def _resolve_reference(session_id: str, message: str,
     return list(attachments), notes
 
 
+def run_agent_loop(session_id: str, message: str, attachments: list[Path], history,
+                   context: dict | None, profile: str = "general", max_steps: int = 6):
+    """Claude-style iterative tool-use loop: think -> tool -> observe -> ...
+
+    The model chooses ONE tool call, sees the real result, then chooses the
+    next call or finishes - instead of the single-shot planners, which must
+    commit to a whole plan (and a reply) blind, before any tool has run.
+    Tools come from the profile's registry slice (OpenCode-style agent
+    composition); results are truncated into the transcript; needs_input
+    short-circuits into a question; repeated tool errors stop the loop with
+    a synthesis of what did happen. Returns (reply, steps, planner_label),
+    or None to fall back to make_plan (no LLM model, or model never engaged).
+    """
+    if not config.ORIS_LLM_MODEL:
+        return None
+    if profile not in AGENT_PROFILES:
+        profile = "general"
+    allowed = AGENT_PROFILES[profile]["tools"]
+    kinds = [p.suffix.lower().lstrip(".") for p in attachments]
+    system = (
+        "You are Oris, our own video-creation agent (built with official Deepy as reference) working on WanGP models. "
+        "You work in a loop: on each turn reply with ONLY one JSON object, either "
+        '{"thought": "...", "tool": "<tool name>", "params": {...}} to call ONE tool, or '
+        '{"thought": "...", "final": "your answer to the user"} to finish. '
+        "After each tool call you will see its real result; use it to decide the next step. "
+        f"Attachments in this message (extensions): {kinds or 'none'}. "
+        "Modes: text_to_video, image_to_video, video_recreate, text_to_image. "
+        "video_recreate requires an attached video; image_to_video requires an attached image. "
+        "Never invent job ids or model ids - discover them with list_jobs/list_models/check_job first "
+        "when unsure, and reuse ids that appear in tool results. "
+        "Only call tools that create or change things (generate_*, regenerate_job, "
+        "set/clear_default_template) when the user actually asked to create or change something; "
+        "read-only tools are always safe. "
+        "Prefer validate_settings before risky generation and inspect_media to report on a finished job. "
+        "Template names you may pass as params.template: "
+        + ", ".join(t["name"] for t in NAMED_TEMPLATES) + ". "
+        + AGENT_PROFILES[profile]["prompt"]
+        + "\nTools available to you:\n" + tool_schema_text(profile)
+    )
+    convo = [{"role": "system", "content": system}]
+    for h in (history or [])[-6:]:
+        convo.append({"role": h["role"], "content": h["content"]})
+    convo.append({"role": "user", "content": message})
+    steps: list[dict] = []
+    final_text = ""
+    model_used = None
+    tool_calls = 0
+    consecutive_errors = 0
+    for _ in range(max_steps + 2):  # extra turns: the final answer after tool calls
+        data, used = llm.chat(convo, temperature=0.3)
+        if data is None:
+            break
+        model_used = used or model_used
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except Exception:
+            break
+        decision = llm.extract_json_object(content)
+        if decision is None:
+            break
+        final = str(decision.get("final") or "").strip()
+        if final:
+            final_text = final
+            break
+        tool = str(decision.get("tool") or "")
+        params = decision.get("params") if isinstance(decision.get("params"), dict) else {}
+        if "mode" in params and params.get("mode") not in MODES:
+            params["mode"] = "text_to_video"
+        if tool_calls >= max_steps:
+            break  # step budget spent: synthesize from observations below
+        if tool not in allowed:
+            result = {"tool": tool or "(none)", "status": "error",
+                      "summary": f"Tool '{tool}' is not available to the {profile} agent. "
+                                 f"Available: {', '.join(sorted(allowed))}."}
+            steps.append(result)
+            consecutive_errors += 1
+            convo.append({"role": "user", "content":
+                          f"Tool result for {tool} (status error): {result['summary']}\n"
+                          "Pick a valid tool or finish."})
+            if consecutive_errors >= 2:
+                break
+            continue
+        tool_calls += 1
+        result = call_tool(session_id, tool, params, attachments, context or {})
+        steps.append(result)
+        if result.get("status") == "needs_input":
+            final_text = result.get("summary") or "I need one more input to continue."
+            break
+        consecutive_errors = consecutive_errors + 1 if result.get("status") == "error" else 0
+        convo.append({"role": "user", "content":
+                      f"Tool result for {tool} (status {result.get('status')}): "
+                      f"{json.dumps(result, default=str)[:1500]}\n"
+                      'Decide the next step: another {"tool": ...} call or {"final": ...}.'})
+        if consecutive_errors >= 2:
+            break
+    if not steps and not final_text:
+        return None  # model never engaged -> single-shot/local planner
+    if not final_text:
+        summaries = [str(st.get("summary") or "").strip() for st in steps if st.get("summary")]
+        final_text = summaries[-1] if summaries else "Here's where things stand - check the Jobs panel."
+    return final_text, steps, f"llm-loop:{model_used or 'model'}"
+
+
 def handle_message(session_id: str, message: str, attachments: list[Path] | None = None,
                    context: dict | None = None) -> dict:
     session = get_session(session_id)
@@ -1047,9 +1194,16 @@ def handle_message(session_id: str, message: str, attachments: list[Path] | None
     if pref and not ctx.get("template"):
         ctx["template"] = pref
     attachments, ref_notes = _resolve_reference(session_id, message, attachments)
-    plan, planner = make_plan(message, attachments, history, ctx)
-    results = execute_steps(session_id, plan.get("steps") or [], attachments, ctx)
-    reply = plan.get("reply") or "On it."
+    # Claude way first: iterative tool-use loop (think -> tool -> observe)
+    # when an LLM is configured; single-shot planners remain the fallback.
+    profile = ctx.get("agent_profile") if ctx.get("agent_profile") in AGENT_PROFILES else "general"
+    looped = run_agent_loop(session_id, message, attachments, history, ctx, profile)
+    if looped is not None:
+        reply, results, planner = looped
+    else:
+        plan, planner = make_plan(message, attachments, history, ctx)
+        results = execute_steps(session_id, plan.get("steps") or [], attachments, ctx)
+        reply = plan.get("reply") or "On it."
     if ref_notes:
         reply = " ".join(ref_notes) + " " + reply
     job_ids = [r["job_id"] for r in results if r.get("job_id")]
