@@ -5,6 +5,7 @@ Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000   (from backend/)
 from __future__ import annotations
 
 import asyncio
+import threading
 import io
 import json
 import mimetypes
@@ -523,6 +524,8 @@ async def agent_send_message_stream(
         raise HTTPException(422, "context must be a JSON object")
     attachments = await _save_agent_uploads(session_id, files)
 
+    cancel_event = threading.Event()  # set on disconnect/stop; loop checks between turns
+
     async def gen():
         q: asyncio.Queue = asyncio.Queue()
         running_loop = asyncio.get_running_loop()
@@ -533,7 +536,7 @@ async def agent_send_message_stream(
         async def run():
             try:
                 out = await asyncio.to_thread(
-                    oris.handle_message, session_id, message, attachments, ctx, emit)
+                    oris.handle_message, session_id, message, attachments, ctx, emit, cancel_event)
                 emit({"type": "done", "planner": out["planner"], "steps": out["steps"],
                       "user_message": out["user_message"],
                       "assistant_message": out["assistant_message"]})
@@ -550,6 +553,7 @@ async def agent_send_message_stream(
                     break
                 yield f"data: {json.dumps(ev, ensure_ascii=False, default=str)}\n\n"
         finally:
+            cancel_event.set()
             task.cancel()
 
     return StreamingResponse(gen(), media_type="text/event-stream",

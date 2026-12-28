@@ -1086,7 +1086,7 @@ def _resolve_reference(session_id: str, message: str,
 
 def run_agent_loop(session_id: str, message: str, attachments: list[Path], history,
                    context: dict | None, profile: str = "general", max_steps: int = 6,
-                   on_event=None):
+                   on_event=None, cancel_event=None):
     """Claude-style iterative tool-use loop: think -> tool -> observe -> ...
 
     The model chooses ONE tool call, sees the real result, then chooses the
@@ -1141,6 +1141,8 @@ def run_agent_loop(session_id: str, message: str, attachments: list[Path], histo
     tool_calls = 0
     consecutive_errors = 0
     for _ in range(max_steps + 2):  # extra turns: the final answer after tool calls
+        if cancel_event is not None and cancel_event.is_set():
+            break  # user pressed stop: synthesize from observations so far
         data, used = llm.chat(convo, temperature=0.3)
         if data is None:
             break
@@ -1204,7 +1206,7 @@ def run_agent_loop(session_id: str, message: str, attachments: list[Path], histo
 
 
 def handle_message(session_id: str, message: str, attachments: list[Path] | None = None,
-                   context: dict | None = None, on_event=None) -> dict:
+                   context: dict | None = None, on_event=None, cancel_event=None) -> dict:
     session = get_session(session_id)
     if session is None:
         raise KeyError(session_id)
@@ -1223,7 +1225,7 @@ def handle_message(session_id: str, message: str, attachments: list[Path] | None
     # Claude way first: iterative tool-use loop (think -> tool -> observe)
     # when an LLM is configured; single-shot planners remain the fallback.
     profile = ctx.get("agent_profile") if ctx.get("agent_profile") in AGENT_PROFILES else "general"
-    looped = run_agent_loop(session_id, message, attachments, history, ctx, profile, on_event=on_event)
+    looped = run_agent_loop(session_id, message, attachments, history, ctx, profile, on_event=on_event, cancel_event=cancel_event)
     if looped is not None:
         reply, results, planner = looped
     else:

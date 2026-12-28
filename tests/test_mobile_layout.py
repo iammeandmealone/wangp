@@ -94,3 +94,8 @@ def test_gallery_lightbox_and_type_filter():
     assert "galleryShown" in app and "setLightbox" in app and "<Modal" in app
     assert "lightbox-media" in app and ".lightbox-media" in css
     assert 'label: "Videos"' in app and 'label: "Images"' in app
+
+
+def test_chat_has_stop_button_wired_to_abort():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "AbortController" in app and "onCancel" in app and "streamAbortRef" in app

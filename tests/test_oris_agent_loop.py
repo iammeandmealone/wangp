@@ -164,3 +164,23 @@ def test_loop_emits_thought_and_tool_events_in_order(scripted):
     assert events[1]["step"]["tool"] == "list_templates"
     assert events[3]["step"]["tool"] == "list_jobs"
     assert reply == "All done." and len(steps) == 2
+
+
+def test_loop_honours_cancel_event_between_turns(scripted):
+    import threading
+    cancel = threading.Event()
+
+    def chat_that_cancels(messages, temperature=0.3):
+        cancel.set()  # user hits Stop during the first model turn
+        return {"choices": [{"message": {"content": _tool("list_jobs")}}]}, "scripted-model"
+
+    import app.oris as _o
+    orig = _o.llm.chat
+    _o.llm.chat = chat_that_cancels
+    try:
+        sid = _session()
+        reply, steps, _ = oris.run_agent_loop(sid, "jobs?", [], [], {}, cancel_event=cancel)
+    finally:
+        _o.llm.chat = orig
+    assert len(steps) == 1 and steps[0]["tool"] == "list_jobs"  # first call finished…
+    assert "Recent jobs" in reply  # …then the loop stopped and synthesized, no second turn

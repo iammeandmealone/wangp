@@ -101,6 +101,7 @@ export default function App() {
   const [agentSending, setAgentSending] = useState(false);
   const [agentProfile, setAgentProfile] = useState("general"); // Oris agent bundle (general/media/creator)
   const [liveTurn, setLiveTurn] = useState(null); // streamed reply in flight: {thoughts, steps, reply}
+  const streamAbortRef = useRef(null); // Stop button aborts the in-flight stream
   const [agentError, setAgentError] = useState("");
 
   // Simple UI: Single video vs Series (multi-shot) — Agent panel switch
@@ -437,12 +438,15 @@ export default function App() {
       // Streamed reply: thoughts + tool steps appear live (SSE data frames);
       // if streaming is unavailable, fall back to the one-shot endpoint.
       let streamRes = null;
-      try { streamRes = await fetch(`/api/oris/sessions/${sid}/messages/stream`, { method: "POST", body: fd, headers: authHeaders() }); }
-      catch { streamRes = null; }
+      const aborter = new AbortController();
+      streamAbortRef.current = aborter;
+      try { streamRes = await fetch(`/api/oris/sessions/${sid}/messages/stream`, { method: "POST", body: fd, headers: authHeaders(), signal: aborter.signal }); }
+      catch (e) { if (e.name === "AbortError") throw e; streamRes = null; }
       if (!streamRes || !streamRes.ok || !streamRes.body) {
         await apiJson(`/api/oris/sessions/${sid}/messages`, { method: "POST", body: fd, headers: authHeaders() });
       } else {
         const reader = streamRes.body.getReader();
+        try {
         const dec = new TextDecoder();
         let buf = "";
         for (;;) {
@@ -461,10 +465,11 @@ export default function App() {
             else if (ev.type === "error") throw new Error(ev.message || "Oris failed");
           }
         }
+        } catch (e) { if (e.name !== "AbortError") throw e; } // user pressed Stop: reload partial turn below
       }
       setAgentInput(""); setAgentFiles([]);
       await loadMessages(sid); await loadSessions(); loadJobs();
-    } catch (e) { setAgentError(e.message); }
+    } catch (e) { if (e.name !== "AbortError") setAgentError(e.message); }
     finally { setAgentSending(false); setLiveTurn(null); }
   }
 
@@ -1173,6 +1178,7 @@ export default function App() {
                     value={agentInput}
                     onChange={setAgentInput}
                     onSubmit={(text) => sendToAgent(text)}
+                    onCancel={() => streamAbortRef.current?.abort()}
                     loading={agentSending}
                     placeholder="e.g. Recreate the previous video as neon… / Make a vertical 5-second video of a surfer… (attach media, or refer to a past result)"
                     prefix={
