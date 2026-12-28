@@ -344,3 +344,11 @@ def test_console_structure_present():
     assert "console-strip" in app and "~/antwan$" in app
     assert ".console-strip" in css and ".console-cursor" in css
     assert "ui-monospace" in css
+
+
+def test_alignment_rhythm_present():
+    css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "alignment pass" in css
+    assert ".app-header .ant-btn { height: 40px; }" in css
+    assert 'size="small" value={jobModeFilter}' not in app  # toolbar controls share one height

@@ -1223,11 +1223,11 @@ export default function App() {
                 ]} />
                 <Input allowClear prefix={<SearchOutlined />} placeholder="Search jobs…" value={jobSearch}
                   onChange={(e) => setJobSearch(e.target.value)} style={{ width: 220 }} />
-                <Select size="small" value={jobModeFilter} onChange={setJobModeFilter} style={{ width: 175 }}
+                <Select value={jobModeFilter} onChange={setJobModeFilter} style={{ width: 175 }}
                   aria-label="Filter by mode"
                   options={[{ label: `All modes (${jobs.length})`, value: "all" },
                     ...MODE_OPTIONS.map((o) => ({ label: modeCountLabel(o.label, o.value), value: o.value }))]} />
-                <Segmented size="small" value={jobSort} onChange={setJobSort} options={[
+                <Segmented value={jobSort} onChange={setJobSort} options={[
                   { label: "Newest first", value: "new" },
                   { label: "Oldest first", value: "old" },
                 ]} />
