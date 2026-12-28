@@ -468,7 +468,7 @@ html, body { overflow-x: clip; }
 .wv-prompt-card {
   background: #ffffff;
   border: 1px solid #e5e5e0;
-  border-radius: 16px;
+  border-radius: 12px;
   padding: 20px;
 }
 .wv-mode-row {
@@ -494,16 +494,16 @@ html, body { overflow-x: clip; }
   gap: 10px;
   margin-bottom: 16px;
 }
-.wv-job-card, .wv-gallery-card { border-radius: 14px; border-color: #e5e5e0; }
+.wv-job-card, .wv-gallery-card { border-radius: 12px; border-color: #e5e5e0; }
 .wv-job-head { display: flex; justify-content: space-between; align-items: center; }
-.wv-video-preview { width: 100%; border-radius: 10px; background: #111; display: block; }
+.wv-video-preview { width: 100%; border-radius: 8px; background: #111; display: block; }
 .wv-session-list { display: flex; flex-direction: column; gap: 6px; }
 .wv-session-item {
   width: 100%;
   text-align: left;
   background: #ffffff;
   border: 1px solid #e5e5e0;
-  border-radius: 10px;
+  border-radius: 8px;
   padding: 9px 12px;
   cursor: pointer;
   color: #262626;
@@ -513,7 +513,7 @@ html, body { overflow-x: clip; }
 .wv-chat-box {
   background: #ffffff;
   border: 1px solid #e5e5e0;
-  border-radius: 14px;
+  border-radius: 12px;
   padding: 16px;
   min-height: 360px;
   max-height: 58vh;
@@ -524,8 +524,8 @@ html, body { overflow-x: clip; }
 .wv-msg { margin-bottom: 14px; }
 .wv-msg-role { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #737373; margin-bottom: 3px; }
 .wv-msg-body { font-size: 14px; line-height: 1.55; white-space: pre-wrap; color: #171717; }
-.wv-msg-user .wv-msg-body { background: #f4f4f0; padding: 10px 12px; border-radius: 10px; display: inline-block; max-width: 90%; }
-.wv-chat-composer { background: #ffffff; border: 1px solid #e5e5e0; border-radius: 14px; padding: 12px; }
+.wv-msg-user .wv-msg-body { background: #f4f4f0; padding: 10px 12px; border-radius: 8px; display: inline-block; max-width: 90%; }
+.wv-chat-composer { background: #ffffff; border: 1px solid #e5e5e0; border-radius: 12px; padding: 12px; }
 
 /* ---------- structured compact sidebar studio shell ---------- */
 .studio-shell {
