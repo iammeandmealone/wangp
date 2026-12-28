@@ -1,0 +1,123 @@
+import React, { useState } from "react";
+import {
+  Alert, Button, Col, Empty, Input, Row, Segmented, Space, Typography,
+} from "antd";
+import { DeleteOutlined, PlusOutlined, SendOutlined, StopOutlined } from "@ant-design/icons";
+
+const { Text } = Typography;
+
+const STARTERS = [
+  "Make a 5-second video of a cat walking on the moon",
+  "Plan a 3-shot storyboard for a coffee brand ad",
+  "Check my latest job status",
+  "What templates do you have?",
+];
+
+export default function OrisView({
+  sessions = [],
+  sessionId,
+  onSelectSession,
+  onNewSession,
+  onDeleteSession,
+  messages = [],
+  sending,
+  error,
+  onSend,
+  onStop,
+}) {
+  const [input, setInput] = useState("");
+  const [profile, setProfile] = useState("general");
+
+  const handleSend = () => {
+    const text = input.trim();
+    if (!text) return;
+    onSend?.(text, profile);
+    setInput("");
+  };
+
+  return (
+    <div className="wv-section-wrap">
+      <Row gutter={[16, 16]}>
+        <Col xs={24} lg={6}>
+          <Space style={{ marginBottom: 10 }}>
+            <Button icon={<PlusOutlined />} onClick={onNewSession}>New chat</Button>
+            <Button danger icon={<DeleteOutlined />} disabled={!sessionId} onClick={onDeleteSession}>
+              Delete
+            </Button>
+          </Space>
+          <div className="wv-session-list">
+            {sessions.length === 0 ? (
+              <Empty description="No chats yet" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            ) : (
+              sessions.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`wv-session-item ${s.id === sessionId ? "active" : ""}`}
+                  onClick={() => onSelectSession?.(s.id)}
+                >
+                  {s.title || "Untitled chat"}
+                </button>
+              ))
+            )}
+          </div>
+        </Col>
+
+        <Col xs={24} lg={18}>
+          {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 10 }} />}
+          <div className="wv-chat-box">
+            {messages.length === 0 ? (
+              <div className="wv-chat-empty">
+                <Text strong style={{ fontSize: 16 }}>Hi, I&apos;m Oris</Text>
+                <Text type="secondary" style={{ display: "block", marginTop: 4, marginBottom: 14 }}>
+                  Ask me to plan shots, generate videos, or check your queue.
+                </Text>
+                <Space wrap style={{ justifyContent: "center" }}>
+                  {STARTERS.map((s) => (
+                    <Button key={s} size="small" onClick={() => setInput(s)}>{s}</Button>
+                  ))}
+                </Space>
+              </div>
+            ) : (
+              messages.map((m, i) => (
+                <div key={m.id || i} className={`wv-msg wv-msg-${m.role}`}>
+                  <div className="wv-msg-role">{m.role === "user" ? "You" : "Oris"}</div>
+                  <div className="wv-msg-body">{m.content}</div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="wv-chat-composer">
+            <Space style={{ marginBottom: 8 }}>
+              <Segmented
+                size="small"
+                value={profile}
+                onChange={setProfile}
+                options={[
+                  { label: "Chat", value: "general" },
+                  { label: "Read-only", value: "media" },
+                  { label: "Creator", value: "creator" },
+                ]}
+              />
+            </Space>
+            <Space.Compact style={{ width: "100%" }}>
+              <Input
+                size="large"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onPressEnter={handleSend}
+                placeholder="Ask Oris to create a video or check a job…"
+              />
+              {sending ? (
+                <Button size="large" danger icon={<StopOutlined />} onClick={onStop}>Stop</Button>
+              ) : (
+                <Button size="large" type="primary" icon={<SendOutlined />} onClick={handleSend}>Send</Button>
+              )}
+            </Space.Compact>
+          </div>
+        </Col>
+      </Row>
+    </div>
+  );
+}

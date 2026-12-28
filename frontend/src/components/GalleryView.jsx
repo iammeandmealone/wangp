@@ -1,0 +1,48 @@
+import React, { useMemo } from "react";
+import { Button, Card, Col, Empty, Row, Typography } from "antd";
+import { DownloadOutlined } from "@ant-design/icons";
+
+const { Paragraph } = Typography;
+
+export default function GalleryView({ jobs = [], onGoCreate }) {
+  const items = useMemo(() => {
+    const out = [];
+    for (const j of jobs) {
+      if (j.status !== "completed") continue;
+      for (const f of j.outputs || []) {
+        const url = f.url || `/api/jobs/${j.id}/files/${f.filename}`;
+        if (!String(url).match(/\.(mp4|webm|mov)$/i)) continue;
+        out.push({ key: `${j.id}-${f.filename || url}`, url, prompt: j.prompt || "", jobId: j.id });
+      }
+    }
+    return out;
+  }, [jobs]);
+
+  if (items.length === 0) {
+    return (
+      <Empty description="Completed videos will appear here" style={{ padding: "48px 0" }}>
+        <Button type="primary" onClick={onGoCreate}>Create a video</Button>
+      </Empty>
+    );
+  }
+
+  return (
+    <div className="wv-section-wrap">
+      <Row gutter={[16, 16]}>
+        {items.map((item) => (
+          <Col xs={24} sm={12} lg={8} key={item.key}>
+            <Card className="wv-gallery-card" bodyStyle={{ padding: 12 }}>
+              <video src={item.url} controls preload="metadata" className="wv-video-preview" />
+              <Paragraph ellipsis={{ rows: 2 }} style={{ margin: "8px 0" }}>
+                {item.prompt || "Untitled video"}
+              </Paragraph>
+              <Button size="small" icon={<DownloadOutlined />} href={item.url} download>
+                Download
+              </Button>
+            </Card>
+          </Col>
+        ))}
+      </Row>
+    </div>
+  );
+}

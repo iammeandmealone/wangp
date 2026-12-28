@@ -459,3 +459,69 @@ html, body { overflow-x: clip; }
   padding: 12px 0 4px;
   margin-top: 8px;
 }
+
+/* ---------- modular wan.video-style v2 views ---------- */
+.wv-create-wrap { max-width: 780px; margin: 0 auto; }
+.wv-section-wrap { max-width: 1120px; margin: 0 auto; }
+.wv-setup-wrap { max-width: 680px; margin: 0 auto; }
+.wv-prompt-card {
+  background: #ffffff;
+  border: 1px solid #e5e5e0;
+  border-radius: 16px;
+  padding: 20px;
+}
+.wv-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.wv-mode-help { display: block; margin-bottom: 14px; font-size: 13px; }
+.wv-prompt-input.ant-input { font-size: 15px; border-radius: 12px; padding: 12px 14px; }
+.wv-media-row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.wv-advanced { margin-bottom: 14px; border-top: 1px solid #f0f0ea; padding-top: 6px; }
+.wv-label { display: block; margin-bottom: 6px; font-size: 12.5px; }
+.wv-submit-bar { display: flex; gap: 10px; align-items: center; }
+.wv-primary-btn { flex: 1; height: 46px; font-weight: 600; }
+.wv-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.wv-job-card, .wv-gallery-card { border-radius: 14px; border-color: #e5e5e0; }
+.wv-job-head { display: flex; justify-content: space-between; align-items: center; }
+.wv-video-preview { width: 100%; border-radius: 10px; background: #111; display: block; }
+.wv-session-list { display: flex; flex-direction: column; gap: 6px; }
+.wv-session-item {
+  width: 100%;
+  text-align: left;
+  background: #ffffff;
+  border: 1px solid #e5e5e0;
+  border-radius: 10px;
+  padding: 9px 12px;
+  cursor: pointer;
+  color: #262626;
+  font-size: 13.5px;
+}
+.wv-session-item.active { background: #171717; border-color: #171717; color: #ffffff; }
+.wv-chat-box {
+  background: #ffffff;
+  border: 1px solid #e5e5e0;
+  border-radius: 14px;
+  padding: 16px;
+  min-height: 360px;
+  max-height: 58vh;
+  overflow-y: auto;
+  margin-bottom: 12px;
+}
+.wv-chat-empty { text-align: center; padding: 80px 16px; }
+.wv-msg { margin-bottom: 14px; }
+.wv-msg-role { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #737373; margin-bottom: 3px; }
+.wv-msg-body { font-size: 14px; line-height: 1.55; white-space: pre-wrap; color: #171717; }
+.wv-msg-user .wv-msg-body { background: #f4f4f0; padding: 10px 12px; border-radius: 10px; display: inline-block; max-width: 90%; }
+.wv-chat-composer { background: #ffffff; border: 1px solid #e5e5e0; border-radius: 14px; padding: 12px; }
