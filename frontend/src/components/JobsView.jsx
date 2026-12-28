@@ -34,11 +34,12 @@ export default function JobsView({
 }) {
   const [statusFilter, setStatusFilter] = useState("all");
   const [modeFilter, setModeFilter] = useState("all");
+  const [sortBy, setSortBy] = useState("newest");
   const [search, setSearch] = useState("");
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return jobs.filter((j) => {
+    const list = jobs.filter((j) => {
       if (statusFilter !== "all" && j.status !== statusFilter) return false;
       if (modeFilter !== "all" && j.mode !== modeFilter) return false;
       if (q && !(j.prompt || "").toLowerCase().includes(q) && !String(j.id).toLowerCase().includes(q)) {
@@ -46,7 +47,10 @@ export default function JobsView({
       }
       return true;
     });
-  }, [jobs, statusFilter, modeFilter, search]);
+    if (sortBy === "oldest") return [...list].reverse();
+    if (sortBy === "status") return [...list].sort((a, b) => String(a.status).localeCompare(String(b.status)));
+    return list;
+  }, [jobs, statusFilter, modeFilter, sortBy, search]);
 
   return (
     <div className="wv-section-wrap">
@@ -74,6 +78,16 @@ export default function JobsView({
               { value: "text_to_video", label: "Text → Video" },
               { value: "image_to_video", label: "Image → Video" },
               { value: "video_recreate", label: "Recreate" },
+            ]}
+          />
+          <Select
+            value={sortBy}
+            onChange={setSortBy}
+            style={{ width: 120 }}
+            options={[
+              { value: "newest", label: "Newest" },
+              { value: "oldest", label: "Oldest" },
+              { value: "status", label: "Status" },
             ]}
           />
           <Input.Search
