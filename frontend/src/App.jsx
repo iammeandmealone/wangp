@@ -102,6 +102,16 @@ export default function App() {
             <span className="studio-meta-pill">
               {core.health?.mode || "colab"} · {core.health?.wangp_found ? "wangp ready" : "checking"}
             </span>
+            {page !== "create" && (
+              <button
+                type="button"
+                className="studio-copilot-toggle"
+                onClick={() => setPage("create")}
+              >
+                <PlusOutlined />
+                <span>New video</span>
+              </button>
+            )}
             {page !== "oris" && (
               <button
                 type="button"
