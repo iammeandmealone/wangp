@@ -185,8 +185,14 @@ def _conn():
     return conn
 
 
+def _safe_session_id(session_id: str) -> str:
+    """Session ids are uuid hex; strip anything path-like. Defense in depth
+    for URL-sourced ids reaching filesystem paths (every caller benefits)."""
+    return re.sub(r"[^A-Za-z0-9_-]", "_", str(session_id)) or "_"
+
+
 def oris_upload_dir(session_id: str) -> Path:
-    p = config.DATA_DIR / "oris_uploads" / session_id
+    p = config.DATA_DIR / "oris_uploads" / _safe_session_id(session_id)
     p.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -263,9 +269,10 @@ def delete_session(session_id: str) -> bool:
         cur = conn.execute("DELETE FROM oris_sessions WHERE id=?", (session_id,))
         conn.execute("DELETE FROM oris_messages WHERE session_id=?", (session_id,))
         conn.execute("DELETE FROM oris_preferences WHERE session_id=?", (session_id,))
-    shutil.rmtree(config.DATA_DIR / "oris_uploads" / session_id, ignore_errors=True)
-    shutil.rmtree(config.DATA_DIR / "antwan_uploads" / session_id, ignore_errors=True)  # Oris-era uploads
-    shutil.rmtree(config.DATA_DIR / "deepy_uploads" / session_id, ignore_errors=True)  # pre-Oris uploads
+    safe = _safe_session_id(session_id)
+    shutil.rmtree(config.DATA_DIR / "oris_uploads" / safe, ignore_errors=True)
+    shutil.rmtree(config.DATA_DIR / "antwan_uploads" / safe, ignore_errors=True)  # Antwan-era uploads
+    shutil.rmtree(config.DATA_DIR / "deepy_uploads" / safe, ignore_errors=True)  # pre-Oris uploads
     return cur.rowcount > 0
 
 

@@ -142,3 +142,15 @@ def test_local_planner_cancel_delete_routing():
     # "stop-motion" must not be mistaken for a cancel command
     plan = oris.local_plan("Make a stop-motion video of a robot at a job site", [])
     assert all(st["tool"] not in {"cancel_job", "delete_job"} for st in plan["steps"])
+
+
+def test_path_helpers_sanitize_traversal_ids():
+    from app import config as _cfg
+    p = oris.oris_upload_dir("../evil")
+    assert p.parent.name == "oris_uploads"
+    assert p.resolve().is_relative_to(_cfg.DATA_DIR.resolve())
+    assert db.job_dir("..").resolve().is_relative_to(_cfg.UPLOAD_DIR.resolve())
+    assert db.job_output_dir("../../etc").resolve().is_relative_to(_cfg.OUTPUT_DIR.resolve())
+    # real uuid-hex ids pass through untouched
+    assert db.job_dir("b" * 32).name == "b" * 32
+    assert oris._safe_session_id("AbC_123-x") == "AbC_123-x"

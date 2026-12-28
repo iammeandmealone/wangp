@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 import uuid
@@ -141,9 +142,14 @@ def delete_job(job_id: str) -> bool:
     return cur.rowcount > 0
 
 
+def _safe_id(value) -> str:
+    """Job ids are uuid hex; strip anything path-like (URL-sourced ids)."""
+    return re.sub(r"[^A-Za-z0-9_-]", "_", str(value)) or "_"
+
+
 def job_dir(job_id: str) -> Path:
-    return config.UPLOAD_DIR / job_id
+    return config.UPLOAD_DIR / _safe_id(job_id)
 
 
 def job_output_dir(job_id: str) -> Path:
-    return config.OUTPUT_DIR / job_id
+    return config.OUTPUT_DIR / _safe_id(job_id)
