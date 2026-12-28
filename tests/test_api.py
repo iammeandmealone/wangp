@@ -205,3 +205,11 @@ def test_serve_file_rejects_traversal_job_ids():
             assert resp.status_code == 404, (evil, resp.status_code)
         trav = client.get(f"/api/jobs/{job['id']}/files/..%2F..%2Fcredentials.json")
         assert trav.status_code == 404
+
+
+def test_health_reports_queue_state():
+    with TestClient(app) as client:  # lifespan starts the worker
+        h = client.get("/api/health").json()
+        assert h["queue"]["worker_alive"] is True
+        assert isinstance(h["queue"]["counts"], dict)
+        assert all(isinstance(v, int) for v in h["queue"]["counts"].values())

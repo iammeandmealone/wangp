@@ -30,7 +30,7 @@ antwan = oris  # compat alias (app name; app.antwan/app.agent/app.deepy shims to
 agent = oris  # compat alias
 from .models_catalog import DEFAULT_MODELS
 from .pipeline import PipelineError, validate_settings_with_wangp, wangp_checkout_info
-from .queue_worker import request_cancel, start_worker, stop_worker
+from .queue_worker import request_cancel, start_worker, stop_worker, worker_alive
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DIST_DIR = _REPO_ROOT / "frontend" / "dist"
@@ -126,6 +126,7 @@ def health():
         "wangp_root": str(config.WANGP_ROOT),
         "wangp_found": (config.WANGP_ROOT / "wgp.py").exists(),
         "auth_required": bool(config.API_KEY),
+        "queue": {"worker_alive": worker_alive(), "counts": db.status_counts()},
         "app": {"name": "Antwan", "model": "Oris"},
         "model": oris_info,
         "oris": oris_info,

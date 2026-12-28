@@ -62,6 +62,10 @@ def _loop() -> None:
             time.sleep(1)  # back off instead of busy-spinning on a persistent error
 
 
+def worker_alive() -> bool:
+    return _thread is not None and _thread.is_alive()
+
+
 def start_worker() -> None:
     global _thread
     _stop.clear()
