@@ -65,6 +65,7 @@ def connect() -> sqlite3.Connection:
     }.items():
         if col not in cols:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {ddl}")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_instance_created ON jobs(instance_id, created_at)")
     return conn
 
 
