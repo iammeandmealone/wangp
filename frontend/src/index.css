@@ -423,3 +423,39 @@ html, body { overflow-x: clip; }
 @media (min-width: 992px) {
   .agent-side { position: sticky; top: 88px; }
 }
+
+/* ---------- intuitive UI: quickstart checklist + sticky submit ---------- */
+.quickstart-box {
+  background: #f6f6f4;
+  border: 1px solid #d9d9d2;
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 18px;
+}
+.quickstart-title {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #171717;
+  margin-bottom: 4px;
+}
+.quickstart-sub { font-size: 13px; color: #525252; margin-bottom: 8px; }
+.quickstart-steps {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #262626;
+}
+.quickstart-steps li + li { margin-top: 3px; }
+.form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  background: #ffffff;
+  border-top: 1px solid #e5e5e0;
+  padding: 12px 0 4px;
+  margin-top: 8px;
+}

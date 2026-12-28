@@ -221,7 +221,15 @@ def test_demo_mode_points_to_colab_setup():
 
 def test_create_warns_when_colab_url_missing():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
-    assert "Colab mode is on, but no bridge URL is saved" in app
+    css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
+    assert "Quick start — connect your GPU" in app
+    assert "Go to Setup" in app
+    assert "01 · Choose what to make" in app
+    assert "02 · Describe your video" in app
+    assert "03 · Add media" in app
+    assert "04 · Size &amp; quality" in app
+    assert ".quickstart-box" in css
+    assert "position: sticky;" in css
 
 
 def test_create_drag_and_drop_attach():

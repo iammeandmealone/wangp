@@ -1028,11 +1028,22 @@ export default function App() {
               <Col id="create-panel" className="anchor-section" xs={24} lg={12}>
 <Card className="section-card" title="Create a job">
               {health?.mode === "colab" && credStatus && !credStatus.colab_url_set ? (
-                <Alert type="error" showIcon style={{ marginBottom: 14 }}
-                  message="Colab mode is on, but no bridge URL is saved — jobs will fail."
-                  description={<span>Paste the URL + token from your notebook in <Button type="link" size="small" style={{ padding: 0 }} onClick={() => setPage("setup")}>Setup</Button>, then Test Colab bridge.</span>} />
+                <div className="quickstart-box" role="region" aria-label="Connect GPU checklist">
+                  <div className="quickstart-title">Quick start — connect your GPU</div>
+                  <div className="quickstart-sub">No GPU is connected yet. Finish these steps once to start generating AI videos:</div>
+                  <ol className="quickstart-steps">
+                    <li>Open and run the <strong>Colab notebook</strong> (all cells, including Ollama if you want Oris chat).</li>
+                    <li>Copy the printed bridge URL &amp; token into <strong>Setup</strong> and click Save.</li>
+                    <li>Return here and click <strong>{submitLabel}</strong>.</li>
+                  </ol>
+                  <Space wrap size="small">
+                    <Button type="primary" size="small" onClick={() => setPage("setup")}>Go to Setup</Button>
+                    <Button size="small" href="https://colab.research.google.com/github/iammeandmealone/wangp/blob/main/colab/WanGP_Colab.ipynb" target="_blank" rel="noreferrer">Open Colab notebook</Button>
+                  </Space>
+                </div>
               ) : null}
               <Form layout="vertical" onFinish={submitJob}>
+                <div className="form-section-title">01 · Choose what to make</div>
                 <Form.Item label="Template — one-tap starter (optional)" tooltip="Same named templates Oris uses in chat. Picking one fills mode, model, resolution, length and steps — change anything after.">
                   <Select value={templateName || undefined} onChange={applyTemplate} allowClear
                     placeholder="Choose a template…"
@@ -1042,6 +1053,8 @@ export default function App() {
                   <Segmented className="mode-segmented" block size="large" value={mode} onChange={setMode} options={MODE_OPTIONS} />
                   <Text type="secondary" style={{ display: "block", marginTop: 6 }}>{MODE_HELP[mode]}</Text>
                 </Form.Item>
+
+                <div className="form-section-title">02 · Describe your video</div>
                 <Form.Item label={
                   mode === "video_recreate" ? "Prompt — describe the change (motion/camera come from the reference video)"
                     : mode === "image_to_video" ? "Prompt — describe the motion"
@@ -1059,7 +1072,7 @@ export default function App() {
                   <Input value={negativePrompt} onChange={(e) => setNegativePrompt(e.target.value)} placeholder="blurry, deformed…" />
                 </Form.Item>
 
-                <div className="form-section-title">Media</div>
+                <div className="form-section-title">03 · Add media</div>
                 {mode === "image_to_video" && (
                   <>
                     <Form.Item label="Start image — first frame" required>
@@ -1086,7 +1099,7 @@ export default function App() {
                   </Form.Item>
                 )}
 
-                <div className="form-section-title">Settings</div>
+                <div className="form-section-title">04 · Size &amp; quality</div>
                 <Row gutter={12}>
                   <Col xs={24} md={12}>
                     <Form.Item label="Model type (WanGP id)" tooltip="Official ids from WanGP docs/MODELS.md — type freely or pick.">
