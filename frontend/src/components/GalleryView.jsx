@@ -1,6 +1,6 @@
 import React, { useMemo } from "react";
-import { Button, Card, Col, Empty, Row, Typography } from "antd";
-import { DownloadOutlined } from "@ant-design/icons";
+import { Button, Card, Col, Empty, Row, Space, Typography, message } from "antd";
+import { CopyOutlined, DownloadOutlined } from "@ant-design/icons";
 
 const { Paragraph } = Typography;
 
@@ -42,9 +42,21 @@ export default function GalleryView({ jobs = [], onGoCreate }) {
               <Paragraph ellipsis={{ rows: 2 }} style={{ margin: "8px 0" }}>
                 {item.prompt || "Untitled video"}
               </Paragraph>
-              <Button size="small" icon={<DownloadOutlined />} href={item.url} download>
-                Download
-              </Button>
+              <Space size="small">
+                <Button size="small" icon={<DownloadOutlined />} href={item.url} download>
+                  Download
+                </Button>
+                <Button
+                  size="small"
+                  icon={<CopyOutlined />}
+                  onClick={() => {
+                    const abs = new URL(item.url, window.location.origin).href;
+                    navigator.clipboard?.writeText(abs).then(() => message.success("Link copied"));
+                  }}
+                >
+                  Copy link
+                </Button>
+              </Space>
             </Card>
           </Col>
         ))}
