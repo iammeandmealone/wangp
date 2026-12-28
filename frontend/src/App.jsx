@@ -523,6 +523,9 @@ export default function App() {
   };
   const displaySingleJobs = singleJobs.filter(matchesJobFilter);
   const displaySeriesGroups = seriesGroups.map((shots) => shots.filter(matchesJobFilter)).filter((shots) => shots.length > 0);
+  const galleryItems = jobs.flatMap((j) => (j.output_names || [])
+    .filter((name) => /\.(mp4|webm|mov|gif|png|jpe?g|webp)$/i.test(name))
+    .map((name) => ({ job: j, name })));
 
   const formatElapsed = (createdAt) => {
     const s = Math.max(0, Math.floor((Date.now() - new Date(createdAt).getTime()) / 1000));
@@ -545,6 +548,7 @@ export default function App() {
   const mobileTabs = [
     { key: "create", label: "Create", icon: <PlusOutlined />, target: "create-panel" },
     { key: "jobs", label: "Jobs", icon: <UnorderedListOutlined />, target: "jobs-panel" },
+    { key: "gallery", label: "Gallery", icon: <AppstoreOutlined />, target: "gallery-panel" },
     { key: "agent", label: "Oris", icon: <RobotOutlined />, target: "agent-panel" },
     { key: "setup", label: "Setup", icon: <SettingOutlined />, target: "credentials-panel" },
   ];
@@ -881,6 +885,40 @@ export default function App() {
             </Card>
           </Col>
         </Row>),
+              },
+              {
+                key: "gallery", icon: <AppstoreOutlined />,
+                label: `Gallery${galleryItems.length ? ` · ${galleryItems.length}` : ""}`,
+                children: (<Row gutter={[16, 16]} align="top">
+                  <Col span={24}>
+                    <Card className="section-card" title="Gallery" extra={<Tag>{galleryItems.length} outputs</Tag>}>
+                      {galleryItems.length === 0 ? (
+                        <Empty className="empty-state" description="No outputs yet — finished jobs will appear here." />
+                      ) : (
+                        <Row gutter={[12, 12]}>
+                          {galleryItems.map(({ job, name }) => {
+                            const url = `/api/jobs/${job.id}/files/${encodeURIComponent(name)}`;
+                            return (
+                              <Col key={`${job.id}/${name}`} xs={12} sm={8} lg={6} xl={4}>
+                                <Card size="small" className="job-card gallery-card" hoverable>
+                                  {/\.(mp4|webm|mov)$/i.test(name)
+                                    ? <video className="job-media gallery-media" controls preload="metadata" src={url} />
+                                    : <img className="job-media gallery-media" alt={name} src={url} />}
+                                  <Paragraph className="gallery-caption" ellipsis={{ rows: 2 }}>{job.prompt || name}</Paragraph>
+                                  <Space wrap>
+                                    <Button size="small" href={url} target="_blank">Open</Button>
+                                    <Button size="small" icon={<DownloadOutlined />} href={url} download>Download</Button>
+                                    <Button size="small" onClick={() => reuseJob(job)}>Reuse settings</Button>
+                                  </Space>
+                                </Card>
+                              </Col>
+                            );
+                          })}
+                        </Row>
+                      )}
+                    </Card>
+                  </Col>
+                </Row>),
               },
               {
                 key: "agent", icon: <RobotOutlined />, label: "Oris",

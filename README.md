@@ -265,9 +265,9 @@ Credentials — applies to new jobs instantly), **Validate in WanGP** (real
 dry-run against the downloaded checkout) beside the Create submit button with
 the result inline, and an **Ask Oris** shortcut in the header.
 The app is **tabbed, not one long scroll**: an Ant Design Tabs bar on desktop
-and a bottom tab bar on phones (≤900px) switch between four focused pages —
+and a bottom tab bar on phones (≤900px) switch between five focused pages —
 **Create** (prompt form + WanGP checkout/pipeline), **Jobs** (queue,
-filter/search, playback, downloads), **Oris** (chat + series), **Setup**
+filter/search, playback, downloads), **Gallery** (every output across jobs, with open/download/reuse), **Oris** (chat + series), **Setup**
 (credentials). Page state lives in App state, so switching pages keeps form
 and chat contents. On phones it also behaves like an app: sticky compact
 header, touch-sized targets, 16px inputs (no iOS focus zoom), safe-area
