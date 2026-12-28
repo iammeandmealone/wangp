@@ -149,6 +149,10 @@ export default function OrisView({
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onPressEnter={handleSend}
+                onPaste={(e) => {
+                  const pasted = Array.from(e.clipboardData?.files || []);
+                  if (pasted.length > 0) setFiles((prev) => [...prev, ...pasted]);
+                }}
                 placeholder="Ask Oris to create a video or check a job…"
               />
               {sending ? (
