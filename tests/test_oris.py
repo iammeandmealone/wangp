@@ -69,7 +69,7 @@ def test_tools_and_health():
                          "generate_series", "check_job", "list_jobs",
                          "list_models", "model_info", "validate_settings",
                          "inspect_media", "regenerate_job", "list_templates",
-                         "list_presets", "set_default_template",
+                         "list_presets", "wait_for_job", "chain_jobs", "set_default_template",
                          "clear_default_template", "cancel_job", "delete_job"}
         assert body["agent"]["name"] == "Oris" and "discover" in body["agent"]["workflow"][0]
         # former-name alias routes still respond identically
