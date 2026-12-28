@@ -191,6 +191,7 @@ export default function App() {
               error={core.agentError}
               onSend={core.sendToOris}
               onStop={core.stopOris}
+              compact
             />
           </div>
         </aside>

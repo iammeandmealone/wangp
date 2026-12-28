@@ -24,6 +24,7 @@ export default function OrisView({
   error,
   onSend,
   onStop,
+  compact = false,
 }) {
   const [input, setInput] = useState("");
   const [profile, setProfile] = useState("general");
@@ -38,6 +39,7 @@ export default function OrisView({
   return (
     <div className="wv-section-wrap">
       <Row gutter={[16, 16]}>
+        {!compact && (
         <Col xs={24} lg={6}>
           <Space style={{ marginBottom: 10 }}>
             <Button icon={<PlusOutlined />} onClick={onNewSession}>New chat</Button>
@@ -62,8 +64,9 @@ export default function OrisView({
             )}
           </div>
         </Col>
+        )}
 
-        <Col xs={24} lg={18}>
+        <Col xs={24} lg={compact ? 24 : 18}>
           {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 10 }} />}
           <div className="wv-chat-box">
             {messages.length === 0 ? (
