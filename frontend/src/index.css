@@ -414,3 +414,9 @@ html, body { overflow-x: clip; }
   .console-strip-inner { padding: 7px 14px; }
   .section-card .ant-card-body { padding: 16px 14px; }
 }
+
+/* layout pass: sticky Create side panel, roomier Setup column */
+@media (min-width: 992px) {
+  .create-side { position: sticky; top: 88px; }
+}
+.setup-wrap { max-width: 1180px; }

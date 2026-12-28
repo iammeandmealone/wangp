@@ -352,3 +352,11 @@ def test_alignment_rhythm_present():
     assert "alignment pass" in css
     assert ".app-header .ant-btn { height: 40px; }" in css
     assert 'size="small" value={jobModeFilter}' not in app  # toolbar controls share one height
+
+
+def test_layout_pass_present():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
+    assert "create-side" in app and ".create-side" in css
+    assert "xl={12}" in app  # single jobs in a 2-column grid on wide screens
+    assert "max-width: 1180px" in css  # Setup column widened

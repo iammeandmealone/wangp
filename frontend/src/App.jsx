@@ -1141,7 +1141,7 @@ export default function App() {
               </Form>
             </Card>
               </Col>
-              <Col xs={24} lg={12}>
+              <Col xs={24} lg={12} className="create-side">
 <Card className="section-card"
               title={<Space><FolderOpenOutlined /> WanGP checkout</Space>}
               extra={wangpInfo ? <Tag color={wangpInfo.present ? "success" : "error"}>{wangpInfo.present ? "Ready" : "Missing"}</Tag> : <Tag>checking…</Tag>}
@@ -1286,8 +1286,10 @@ export default function App() {
                       </Row>
                     </Card>
                   ))}
+                  <Row gutter={[16, 16]} style={{ marginTop: 12 }}>
                   {displaySingleJobs.map((job) => (
-                <Card className="job-card" key={job.id} size="small" style={{ marginTop: 12 }}
+                <Col key={job.id} xs={24} xl={12}>
+                <Card className="job-card" size="small" style={{ height: "100%" }}
                   title={<Space><span>{MODE_OPTIONS.find((o) => o.value === job.mode)?.label || job.mode}</span><Tag color={STATUS_COLORS[job.status]}>{job.status}{["running", "queued"].includes(job.status) ? ` · ${job.progress}%` : ""}</Tag></Space>}>
                   <Paragraph className="prompt-text" style={{ marginBottom: 6 }}>{job.prompt || "(no prompt)"}</Paragraph>
                   <Descriptions size="small" column={1} items={[
@@ -1330,7 +1332,9 @@ export default function App() {
                     )}
                   </Space>
                 </Card>
+                </Col>
                   ))}
+                  </Row>
                 </>
               )}
             </Card>
