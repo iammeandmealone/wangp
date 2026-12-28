@@ -465,16 +465,21 @@ export default function App() {
 
   useEffect(() => {
     const onPaste = (e) => {
-      if (page !== "create") return;
       const files = [...(e.clipboardData?.files || [])];
-      if (files.length && placeMediaFiles(files, "Pasted")) e.preventDefault();
+      if (!files.length) return;
+      if (page === "create" && placeMediaFiles(files, "Pasted")) e.preventDefault();
+      else if (page === "agent") {
+        setAgentFiles((p) => [...p, ...files]);
+        e.preventDefault();
+        message.success(`Pasted ${files.length} attachment(s) to chat`);
+      }
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
   }, [page, mode]);
 
   useEffect(() => {
-    if (page !== "create") return undefined;
+    if (page !== "create" && page !== "agent") return undefined;
     let counter = 0;
     const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
     const onDragEnter = (e) => { if (hasFiles(e)) { counter++; setDragOver(true); } };
@@ -484,7 +489,12 @@ export default function App() {
       if (!hasFiles(e)) return;
       e.preventDefault();
       counter = 0; setDragOver(false);
-      placeMediaFiles([...(e.dataTransfer.files || [])], "Dropped");
+      const fs = [...(e.dataTransfer.files || [])];
+      if (page === "create") placeMediaFiles(fs, "Dropped");
+      else if (fs.length) {
+        setAgentFiles((p) => [...p, ...fs]);
+        message.success(`Dropped ${fs.length} attachment(s) to chat`);
+      }
     };
     window.addEventListener("dragenter", onDragEnter);
     window.addEventListener("dragleave", onDragLeave);
@@ -1518,9 +1528,9 @@ export default function App() {
       </Footer>
 
       {/* Mobile-app bottom tab bar (<=900px only, see index.css) */}
-      {dragOver && page === "create" && (
+      {(dragOver && (page === "create" || page === "agent")) && (
         <div className="drop-overlay">
-          <div className="drop-overlay-box">Drop media to attach<br /><Text type="secondary">image / video → matching slot</Text></div>
+          <div className="drop-overlay-box">Drop media to attach<br /><Text type="secondary">{page === "create" ? "image / video → matching slot" : "files → chat attachments"}</Text></div>
         </div>
       )}
       <div className="mobile-tab-spacer" />

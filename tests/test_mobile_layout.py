@@ -228,3 +228,9 @@ def test_create_drag_and_drop_attach():
     assert "placeMediaFiles" in app and '"Dropped"' in app
     assert "Drop media to attach" in app and ".drop-overlay" in css
     assert 'addEventListener("drop"' in app
+
+
+def test_chat_paste_and_drop_attachments():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "attachment(s) to chat" in app
+    assert 'page === "agent"' in app
