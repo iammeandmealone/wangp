@@ -17,7 +17,8 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, deepy
+from . import agent, config, db
+from .models_catalog import DEFAULT_MODELS
 from .queue_worker import request_cancel, start_worker, stop_worker
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -26,27 +27,6 @@ _DIST_DIR = _REPO_ROOT / "frontend" / "dist"
 # otherwise fall back to the frontend/ source dir (dev via `npm run dev`).
 FRONTEND_DIR = _DIST_DIR if (_DIST_DIR / "index.html").exists() else (_REPO_ROOT / "frontend")
 
-# Model ids verified against WanGP's official docs/MODELS.md (modeltype: links,
-# checked 2026-12-28 against wangp.ai / deepbeepmeep/WanGP). The UI also allows
-# free text, and WANGP_MODE=api merges get_default_settings() for the chosen model.
-DEFAULT_MODELS = [
-    # --- Video recreate / edit (official "Video editing and outpainting" row) ---
-    {"model_type": "bernini", "name": "Bernini-R — video-to-video + reference images", "mode": "video_recreate"},
-    {"model_type": "vace_14B", "name": "Wan VACE 14B — masked edits, outpainting, pose/depth/motion control", "mode": "video_recreate"},
-    {"model_type": "minimax_h3_control_pruned", "name": "MiniMax H3 ControlNet-Union Pruned — explicit controls, audio+video", "mode": "video_recreate"},
-    {"model_type": "minimax_h3_ref2va_pruned", "name": "MiniMax H3 Ref2VA Pruned — reference images/videos/audio", "mode": "video_recreate"},
-    {"model_type": "viggle_remake_edit", "name": "Viggle Remake Pruned 20B Edit — remake/edit a video", "mode": "video_recreate"},
-    {"model_type": "scail2_14B", "name": "SCAIL-2 — character replacement in an existing video", "mode": "video_recreate"},
-    {"model_type": "vace_lynx_14B", "name": "VACE Lynx 14B — identity-guided face replacement", "mode": "video_recreate"},
-    {"model_type": "animate2", "name": "Wan 2.2 Animate 2 — motion/expression/camera transfer", "mode": "video_recreate"},
-    # --- General text/image-to-video (official recommended starting points) ---
-    {"model_type": "t2v_2_2", "name": "Wan 2.2 T2V — general text-to-video", "mode": "text_to_video"},
-    {"model_type": "i2v_2_2", "name": "Wan 2.2 I2V — general image-to-video", "mode": "image_to_video"},
-    {"model_type": "ti2v_2_2", "name": "Wan 2.2 TI2V 5B — smaller unified text/image-to-video", "mode": "image_to_video"},
-    {"model_type": "ltx2_25_22B_distilled", "name": "LTX 2.5 Distilled 22B — fast 8-step, video+sound", "mode": "text_to_video"},
-    {"model_type": "minimax_h3_fl2va_pruned", "name": "MiniMax H3 FL2VA Pruned — text/start/end frame, native stereo audio", "mode": "text_to_video"},
-    {"model_type": "k6_lite_distill", "name": "Kandinsky 6 Lite Distilled 3B — small, text or start image, 5s/832x480 start", "mode": "text_to_video"},
-]
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -68,15 +48,19 @@ def _check_key(x_api_key: str | None) -> None:
 
 @app.get("/api/health")
 def health():
+    agent_info = {
+        **agent.llm_configured(),
+        "planner": f"llm:{config.DEEPY_LLM_MODEL}" if config.DEEPY_LLM_MODEL else "local",
+        "tools": [t["name"] for t in agent.TOOL_DEFS],
+    }
     return {
         "ok": True,
         "mode": config.WANGP_MODE,
         "wangp_root": str(config.WANGP_ROOT),
         "wangp_found": (config.WANGP_ROOT / "wgp.py").exists(),
         "auth_required": bool(config.API_KEY),
-        "deepy": {**deepy.llm_configured(),
-                  "planner": f"llm:{config.DEEPY_LLM_MODEL}" if config.DEEPY_LLM_MODEL else "local",
-                  "tools": [t["name"] for t in deepy.TOOL_DEFS]},
+        "agent": agent_info,
+        "deepy": agent_info,  # backward-compat alias (pre-rename clients/tests)
     }
 
 
@@ -239,44 +223,50 @@ def serve_file(job_id: str, filename: str):
 
 
 # --------------------------------------------------------------------------
-# Our own Deepy agent (backend/app/deepy.py)
+# Our own Deepy agent (backend/app/agent.py)
 # --------------------------------------------------------------------------
-@app.get("/api/deepy/tools")
-def deepy_tools():
-    return {"tools": deepy.TOOL_DEFS, "templates": deepy.TEMPLATES,
+@app.get("/api/agent/tools")
+@app.get("/api/deepy/tools")  # alias
+def agent_tools():
+    return {"tools": agent.TOOL_DEFS, "templates": agent.TEMPLATES,
             "planner": "llm" if config.DEEPY_LLM_MODEL else "local"}
 
 
-@app.get("/api/deepy/sessions")
-def deepy_list_sessions():
-    return {"sessions": deepy.list_sessions()}
+@app.get("/api/agent/sessions")
+@app.get("/api/deepy/sessions")  # alias
+def agent_list_sessions():
+    return {"sessions": agent.list_sessions()}
 
 
-@app.post("/api/deepy/sessions", status_code=201)
-def deepy_create_session(payload: dict | None = None, x_api_key: str | None = Header(default=None)):
+@app.post("/api/agent/sessions", status_code=201)
+@app.post("/api/deepy/sessions", status_code=201)  # alias
+def agent_create_session(payload: dict | None = None, x_api_key: str | None = Header(default=None)):
     _check_key(x_api_key)
-    return deepy.create_session(title=(payload or {}).get("title", ""))
+    return agent.create_session(title=(payload or {}).get("title", ""))
 
 
-@app.get("/api/deepy/sessions/{session_id}")
-def deepy_get_session(session_id: str):
-    session = deepy.get_session(session_id)
+@app.get("/api/agent/sessions/{session_id}")
+@app.get("/api/deepy/sessions/{session_id}")  # alias
+def agent_get_session(session_id: str):
+    session = agent.get_session(session_id)
     if not session:
         raise HTTPException(404, "session not found")
     return session
 
 
-@app.delete("/api/deepy/sessions/{session_id}", status_code=204)
-def deepy_delete_session(session_id: str, x_api_key: str | None = Header(default=None)):
+@app.delete("/api/agent/sessions/{session_id}", status_code=204)
+@app.delete("/api/deepy/sessions/{session_id}", status_code=204)  # alias
+def agent_delete_session(session_id: str, x_api_key: str | None = Header(default=None)):
     _check_key(x_api_key)
-    if not deepy.get_session(session_id):
+    if not agent.get_session(session_id):
         raise HTTPException(404, "session not found")
-    deepy.delete_session(session_id)
+    agent.delete_session(session_id)
     return JSONResponse(status_code=204, content=None)
 
 
-@app.post("/api/deepy/sessions/{session_id}/messages")
-async def deepy_send_message(
+@app.post("/api/agent/sessions/{session_id}/messages")
+@app.post("/api/deepy/sessions/{session_id}/messages")  # alias
+async def agent_send_message(
     session_id: str,
     message: str = Form(""),
     context: str = Form("{}"),
@@ -284,7 +274,7 @@ async def deepy_send_message(
     x_api_key: str | None = Header(default=None),
 ):
     _check_key(x_api_key)
-    if not deepy.get_session(session_id):
+    if not agent.get_session(session_id):
         raise HTTPException(404, "session not found")
     if not message.strip() and not files:
         raise HTTPException(422, "message is empty")
@@ -294,7 +284,7 @@ async def deepy_send_message(
             raise ValueError()
     except Exception:
         raise HTTPException(422, "context must be a JSON object")
-    upload_dir = deepy.deepy_upload_dir(session_id)
+    upload_dir = agent.agent_upload_dir(session_id)
     attachments: list[Path] = []
     max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
     for f in files or []:
@@ -316,13 +306,14 @@ async def deepy_send_message(
                 out.write(chunk)
         attachments.append(dest)
     try:
-        return deepy.handle_message(session_id, message, attachments, ctx)
+        return agent.handle_message(session_id, message, attachments, ctx)
     except KeyError:
         raise HTTPException(404, "session not found")
 
 
-@app.post("/api/deepy/sessions/{session_id}/series", status_code=201)
-async def deepy_generate_series(
+@app.post("/api/agent/sessions/{session_id}/series", status_code=201)
+@app.post("/api/deepy/sessions/{session_id}/series", status_code=201)  # alias
+async def agent_generate_series(
     session_id: str,
     topic: str = Form(""),
     shot_count: int = Form(3),
@@ -338,13 +329,13 @@ async def deepy_generate_series(
 ):
     """Simple Series UI backend: plan N shots, queue one job per shot in order."""
     _check_key(x_api_key)
-    if not deepy.get_session(session_id):
+    if not agent.get_session(session_id):
         raise HTTPException(404, "session not found")
     if not topic.strip():
         raise HTTPException(422, "topic is required")
-    if mode not in deepy.MODES:
+    if mode not in agent.MODES:
         raise HTTPException(422, f"Unknown mode {mode!r}")
-    upload_dir = deepy.deepy_upload_dir(session_id)
+    upload_dir = agent.agent_upload_dir(session_id)
     attachments: list[Path] = []
     max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
     for f in files or []:
@@ -365,15 +356,15 @@ async def deepy_generate_series(
                     raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
                 out.write(chunk)
         attachments.append(dest)
-    result = deepy.generate_series_jobs(session_id, {
+    result = agent.generate_series_jobs(session_id, {
         "topic": topic.strip(), "shot_count": shot_count, "mode": mode,
-        "model_type": model_type or deepy.TEMPLATES.get(mode, {}).get("model_type", ""),
+        "model_type": model_type or agent.TEMPLATES.get(mode, {}).get("model_type", ""),
         "style_prompt": style_prompt, "resolution": resolution,
         "video_length": video_length, "num_inference_steps": num_inference_steps, "seed": seed,
     }, attachments)
     if result["status"] == "needs_input":
         raise HTTPException(422, result["summary"])
-    deepy.record_series_message(session_id, topic.strip(), result, attachments=attachments)
+    agent.record_series_message(session_id, topic.strip(), result, attachments=attachments)
     return result
 
 

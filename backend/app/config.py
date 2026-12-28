@@ -33,11 +33,12 @@ WANGP_PYTHON = os.environ.get("WANGP_PYTHON", "python3")
 WANGP_CLI_ARGS = os.environ.get("WANGP_CLI_ARGS", "").split()  # e.g. "--attention sdpa"
 WANGP_TIMEOUT_SECONDS = int(os.environ.get("WANGP_TIMEOUT_SECONDS", "0") or 0)  # 0 = no timeout
 
-# Our own Deepy (backend/app/deepy.py): optional OpenAI-compatible LLM planner.
-# Unset model -> built-in local rule planner (offline, no key needed).
-DEEPY_LLM_MODEL = os.environ.get("DEEPY_LLM_MODEL", "").strip()
-DEEPY_LLM_BASE_URL = os.environ.get("DEEPY_LLM_BASE_URL", "https://api.openai.com/v1")
-DEEPY_LLM_API_KEY = (os.environ.get("DEEPY_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY", "")).strip()
+# Studio Agent (backend/app/agent.py; formerly "deepy.py"): optional
+# OpenAI-compatible LLM planner. Unset model -> built-in local rule planner.
+# AGENT_LLM_* are the current names; DEEPY_LLM_* kept as fallbacks.
+DEEPY_LLM_MODEL = (os.environ.get("AGENT_LLM_MODEL") or os.environ.get("DEEPY_LLM_MODEL", "")).strip()
+DEEPY_LLM_BASE_URL = (os.environ.get("AGENT_LLM_BASE_URL") or os.environ.get("DEEPY_LLM_BASE_URL") or "https://api.openai.com/v1")
+DEEPY_LLM_API_KEY = (os.environ.get("AGENT_LLM_API_KEY") or os.environ.get("DEEPY_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY", "")).strip()
 
 FAKE_SECONDS = float(os.environ.get("WANGP_FAKE_SECONDS", "6"))
 API_KEY = os.environ.get("WANGP_API_KEY", "").strip()  # if set, mutating routes need X-API-Key

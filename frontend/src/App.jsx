@@ -41,7 +41,7 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
 
-  // create-job form state (also used as Deepy "template" defaults)
+  // create-job form state (also used as Agent "template" defaults)
   const [mode, setMode] = useState("video_recreate");
   const [prompt, setPrompt] = useState("");
   const [negativePrompt, setNegativePrompt] = useState("");
@@ -53,17 +53,17 @@ export default function App() {
   const [settingsText, setSettingsText] = useState("");
   const [files, setFiles] = useState([]); // File[]
 
-  // Deepy state
+  // Agent state
   const [sessions, setSessions] = useState([]);
   const [sessionId, setSessionId] = useState(null);
-  const [deepyMessages, setDeepyMessages] = useState([]);
-  const [deepyInput, setDeepyInput] = useState("");
-  const [deepyFiles, setDeepyFiles] = useState([]);
-  const [deepySending, setDeepySending] = useState(false);
-  const [deepyError, setDeepyError] = useState("");
+  const [agentMessages, setAgentMessages] = useState([]);
+  const [agentInput, setAgentInput] = useState("");
+  const [agentFiles, setAgentFiles] = useState([]);
+  const [agentSending, setAgentSending] = useState(false);
+  const [agentError, setAgentError] = useState("");
 
-  // Simple UI: Single video vs Series (multi-shot) — Deepy panel switch
-  const [deepyMode, setDeepyMode] = useState("single"); // "single" | "series"
+  // Simple UI: Single video vs Series (multi-shot) — Agent panel switch
+  const [agentMode, setAgentMode] = useState("single"); // "single" | "series"
   const [seriesTopic, setSeriesTopic] = useState("");
   const [seriesShots, setSeriesShots] = useState(4);
   const [seriesStyle, setSeriesStyle] = useState("");
@@ -131,10 +131,10 @@ export default function App() {
     } catch (e) { message.error(e.message); }
   }
 
-  // ---------------- Deepy ----------------
+  // ---------------- Agent ----------------
   const loadSessions = useCallback(async (selectFirst = false) => {
     try {
-      const { sessions: list } = await apiJson("/api/deepy/sessions");
+      const { sessions: list } = await apiJson("/api/agent/sessions");
       setSessions(list || []);
       if (selectFirst || !sessionId) {
         const first = (list || [])[0];
@@ -144,42 +144,42 @@ export default function App() {
   }, [sessionId]);
 
   const loadMessages = useCallback(async (sid) => {
-    if (!sid) { setDeepyMessages([]); return; }
-    try { setDeepyMessages((await apiJson(`/api/deepy/sessions/${sid}`)).messages || []); }
-    catch { setDeepyMessages([]); }
+    if (!sid) { setAgentMessages([]); return; }
+    try { setAgentMessages((await apiJson(`/api/agent/sessions/${sid}`)).messages || []); }
+    catch { setAgentMessages([]); }
   }, []);
 
   useEffect(() => { loadSessions(true); }, []); // once on mount
   useEffect(() => { loadMessages(sessionId); }, [sessionId, loadMessages]);
-  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [deepyMessages]);
+  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [agentMessages]);
 
   async function newSession() {
     try {
-      const s = await apiJson("/api/deepy/sessions", {
+      const s = await apiJson("/api/agent/sessions", {
         method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}",
       });
       setSessionId(s.id);
       setSessions((prev) => [{...s, message_count: 0}, ...prev]);
-    } catch (e) { setDeepyError(e.message); }
+    } catch (e) { setAgentError(e.message); }
   }
 
   async function deleteSession() {
     if (!sessionId) return;
     try {
-      await fetch(`/api/deepy/sessions/${sessionId}`, { method: "DELETE", headers: authHeaders() });
-      setSessionId(null); setDeepyMessages([]);
+      await fetch(`/api/agent/sessions/${sessionId}`, { method: "DELETE", headers: authHeaders() });
+      setSessionId(null); setAgentMessages([]);
       await loadSessions(true);
-    } catch (e) { setDeepyError(e.message); }
+    } catch (e) { setAgentError(e.message); }
   }
 
-  async function sendToDeepy(text) {
-    const value = (text ?? deepyInput).trim();
-    if (!value && deepyFiles.length === 0) return;
-    setDeepyError(""); setDeepySending(true);
+  async function sendToAgent(text) {
+    const value = (text ?? agentInput).trim();
+    if (!value && agentFiles.length === 0) return;
+    setAgentError(""); setAgentSending(true);
     try {
       let sid = sessionId;
       if (!sid) {
-        const s = await apiJson("/api/deepy/sessions", {
+        const s = await apiJson("/api/agent/sessions", {
           method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}",
         });
         sid = s.id; setSessionId(sid);
@@ -190,12 +190,12 @@ export default function App() {
         model_type: modelType || undefined, resolution,
         video_length: videoLength, num_inference_steps: steps, seed,
       }));
-      deepyFiles.forEach((f) => fd.append("files", f));
-      await apiJson(`/api/deepy/sessions/${sid}/messages`, { method: "POST", body: fd, headers: authHeaders() });
-      setDeepyInput(""); setDeepyFiles([]);
+      agentFiles.forEach((f) => fd.append("files", f));
+      await apiJson(`/api/agent/sessions/${sid}/messages`, { method: "POST", body: fd, headers: authHeaders() });
+      setAgentInput(""); setAgentFiles([]);
       await loadMessages(sid); await loadSessions(); loadJobs();
-    } catch (e) { setDeepyError(e.message); }
-    finally { setDeepySending(false); }
+    } catch (e) { setAgentError(e.message); }
+    finally { setAgentSending(false); }
   }
 
   async function generateSeries() {
@@ -205,7 +205,7 @@ export default function App() {
     try {
       let sid = sessionId;
       if (!sid) {
-        const s = await apiJson("/api/deepy/sessions", {
+        const s = await apiJson("/api/agent/sessions", {
           method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}",
         });
         sid = s.id; setSessionId(sid);
@@ -221,7 +221,7 @@ export default function App() {
       fd.set("num_inference_steps", String(steps));
       fd.set("seed", String(seed));
       seriesFiles.forEach((f) => fd.append("files", f));
-      const result = await apiJson(`/api/deepy/sessions/${sid}/series`, { method: "POST", body: fd, headers: authHeaders() });
+      const result = await apiJson(`/api/agent/sessions/${sid}/series`, { method: "POST", body: fd, headers: authHeaders() });
       message.success(`🎞️ Series queued: ${result.shots.length} shots (see Jobs)`);
       setSeriesFiles([]);
       await loadMessages(sid); await loadSessions(); loadJobs();
@@ -229,10 +229,10 @@ export default function App() {
     finally { setSeriesBusy(false); }
   }
 
-  const deepy = health?.deepy || {};
+  const agent = health?.agent || {};
   const pipelineFake = health?.mode === "fake";
 
-  const bubbleItems = deepyMessages.map((m) => ({
+  const bubbleItems = agentMessages.map((m) => ({
     key: m.id,
     role: m.role,
     content: (
@@ -251,6 +251,7 @@ export default function App() {
                   {s.shots?.length && s.shots[0].job_id
                     ? s.shots.map((sh) => `Shot ${sh.shot}: ${sh.prompt}  [job ${String(sh.job_id).slice(0, 8)}…]`).join("\n")
                     : s.shots ? JSON.stringify(s.shots, null, 1)
+                    : s.live && Object.keys(s.live).length ? JSON.stringify(s.live, null, 1)
                     : s.settings ? JSON.stringify(s.settings, null, 1)
                     : s.summary || ""}
                 </pre>
@@ -449,29 +450,29 @@ export default function App() {
             </Card>
           </Col>
 
-          {/* ------- Deepy ------- */}
+          {/* ------- Agent ------- */}
           <Col span={24}>
-            <Card title={<Space><RobotOutlined /> Deepy — our agent</Space>}
-              extra={<Tag color={deepy.planner?.startsWith?.("llm") ? "blue" : "default"}>
-                planner: {deepy.planner?.startsWith?.("llm") ? `LLM (${deepy.model})` : "local rules (set DEEPY_LLM_MODEL for an LLM brain)"}
+            <Card title={<Space><RobotOutlined /> Studio Agent — our own agent</Space>}
+              extra={<Tag color={agent.planner?.startsWith?.("llm") ? "blue" : "default"}>
+                planner: {agent.planner?.startsWith?.("llm") ? `LLM (${agent.model})` : "local rules (set AGENT_LLM_MODEL for an LLM brain)"}
               </Tag>}>
               <Paragraph type="secondary">
-                Tell Deepy what you want in plain words. It plans steps, uses whitelisted tools
-                (same WanGP pipeline as the form), and shows its work. Attach a video/image when
-                recreating/animating. Deepy is <em>our</em> agent in this repo — not WanGP’s built-in Deepy.
-                Tools: {(deepy.tools || []).join(", ")}
+                Tell Studio Agent what you want in plain words. It works on the WanGP models the way
+                Deepy does — discover a model, check it fits, then generate — but it is <em>our own</em> agent,
+                built in this repo (MIT), not WanGP’s built-in Deepy. Attach a video/image when
+                recreating/animating. Tools: {(agent.tools || []).join(", ")}
               </Paragraph>
 
               {/* Simple UI: one video, or a whole series */}
               <Segmented
-                size="large" value={deepyMode} onChange={setDeepyMode}
+                size="large" value={agentMode} onChange={setAgentMode}
                 options={[
                   { label: "🎬 Single video", value: "single", icon: <VideoCameraOutlined /> },
                   { label: "🎞️ Series (multi-shot)", value: "series", icon: <AppstoreOutlined /> },
                 ]}
                 style={{ marginBottom: 16 }}
               />
-              {deepyMode === "series" && (
+              {agentMode === "series" && (
                 <Card size="small" title="🎞️ Make a series — same simple flow, one job per shot, in order"
                   style={{ marginBottom: 16, borderColor: "#6b4e12" }}>
                   <Row gutter={12} align="bottom">
@@ -538,12 +539,12 @@ export default function App() {
                 </Col>
 
                 <Col xs={24} lg={18}>
-                  {deepyError && <Alert type="error" message={deepyError} showIcon style={{ marginBottom: 8 }} />}
-                  {deepyMessages.length === 0 ? (
+                  {agentError && <Alert type="error" message={agentError} showIcon style={{ marginBottom: 8 }} />}
+                  {agentMessages.length === 0 ? (
                     <Welcome icon={<RobotOutlined style={{ fontSize: 32 }} />}
-                      title="Hi, I'm Deepy" description="Describe a video to make or recreate — or pick a quick action:" />
+                      title="Hi, I'm Studio Agent — our own agent" description="Describe a video to make or recreate — or pick a quick action:" />
                   ) : (
-                    <div className="deepy-chat-box">
+                    <div className="agent-chat-box">
                       <Bubble.List
                         role={{
                           user: { placement: "end", avatar: <UserOutlined /> },
@@ -569,34 +570,34 @@ export default function App() {
                         check: "Check latest job",
                         series: "Make a series of 4 videos about a robot learning to surf",
                       }[info?.data?.key];
-                      if (q) { setDeepyInput(q); if (info?.data?.key === "series") setDeepyMode("series"); }
+                      if (q) { setAgentInput(q); if (info?.data?.key === "series") setAgentMode("series"); }
                     }} />
 
-                  {deepyFiles.length > 0 && (
+                  {agentFiles.length > 0 && (
                     <Space wrap style={{ marginBottom: 8 }}>
-                      {deepyFiles.map((f, i) => (
-                        <Tag key={f.name + i} closable onClose={() => setDeepyFiles(deepyFiles.filter((_, x) => x !== i))}>
+                      {agentFiles.map((f, i) => (
+                        <Tag key={f.name + i} closable onClose={() => setAgentFiles(agentFiles.filter((_, x) => x !== i))}>
                           📎 {f.name}
                         </Tag>
                       ))}
                     </Space>
                   )}
                   <Sender
-                    value={deepyInput}
-                    onChange={setDeepyInput}
-                    onSubmit={(text) => sendToDeepy(text)}
-                    loading={deepySending}
+                    value={agentInput}
+                    onChange={setAgentInput}
+                    onSubmit={(text) => sendToAgent(text)}
+                    loading={agentSending}
                     placeholder="e.g. Make a vertical 5-second video of a surfer at sunset… (📎 attach a reference first if recreating)"
                     prefix={
                       <Upload multiple accept="video/*,image/*,audio/*" showUploadList={false}
-                        beforeUpload={(file) => { setDeepyFiles((prev) => [...prev, file]); return false; }}>
+                        beforeUpload={(file) => { setAgentFiles((prev) => [...prev, file]); return false; }}>
                         <Button type="text" icon={<PaperClipOutlined />} aria-label="Attach reference file" />
                       </Upload>
                     }
                   />
                   <div ref={chatEndRef} />
                   <Text type="secondary">
-                    Deepy uses the Model/Resolution/etc. values from the form above as its defaults (like Deepy templates).
+                    Studio Agent uses the Model/Resolution/etc. values from the form above as its defaults (like model templates). Try: “Which models can recreate a video?”, “Tell me about the VACE model”, “Use VACE to recreate this…”
                   </Text>
                 </Col>
               </Row>

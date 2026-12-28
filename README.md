@@ -116,7 +116,8 @@ FastAPI backend (backend/app/)
    ├── db.py          SQLite job store (queue, progress, inputs/outputs)
    ├── queue_worker.py  single FIFO worker — one GPU job at a time
    ├── pipeline.py    Fake | Cli (wgp.py --process) | Api (shared.api) adapters
-   └── deepy.py       🤖 OUR Deepy agent: saved sessions, planner, whitelisted tools → jobs above
+   └── agent.py       🤖 Studio Agent (ours, not Deepy): sessions, model tools, planner → jobs above
+   models_catalog.py  verified WanGP model ids shared by API + agent
    │
    ▼  data/uploads/<job>/…   data/outputs/<job>/…
 WanGP checkout (WANGP_ROOT) — only needed for cli/api modes
@@ -144,51 +145,56 @@ optional `X-API-Key` auth, and a health banner showing which pipeline is live.
 Status flow: `queued → running → succeeded | failed | cancelled`.
 A crash mid-run re-queues `running` jobs on startup.
 
-## 🤖 Our own Deepy (built first, before the tools)
+## 🤖 Studio Agent — our own agent, not Deepy (built first)
 
 The official WanGP **Deepy** is a conversational agent *inside* WanGP (saved
 sessions/workspaces, tool templates, shared queue/gallery; **Zero** = fast single
 asset, **Prime** = multi-step projects with a local Qwen/remote LLM, plus Python
-sandbox, web search, scheduler, plugins). This repo now has **its own Deepy v1**
-(`backend/app/deepy.py`, chat panel at the bottom of the site) with the same core
-loop — *not* WanGP's Deepy, and it works with any pipeline mode (fake/cli/api):
+sandbox, web search, scheduler, plugins). **We did not build Deepy** — this repo
+has **Studio Agent**, our own independent agent (`backend/app/agent.py`, chat panel
+at the bottom of the site) that works *on the WanGP models* with the same loop
+Deepy uses — discover a model → check it → generate → inspect — through this
+site's queue + pipeline adapters (fake/cli/api), MIT-licensed:
 
 ```
 your message (+ 📎 attach a video/image)
-  → Deepy plans steps        (LLM if configured, else built-in local rules — offline)
+  → Studio Agent plans steps (LLM if configured, else built-in local rules — offline)
   → executes whitelisted tools, shows the full trace
   → generation goes into the normal Jobs queue; ask "check latest job" in chat
 ```
 
 Tools (whitelist — an LLM can *only* pick these and fill their params; no shell,
 no arbitrary Python, no arbitrary file paths):
-`plan_shots` · `build_settings` (preview official settings) · `generate_video`
-(text/image-to-video, **recreate** with attached video) · `generate_image` ·
-`check_job` · `list_jobs`. Default templates map mode→model
+`list_models` · `model_info` (catalog; live WanGP schema/defaults/availability in
+api mode) · `plan_shots` · `build_settings` (preview official settings) ·
+`generate_video` (text/image-to-video, **recreate** with attached video) ·
+`generate_image` · `generate_series` · `check_job` · `list_jobs`.
+Spoken model names steer generation (“use VACE…”, “with LTX…”, “which models can
+recreate?”) via the shared catalog in `models_catalog.py`. Default templates map mode→model
 (`text_to_video→ltx2_25_22B_distilled` (8 steps), `image_to_video→i2v_2_2`,
 `video_recreate→bernini`, `text_to_image→krea2_turbo`); the manual form's
-model/resolution/length/steps/seed act as Deepy defaults, like templates.
+model/resolution/length/steps/seed act as agent defaults, like templates.
 Recreate without an attached video returns `needs_input` instead of guessing.
 
-| Deepy endpoint | Description |
+| Studio Agent endpoint | Description |
 |---|---|
-| `GET /api/deepy/tools` | Tool defs + default templates + active planner |
-| `GET/POST /api/deepy/sessions`, `GET/DELETE /api/deepy/sessions/{id}` | Saved sessions (persisted in SQLite) |
-| `POST /api/deepy/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}` |
-| `POST /api/deepy/sessions/{id}/series` (multipart) | Simple Series UI: `topic`, `shot_count`, `mode`, … → one queued job per shot (`series_id`, `shot_index`) |
+| `GET /api/agent/tools` | Tool defs + default templates + active planner |
+| `GET/POST /api/agent/sessions`, `GET/DELETE /api/agent/sessions/{id}` | Saved sessions (persisted in SQLite) |
+| `POST /api/agent/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}` |
+| `POST /api/agent/sessions/{id}/series` (multipart) | Simple Series UI: `topic`, `shot_count`, `mode`, … → one queued job per shot (`series_id`, `shot_index`) |
 
-**Give Deepy a brain (optional):** any OpenAI-compatible endpoint works —
+**Give Studio Agent a brain (optional):** (`/api/deepy/*` paths still work as aliases) any OpenAI-compatible endpoint works —
 OpenAI, Ollama, LM Studio, a local Qwen server, …
 
 ```bash
-export DEEPY_LLM_MODEL=gpt-4o-mini          # or e.g. llama3.1 / qwen2.5 for Ollama
-export DEEPY_LLM_BASE_URL=https://api.openai.com/v1   # Ollama: http://localhost:11434/v1
-export DEEPY_LLM_API_KEY=sk-...             # or OPENAI_API_KEY; not needed for local Ollama
+export AGENT_LLM_MODEL=gpt-4o-mini   # DEEPY_LLM_* still accepted; or llama3.1/qwen2.5 for Ollama
+export AGENT_LLM_BASE_URL=https://api.openai.com/v1   # Ollama: http://localhost:11434/v1
+export AGENT_LLM_API_KEY=sk-...             # or OPENAI_API_KEY; not needed for local Ollama
 ```
 
 No model configured → the local rule planner runs (understands *make/animate/
 recreate/plan/check…*, “5 seconds”, “vertical”, shot counts). Any LLM/network/
-parse failure falls back to it automatically. `/api/health` reports `deepy.planner`.
+parse failure falls back to it automatically. `/api/health` reports `agent.planner` (plus `deepy` alias).
 Not yet (deliberate v1 scope): Python sandbox, web search, scheduler, memory,
 image inspection/vision, audio/3D/world tools, external MCP agents.
 
@@ -211,7 +217,7 @@ Frontend development: run the backend above, then `cd frontend && npm run dev`
 (Vite on :5173, hot reload, proxies `/api` → `:8000`). The UI is built with
 **Ant Design** (`antd` — Layout/Form/Upload/Progress/Tag/…) and **Ant Design X**
 (`@ant-design/x` — `Bubble` chat, `Sender`, `ThoughtChain` tool traces,
-`Conversations` sessions, `Prompts` quick actions) for our Deepy agent, dark theme.
+`Conversations` sessions, `Prompts` quick actions) for Studio Agent, dark theme.
 
 Fake mode simulates denoising progress, copies an uploaded reference video as
 the "recreated" output, or renders a text GIF for text-only prompts — so the
@@ -254,9 +260,9 @@ docker compose up --build        # demo mode on :8000
 
 ---
 
-## 🎬 Single or Series — the simple Deepy UI
+## 🎬 Single or Series — the simple Studio Agent UI
 
-Deepy's panel starts with one switch:
+Studio Agent's panel starts with one switch:
 
 - **🎬 Single video** — chat as before: *“Make a video of…”*, attach a clip for
   recreate, *“Check latest job”*.
@@ -269,7 +275,7 @@ Deepy's panel starts with one switch:
   (Recreate series needs the attached reference video).
 
 Series also works purely by chat — *“Make a series of 4 videos about a robot
-learning to surf”* → Deepy tool `generate_series`. API: `POST /api/deepy/sessions/{id}/series`
+learning to surf”* → Studio Agent tool `generate_series`. API: `POST /api/agent/sessions/{id}/series`
 (multipart: `topic`, `shot_count`, `mode`, `model_type`, `style_prompt`, `resolution`,
 `video_length`, `num_inference_steps`, `seed`, `files[]`) → `{series_id, shots:[{shot,prompt,job_id}]}`,
 recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`/`shot_count`.
@@ -284,7 +290,7 @@ recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`
   WanGP itself, white-labeling, embedding in a paid product, or paid API/SaaS/hosted
   access without a separate commercial license.** Model weights/third-party code
   keep their own licenses. (Summary only — read upstream `LICENSE.txt`.)
-- **This repo (our site + our Deepy, `backend/app/deepy.py`):** **MIT** — see
+- **This repo (our site + Studio Agent, `backend/app/agent.py`):** **MIT** — see
   `LICENSE`. Our Deepy code is ours; driving a real WanGP install (`WANGP_MODE=cli|api`)
   means WanGP + the chosen models stay under their own licenses above.
 
@@ -306,9 +312,9 @@ recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`
 ## Files
 
 ```
-backend/app/{main,config,db,pipeline,queue_worker,deepy}.py  API, config, SQLite, pipeline adapters, GPU queue, our Deepy agent
+backend/app/{main,config,db,pipeline,queue_worker,agent,models_catalog}.py  API, config, SQLite, pipeline adapters, GPU queue, Studio Agent, model catalog
 frontend/src/{main,App}.jsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Deepy chat (Vite → dist/)
-tests/{test_api,test_deepy}.py                           fake-mode end-to-end tests (incl. our Deepy)
+tests/{test_api,test_agent}.py                          fake-mode end-to-end tests (incl. Studio Agent)
 Dockerfile, docker-compose.yml, .env.example
 data/                                                    uploads/, outputs/, wangp.db (git-ignored)
 ```
