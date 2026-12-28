@@ -154,6 +154,7 @@ export default function App() {
               error={core.agentError}
               onSend={core.sendToOris}
               onStop={core.stopOris}
+              onUsePrompt={(text) => { setReuseJob({ prompt: text, _nonce: Date.now() }); setPage("create"); }}
             />
           )}
           {page === "create" && (
@@ -218,6 +219,7 @@ export default function App() {
               error={core.agentError}
               onSend={core.sendToOris}
               onStop={core.stopOris}
+              onUsePrompt={(text) => { setReuseJob({ prompt: text, _nonce: Date.now() }); setPage("create"); }}
               compact
             />
           </div>

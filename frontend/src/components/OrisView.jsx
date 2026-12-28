@@ -24,6 +24,7 @@ export default function OrisView({
   error,
   onSend,
   onStop,
+  onUsePrompt,
   compact = false,
 }) {
   const [input, setInput] = useState("");
@@ -86,6 +87,16 @@ export default function OrisView({
                 <div key={m.id || i} className={`wv-msg wv-msg-${m.role}`}>
                   <div className="wv-msg-role">{m.role === "user" ? "You" : "Oris"}</div>
                   <div className="wv-msg-body">{m.content}</div>
+                  {m.role === "assistant" && m.content && onUsePrompt && (
+                    <Button
+                      size="small"
+                      type="link"
+                      style={{ paddingLeft: 0, marginTop: 2 }}
+                      onClick={() => onUsePrompt(m.content)}
+                    >
+                      Use in Create →
+                    </Button>
+                  )}
                 </div>
               ))
             )}
