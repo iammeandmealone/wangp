@@ -762,6 +762,11 @@ export default function App() {
 <>
               <Col id="create-panel" className="anchor-section" xs={24} lg={12}>
 <Card className="section-card" title="Create a job">
+              {health?.mode === "live" && (
+                <Alert type="warning" showIcon style={{ marginBottom: 14 }}
+                  message="Demo mode — these renders are procedural previews, not AI."
+                  description={<span>For real WanGP generation, connect your Colab GPU in <Button type="link" size="small" style={{ padding: 0 }} onClick={() => setPage("setup")}>Setup</Button> (about 2 minutes).</span>} />
+              )}
               <Form layout="vertical" onFinish={submitJob}>
                 <Form.Item label="Template — one-tap starter (optional)" tooltip="Same named templates Oris uses in chat. Picking one fills mode, model, resolution, length and steps — change anything after.">
                   <Select value={templateName || undefined} onChange={applyTemplate} allowClear
@@ -1364,6 +1369,10 @@ export default function App() {
                 <li>Copy the URL + token from its READY box and paste them below (mode <Text code>colab</Text>).</li>
                 <li><strong>Save</strong>, then <strong>Test Colab bridge</strong>.</li>
               </ol>
+              <Button href="https://colab.research.google.com/github/iammeandmealone/wangp/blob/arena/22a1aac7-wangp/colab/WanGP_Colab.ipynb"
+                target="_blank" style={{ marginBottom: 12 }}>
+                Open the notebook in Colab ↗
+              </Button>
               <Form layout="vertical">
                 <Form.Item label="Pipeline mode" tooltip="live = CPU here now · cli/api = downloaded WanGP on a GPU machine · colab = your Colab GPU via the bridge below">
                   <Select value={credMode} onChange={setCredMode} options={[

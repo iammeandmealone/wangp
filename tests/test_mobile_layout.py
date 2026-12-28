@@ -208,3 +208,10 @@ def test_live_mode_labeled_as_demo_not_ai():
     assert "Demo · CPU preview (not AI)" in app
     assert "procedural CPU preview, NOT AI generation" in app
     assert "Live · CPU pipeline" not in app
+
+
+def test_demo_mode_points_to_colab_setup():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "Demo mode — these renders are procedural previews, not AI." in app
+    assert "colab.research.google.com/github/iammeandmealone/wangp" in app
+    assert "Open the notebook in Colab" in app
