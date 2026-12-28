@@ -11,6 +11,8 @@ const COLAB_URL =
 
 export default function SetupView({
   credStatus,
+  instanceId = "default",
+  onSwitchInstance,
   apiKey = "",
   authRequired = false,
   onSaveApiKey,
@@ -27,8 +29,10 @@ export default function SetupView({
   const [llmModel, setLlmModel] = useState("");
   const [llmKey, setLlmKey] = useState("");
   const [accessKey, setAccessKey] = useState(apiKey);
+  const [draftInstance, setDraftInstance] = useState(instanceId);
 
   useEffect(() => { setAccessKey(apiKey); }, [apiKey]);
+  useEffect(() => { setDraftInstance(instanceId); }, [instanceId]);
 
   useEffect(() => {
     if (!credStatus) return;
@@ -161,6 +165,16 @@ export default function SetupView({
           <Paragraph type="secondary" style={{ marginBottom: 12 }}>
             If the server sets <code>WANGP_API_KEY</code>, enter it here. Stored locally in your browser and sent as <code>X-API-Key</code>.
           </Paragraph>
+          {onSwitchInstance && (
+            <Space.Compact style={{ width: "100%", marginBottom: 12 }}>
+              <Input
+                value={draftInstance}
+                onChange={(e) => setDraftInstance(e.target.value)}
+                placeholder="Instance name (e.g. default, client-a)"
+              />
+              <Button onClick={() => onSwitchInstance(draftInstance)}>Switch instance</Button>
+            </Space.Compact>
+          )}
           <Space.Compact style={{ width: "100%" }}>
             <Input.Password
               value={accessKey}

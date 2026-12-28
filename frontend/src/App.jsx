@@ -106,7 +106,7 @@ export default function App() {
             </span>
           </button>
           <div className="studio-console-line">
-            ~/antwan$ {core.runningCount}r · {core.queuedCount}q
+            ~/antwan@{core.instanceId}$ {core.runningCount}r · {core.queuedCount}q
           </div>
         </div>
       </aside>
@@ -191,6 +191,8 @@ export default function App() {
           {page === "setup" && (
             <SetupView
               credStatus={core.credStatus}
+              instanceId={core.instanceId}
+              onSwitchInstance={core.switchInstance}
               apiKey={core.apiKey}
               authRequired={core.authRequired}
               onSaveApiKey={core.updateApiKey}
