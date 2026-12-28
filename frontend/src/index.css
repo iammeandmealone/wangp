@@ -420,3 +420,6 @@ html, body { overflow-x: clip; }
   .create-side { position: sticky; top: 88px; }
 }
 .setup-wrap { max-width: 1180px; }
+@media (min-width: 992px) {
+  .agent-side { position: sticky; top: 88px; }
+}

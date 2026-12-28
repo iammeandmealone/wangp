@@ -80,6 +80,8 @@ export default function App() {
   const [gallerySelected, setGallerySelected] = useState(() => new Set()); // "jobId/name" keys picked for ZIP
   const [galleryZipBusy, setGalleryZipBusy] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState("");
   const [formError, setFormError] = useState("");
 
   // create-job form state (also used as Agent "template" defaults)
@@ -920,6 +922,22 @@ export default function App() {
   // Drawer shows the freshest polled copy of the job, not the click-time snapshot.
   const detailJob = jobDetail ? (jobs.find((j) => j.id === jobDetail.id) || jobDetail) : null;
 
+  const paletteCommands = [
+    { label: "Go to Create", hint: "tab 1", run: () => setPage("create") },
+    { label: "Go to Jobs", hint: "tab 2", run: () => setPage("jobs") },
+    { label: "Go to Gallery", hint: "tab 3", run: () => setPage("gallery") },
+    { label: "Go to Oris chat", hint: "tab 4", run: () => setPage("agent") },
+    { label: "Go to Setup", hint: "tab 5", run: () => setPage("setup") },
+    { label: "Attach latest output to chat", hint: "Oris", run: () => { setPage("agent"); attachLatestOutputToChat(); } },
+    { label: "Export Oris chat (.md)", hint: "Oris", run: () => { if (agentMessages.length) exportTranscript(); } },
+    { label: "Test Colab bridge", hint: "Setup", run: () => { setPage("setup"); testColab(); } },
+    { label: "Copy Colab bridge URL", hint: "Setup", run: () => copyColabUrl() },
+    { label: "Clear Create draft", hint: "Create", run: () => clearCreateDraft() },
+    { label: "Keyboard shortcuts help", hint: "?", run: () => setShortcutsOpen(true) },
+  ];
+  const paletteShown = paletteCommands.filter((c) => c.label.toLowerCase().includes(paletteQuery.trim().toLowerCase()));
+  const runPalette = (cmd) => { setPaletteOpen(false); setPaletteQuery(""); cmd.run(); };
+
   const mobileTabs = [
     { key: "create", label: "Create", icon: <PlusOutlined />, target: "create-panel" },
     { key: "jobs", label: "Jobs", icon: <UnorderedListOutlined />, target: "jobs-panel" },
@@ -933,6 +951,7 @@ export default function App() {
   // "?" opens shortcut help; 1-5 switch tabs. Never hijack keys while typing.
   useEffect(() => {
     const onKey = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPaletteOpen(true); return; }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target;
       const typing = !!t && (t.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(t.tagName || ""));
@@ -960,6 +979,7 @@ export default function App() {
             onClick={() => setPage("agent")}>
             Ask Oris
           </Button>
+          <Button className="header-ask-btn" onClick={() => setPaletteOpen(true)} title="Command palette (Ctrl/Cmd+K)">⌘K</Button>
           <Button icon={<QuestionCircleOutlined />} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"
             onClick={() => setShortcutsOpen(true)} />
           {health ? (
@@ -1519,7 +1539,7 @@ export default function App() {
               )}
 
               <Row gutter={16} align="top">
-                <Col xs={24} lg={6}>
+                <Col xs={24} lg={6} className="agent-side">
                   <Space style={{ marginBottom: 8 }}>
                     <Button icon={<PlusOutlined />} onClick={newSession}>New chat</Button>
                     <Popconfirm title="Delete this chat?" onConfirm={deleteSession} disabled={!sessionId}>
@@ -1826,10 +1846,28 @@ export default function App() {
         </>)}
       </Drawer>
 
+      <Modal open={paletteOpen} onCancel={() => { setPaletteOpen(false); setPaletteQuery(""); }}
+        title="Command palette" footer={null} destroyOnClose width={520}>
+        <Input autoFocus placeholder="Type a command — e.g. gallery, attach, test bridge…"
+          value={paletteQuery} onChange={(e) => setPaletteQuery(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && paletteShown[0]) runPalette(paletteShown[0]); }} />
+        <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 2, maxHeight: 360, overflowY: "auto" }}>
+          {paletteShown.map((c) => (
+            <Button key={c.label} type="text"
+              style={{ display: "flex", justifyContent: "space-between", alignItems: "center", textAlign: "left" }}
+              onClick={() => runPalette(c)}>
+              <span>{c.label}</span><Text type="secondary">{c.hint}</Text>
+            </Button>
+          ))}
+          {paletteShown.length === 0 && <Text type="secondary" style={{ padding: 8 }}>No matching commands.</Text>}
+        </div>
+      </Modal>
+
       <Modal open={shortcutsOpen} onCancel={() => setShortcutsOpen(false)}
         title="Shortcuts & gestures" footer={null} destroyOnClose>
         <Descriptions size="small" column={1} items={[
           { key: "submit", label: "Submit in Create", children: (<Space><Tag>Ctrl</Tag>+<Tag>Enter</Tag><Text type="secondary">or Cmd + Enter</Text></Space>) },
+          { key: "palette", label: "Command palette", children: (<Space><Tag>Ctrl</Tag>+<Tag>K</Tag><Text type="secondary">or Cmd + K — jump anywhere, run actions</Text></Space>) },
           { key: "tabs", label: "Switch tabs", children: (<Space wrap><Tag>1</Tag><span>Create</span><Tag>2</Tag><span>Jobs</span><Tag>3</Tag><span>Gallery</span><Tag>4</Tag><span>Oris</span><Tag>5</Tag><span>Setup</span></Space>) },
           { key: "paste", label: "Attach files", children: "Paste copied files/images, or drop files anywhere on Create (media slots) or Oris (chat attachments)." },
           { key: "help", label: "This help", children: (<Space><Tag>?</Tag><Text type="secondary">outside a text field</Text></Space>) },

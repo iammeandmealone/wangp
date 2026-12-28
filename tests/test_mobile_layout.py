@@ -360,3 +360,12 @@ def test_layout_pass_present():
     assert "create-side" in app and ".create-side" in css
     assert "xl={12}" in app  # single jobs in a 2-column grid on wide screens
     assert "max-width: 1180px" in css  # Setup column widened
+
+
+def test_command_palette_present():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
+    assert "Command palette" in app
+    assert '(e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k"' in app
+    assert "paletteCommands" in app and "Attach latest output to chat" in app
+    assert ".agent-side" in css and "position: sticky" in css
