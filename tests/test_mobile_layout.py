@@ -108,3 +108,11 @@ def test_mobile_fine_polish():
     assert "overflow-x: clip" in css and "-webkit-tap-highlight-color" in css
     assert "max-width: calc(100vw - 24px)" in css  # lightbox fits phones
     assert "touch-action: manipulation" in css
+
+
+def test_rice_polish_present():
+    css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
+    assert "background-clip: text" in css            # gradient brand
+    assert "linear-gradient(135deg, #6366f1" in css  # glowing primary buttons
+    assert "translateY(-3px)" in css                 # lifted media cards
+    assert "scrollbar-width: thin" in css
