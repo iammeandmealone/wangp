@@ -1,22 +1,43 @@
 // Clean API client for the Antwan FastAPI backend.
 
-const API_KEY_STORAGE = "antwan.apiKey";
+const INSTANCE_STORAGE = "antwan.instanceId";
+const DEFAULT_INSTANCE = "default";
+
+export function getInstanceId() {
+  try { return localStorage.getItem(INSTANCE_STORAGE) || DEFAULT_INSTANCE; } catch { return DEFAULT_INSTANCE; }
+}
+
+export function setInstanceId(id) {
+  try {
+    const clean = (id || "").trim().replace(/[^a-zA-Z0-9_-]/g, "") || DEFAULT_INSTANCE;
+    localStorage.setItem(INSTANCE_STORAGE, clean);
+    return clean;
+  } catch {
+    return DEFAULT_INSTANCE;
+  }
+}
+
+function apiKeyStorageKey() {
+  return `antwan.${getInstanceId()}.apiKey`;
+}
 
 export function getApiKey() {
-  try { return localStorage.getItem(API_KEY_STORAGE) || ""; } catch { return ""; }
+  try { return localStorage.getItem(apiKeyStorageKey()) || ""; } catch { return ""; }
 }
 
 export function setApiKey(key) {
   try {
     const clean = (key || "").trim();
-    if (clean) localStorage.setItem(API_KEY_STORAGE, clean);
-    else localStorage.removeItem(API_KEY_STORAGE);
+    if (clean) localStorage.setItem(apiKeyStorageKey(), clean);
+    else localStorage.removeItem(apiKeyStorageKey());
   } catch { /* ignore */ }
 }
 
 export function authHeaders(extra = {}) {
   const key = getApiKey();
-  return key ? { ...extra, "X-API-Key": key } : { ...extra };
+  const headers = { ...extra, "X-Instance-Id": getInstanceId() };
+  if (key) headers["X-API-Key"] = key;
+  return headers;
 }
 
 export async function apiJson(url, opts = {}) {

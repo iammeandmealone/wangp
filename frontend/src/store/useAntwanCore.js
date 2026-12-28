@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, authHeaders, getApiKey, setApiKey as persistApiKey } from "../api";
+import {
+  api, authHeaders, getApiKey, getInstanceId,
+  setApiKey as persistApiKey, setInstanceId as persistInstanceId,
+} from "../api";
 
 /**
  * Centralized app core for Antwan Studio.
@@ -8,6 +11,7 @@ import { api, authHeaders, getApiKey, setApiKey as persistApiKey } from "../api"
 export function useAntwanCore(message) {
   const [health, setHealth] = useState(null);
   const [credStatus, setCredStatus] = useState(null);
+  const [instanceId, setInstanceIdState] = useState(() => getInstanceId());
   const [apiKey, setApiKeyState] = useState(() => getApiKey());
   const [models, setModels] = useState([]);
   const [templates, setTemplates] = useState([]);
@@ -268,6 +272,19 @@ export function useAntwanCore(message) {
     loadJobs();
   }, [loadCredentials, loadHealth, loadJobs, message]);
 
+  const switchInstance = useCallback((nextId) => {
+    const clean = persistInstanceId(nextId);
+    setInstanceIdState(clean);
+    setApiKeyState(getApiKey());
+    setSessionId(null);
+    setMessages([]);
+    message.success(`Switched to instance "${clean}"`);
+    loadHealth();
+    loadCredentials();
+    loadJobs();
+    loadSessions();
+  }, [loadCredentials, loadHealth, loadJobs, loadSessions, message]);
+
   const derived = useMemo(() => ({
     runningCount: jobs.filter((j) => j.status === "running").length,
     queuedCount: jobs.filter((j) => j.status === "queued").length,
@@ -277,6 +294,7 @@ export function useAntwanCore(message) {
 
   return {
     health, credStatus, models, templates, jobs, loadJobs,
+    instanceId, switchInstance,
     apiKey, updateApiKey,
     submitting, validating, formError, wangpResult, submitJob, validateJob,
     cancelJob, retryJob, deleteJob,
