@@ -94,3 +94,20 @@ def test_credentials_payload_for_automated_push():
     assert "llm_api_key" not in payload  # keyless Ollama: never send one
     bare = cr.credentials_payload("https://b.trycloudflare.com", "tok")
     assert "llm_base_url" not in bare
+
+
+def test_test_job_fields_and_multipart_body():
+    fields = cr.test_job_fields()
+    assert ("mode", "text_to_video") in fields
+    body, _boundary = cr._multipart_body(fields, boundary="B")
+    text = body.decode()
+    assert 'name="mode"' in text and "text_to_video" in text and text.endswith("--B--\r\n")
+
+
+def test_wait_for_job_polls_until_terminal():
+    seq = iter([{"status": "queued", "progress": 0},
+                {"status": "running", "progress": 40},
+                {"status": "succeeded", "progress": 100}])
+    job = cr.wait_for_job("http://antwan.example", "abc123", timeout=5, interval=0,
+                          get_json=lambda url: next(seq))
+    assert job["status"] == "succeeded"

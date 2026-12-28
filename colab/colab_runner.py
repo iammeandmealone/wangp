@@ -18,7 +18,7 @@ Usage (in a Colab terminal, or any GPU VM):
     python colab_runner.py --detach       # leave bridge+tunnel running, exit
     python colab_runner.py --token my-secret --port 8001
     python colab_runner.py --detach --antwan-url https://your-antwan.example
-        # ^ fully automatic: also pushes the READY values into Antwan Setup
+        # ^ fully automatic end to end: pushes READY values into Antwan + runs a tiny test job
 
 Then copy the READY box values into Antwan Setup -> Credentials
 (mode colab, URL, token), Save, and Test Colab bridge.
@@ -108,6 +108,54 @@ def push_credentials(antwan_url: str, tunnel_url, token, ollama_url=None,
         print(f"WARNING: could not push credentials to {antwan_url} ({e})"
               " — paste the READY box into Setup manually.")
         return False
+
+
+def test_job_fields() -> list[tuple[str, str]]:
+    """Tiny/fast job that proves the whole chain (Antwan -> bridge -> GPU -> back)."""
+    return [("mode", "text_to_video"),
+            ("prompt", "tiny end-to-end bridge test: a cat walking, slow push-in"),
+            ("video_length", "24"), ("resolution", "640x360"),
+            ("num_inference_steps", "8"), ("seed", "42")]
+
+
+def _multipart_body(fields, boundary=None) -> tuple[bytes, str]:
+    boundary = boundary or ("----wangp" + secrets.token_hex(12))
+    chunks = [f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n"
+              for k, v in fields]
+    chunks.append(f"--{boundary}--\r\n")
+    return "".join(chunks).encode(), boundary
+
+
+def _get_json(url: str, timeout: float = 15) -> dict:
+    with urllib.request.urlopen(url, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def send_test_job(antwan_url: str) -> dict:
+    body, boundary = _multipart_body(test_job_fields())
+    req = urllib.request.Request(antwan_url.rstrip("/") + "/api/jobs", data=body,
+                                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+                                 method="POST")
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def wait_for_job(antwan_url: str, job_id: str, timeout: float = 1200.0, interval: float = 10.0,
+                 get_json=_get_json) -> dict:
+    deadline = time.monotonic() + timeout
+    last = ""
+    while True:
+        job = get_json(f"{antwan_url.rstrip('/')}/api/jobs/{job_id}")
+        status = str(job.get("status") or "")
+        if status != last:
+            print(f"test job {str(job_id)[:8]}… -> {status} {job.get('progress', '')}% {job.get('stage') or ''}")
+            last = status
+        if status in {"succeeded", "failed", "cancelled"}:
+            return job
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"test job {job_id} still '{status}' after {timeout:.0f}s"
+                               " — watch it in Antwan Jobs")
+        time.sleep(interval)
 
 
 def resolve_token(explicit: str | None = None, environ=None) -> str:
@@ -346,7 +394,8 @@ def main(argv=None) -> int:
     ap.add_argument("--slow", action="store_true", help="pause between steps so you can follow along stage by stage")
     ap.add_argument("--no-ollama", action="store_true", help="skip Ollama for Oris chat (local planner only)")
     ap.add_argument("--ollama-model", default=OLLAMA_MODEL, help="Ollama model for Oris chat (default llama3.1)")
-    ap.add_argument("--antwan-url", default=None, help="if set, push the READY credentials straight into this Antwan server after setup")
+    ap.add_argument("--antwan-url", default=None, help="if set, push the READY credentials into this Antwan server and run a tiny end-to-end test job")
+    ap.add_argument("--no-test-job", action="store_true", help="with --antwan-url: push credentials only, skip the test job")
     args = ap.parse_args(argv)
 
     wan_root = args.wan_root or default_wan_root()
@@ -394,7 +443,19 @@ def main(argv=None) -> int:
     if not public and not args.no_tunnel:
         print("(tunnel check has not answered yet — wait a few seconds, then test in Antwan)")
     if args.antwan_url:
-        push_credentials(args.antwan_url, tunnel_url, token, ollama_tunnel_url, args.ollama_model)
+        pushed = push_credentials(args.antwan_url, tunnel_url, token, ollama_tunnel_url, args.ollama_model)
+        if pushed and not args.no_test_job:
+            try:
+                job = send_test_job(args.antwan_url)
+                print(f"END-TO-END test job queued: {job.get('id')} — waiting for the Colab GPU…")
+                done = wait_for_job(args.antwan_url, job["id"])
+                if done.get("status") == "succeeded":
+                    print("END-TO-END OK — video generated via Colab and reachable in Antwan Jobs/Gallery.")
+                else:
+                    print(f"END-TO-END finished with status {done.get('status')}: "
+                          f"{done.get('error') or 'see Antwan Jobs'}")
+            except Exception as e:
+                print(f"WARNING: end-to-end test job failed ({e}) — check Antwan Jobs / bridge health.")
 
     if args.detach:
         extra = ""
