@@ -223,7 +223,7 @@ pre.tool-detail {
   .job-media { max-height: 280px; }
 
   /* 16px inputs stop iOS Safari from auto-zooming on focus */
-  .ant-input, .ant-input-number-input, textarea.ant-input,
+  .ant-input, .ant-input-number-input, textarea,
   .ant-select-selection-item, .ant-select-selection-placeholder {
     font-size: 16px !important;
   }
@@ -263,4 +263,23 @@ pre.tool-detail {
 @media (max-width: 560px) {
   .brand-sub { display: none; }
   .status-pill { font-size: 12px; padding: 6px 10px; }
+}
+
+/* ---------- fine polish: no sideways scroll, snappy taps, fitted overlays ---------- */
+html, body { overflow-x: clip; }
+body { -webkit-tap-highlight-color: transparent; }
+.ant-btn, .ant-segmented-item, .mobile-tabbar button { touch-action: manipulation; }
+
+@media (max-width: 900px) {
+  /* session list must not push the conversation down the whole screen */
+  .conversations-box { max-height: 168px; overflow-y: auto; margin-bottom: 4px; }
+  /* lightbox/popovers fit the phone, whatever width they were given */
+  .ant-modal { max-width: calc(100vw - 24px) !important; }
+  .ant-modal .ant-modal-content { padding: 16px 14px; }
+  .ant-popover .ant-popover-inner, .ant-tooltip .ant-tooltip-inner { max-width: 92vw; }
+}
+
+@media (max-width: 560px) {
+  .mode-segmented .ant-segmented-item-label { font-size: 11.5px; padding-inline: 2px; }
+  .jobs-toolbar .ant-input-affix-wrapper { width: 100% !important; }
 }

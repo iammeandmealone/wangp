@@ -1110,13 +1110,13 @@ export default function App() {
                       <Button danger icon={<DeleteOutlined />} disabled={!sessionId}>Delete</Button>
                     </Popconfirm>
                   </Space>
-                  {sessions.length > 0 ? (
+                  <div className="conversations-box">{sessions.length > 0 ? (
                     <Conversations
                       items={sessions.map((s) => ({ key: s.id, label: s.title || "Untitled chat" }))}
                       activeKey={sessionId || undefined}
                       onActiveChange={(key) => setSessionId(key)}
                     />
-                  ) : <Empty description="No chats yet" />}
+                  ) : <Empty description="No chats yet" />}</div>
                 </Col>
 
                 <Col xs={24} lg={18}>

@@ -99,3 +99,12 @@ def test_gallery_lightbox_and_type_filter():
 def test_chat_has_stop_button_wired_to_abort():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
     assert "AbortController" in app and "onCancel" in app and "streamAbortRef" in app
+
+
+def test_mobile_fine_polish():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
+    assert 'className="conversations-box"' in app and ".conversations-box" in css
+    assert "overflow-x: clip" in css and "-webkit-tap-highlight-color" in css
+    assert "max-width: calc(100vw - 24px)" in css  # lightbox fits phones
+    assert "touch-action: manipulation" in css
