@@ -540,6 +540,10 @@ export default function App() {
               <div className="brand-sub">AI video studio · WanGP pipeline</div>
             </div>
           </div>
+          <Button className="header-ask-btn" icon={<RobotOutlined />}
+            onClick={() => document.getElementById("agent-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+            Ask Oris
+          </Button>
           {health ? (
             <Space wrap size={8}>
               <span className="status-pill">
@@ -660,9 +664,31 @@ export default function App() {
                 }]} style={{ marginBottom: 16 }} />
 
                 {formError && <Alert type="error" message={formError} showIcon style={{ marginBottom: 12 }} />}
-                <Button className="submit-btn" type="primary" htmlType="submit" block size="large" loading={submitting} icon={<SendOutlined />}>
-                  {submitLabel}
-                </Button>
+                <div className="form-actions">
+                  <Button className="submit-btn" type="primary" htmlType="submit" size="large" loading={submitting} icon={<SendOutlined />}>
+                    {submitLabel}
+                  </Button>
+                  <Button className="validate-btn" icon={<ExperimentOutlined />} loading={wangpValidating} onClick={validateWithWangp}>
+                    Validate in WanGP
+                  </Button>
+                </div>
+                {wangpResult && (
+                  <>
+                    <Alert
+                      type={wangpResult.valid ? "success" : "error"}
+                      showIcon
+                      style={{ marginTop: 12 }}
+                      message={wangpResult.valid
+                        ? "Real WanGP dry-run: [OK] — these settings are accepted by the downloaded WanGP."
+                        : "Real WanGP dry-run did not pass — see the output below."}
+                    />
+                    {wangpResult.output && (
+                      <pre className="tool-detail" style={{ maxHeight: 180, overflow: "auto", marginTop: 8 }}>
+                        {wangpResult.output}
+                      </pre>
+                    )}
+                  </>
+                )}
               </Form>
             </Card>
 
@@ -673,16 +699,24 @@ export default function App() {
             >
               {wangpInfo ? (
                 <>
-                  <Paragraph type="secondary" style={{ marginBottom: 10 }}>
-                Saved only on this server (owner-only file; secrets are never sent back to the browser) and applied
-                instantly — no restart. Anyone who can use this site could spend them, so set{" "}
-                <Text code>WANGP_API_KEY</Text> on the server if you share the site.
-              </Paragraph>
-              <ol className="credential-steps">
-                <li>Run the Colab notebook to the end.</li>
-                <li>Copy the URL + token from its READY box and paste them below (mode <Text code>colab</Text>).</li>
-                <li><strong>Save</strong>, then <strong>Test Colab bridge</strong>.</li>
-              </ol>
+                  <Paragraph type="secondary" style={{ marginBottom: 12 }}>
+                    The downloaded WanGP checkout used for <Text code>cli</Text>/<Text code>api</Text> generation and
+                    real dry-run validation. Current mode: <Text code>{wangpInfo.mode}</Text> — <Text code>live</Text> here
+                    is real CPU ffmpeg processing, not AI diffusion.
+                  </Paragraph>
+                  <div className="pipeline-quick">
+                    <Text className="pipeline-quick-label">Pipeline mode — WanGP core</Text>
+                    <Select value={credMode} onChange={setCredMode} style={{ width: "100%" }} options={[
+                      { value: "live", label: "live — CPU ffmpeg in this preview" },
+                      { value: "cli", label: "cli — downloaded WanGP on this machine (GPU)" },
+                      { value: "api", label: "api — WanGP in-process (GPU)" },
+                      { value: "colab", label: "colab — WanGP on your Colab GPU (URL + token in Credentials)" },
+                    ]} />
+                    <Space wrap style={{ marginTop: 10 }}>
+                      <Button type="primary" size="small" loading={credSaving} onClick={saveCredentials}>Save pipeline mode</Button>
+                      <Text type="secondary">Applies to new jobs immediately — no restart.</Text>
+                    </Space>
+                  </div>
                   <Descriptions size="small" column={1} items={[
                     { key: "status", label: "Status", children: wangpInfo.present ? "Downloaded — wgp.py found" : `Missing — clone WanGP to ${wangpInfo.root} or set WANGP_ROOT` },
                     { key: "root", label: "Checkout", children: <Text code>{wangpInfo.root}</Text> },
@@ -730,15 +764,16 @@ export default function App() {
               ) : <Tag>checking…</Tag>}
               style={{ marginTop: 16 }}
             >
-              <Paragraph type="secondary" style={{ marginBottom: 12 }}>
-                The space for the credentials only you can supply. They are saved <strong>only on this server</strong>{" "}
-                (<Text code>data/credentials.json</Text>, owner-only; secrets are never sent back to the browser) and
-                applied immediately — no restart. Anyone who can use this site could spend them, so if you share the
-                site set <Text code>WANGP_API_KEY</Text> on the server. Env vars still work as defaults; saved values override them.{" "}
-                <strong>Easy Colab connect:</strong> run the Colab notebook to the end → copy the URL + token from its
-                final READY box → paste here with mode <Text code>colab</Text> → Save → Test (a passing test sets the
-                mode for you; you just Save).
+              <Paragraph type="secondary" style={{ marginBottom: 10 }}>
+                Saved only on this server (owner-only file; secrets are never sent back to the browser) and applied
+                instantly — no restart. Anyone who can use this site could spend them, so set{" "}
+                <Text code>WANGP_API_KEY</Text> on the server if you share the site.
               </Paragraph>
+              <ol className="credential-steps">
+                <li>Run the Colab notebook to the end.</li>
+                <li>Copy the URL + token from its READY box and paste them below (mode <Text code>colab</Text>).</li>
+                <li><strong>Save</strong>, then <strong>Test Colab bridge</strong>.</li>
+              </ol>
               <Form layout="vertical">
                 <Form.Item label="Pipeline mode" tooltip="live = CPU here now · cli/api = downloaded WanGP on a GPU machine · colab = your Colab GPU via the bridge below">
                   <Select value={credMode} onChange={setCredMode} options={[

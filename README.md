@@ -259,7 +259,11 @@ The visual design is one system (`frontend/src/main.jsx` theme tokens +
 page, sticky blurred header with a compact status pill (live/Colab/WanGP
 ready), consistent `.section-card` panels, dashed full-width media slots,
 card-style jobs with hover lift, and plain copy (no emoji clutter); the API
-key + JSON passthrough live together under **Advanced**.
+key + JSON passthrough live together under **Advanced**. The WanGP core is in
+the UI itself: a pipeline-mode switch + save in the WanGP card (same state as
+Credentials — applies to new jobs instantly), **Validate in WanGP** (real
+dry-run against the downloaded checkout) beside the Create submit button with
+the result inline, and an **Ask Oris** shortcut in the header.
 On phones it behaves like an app: sticky compact header, a bottom tab bar
 (Create / Jobs / Oris / Setup, ≤900px), touch-sized targets, 16px inputs (no
 iOS focus zoom), safe-area padding. (A responsive web app — no PWA/install

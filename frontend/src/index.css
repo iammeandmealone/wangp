@@ -28,14 +28,14 @@ body {
 ::-webkit-scrollbar-thumb { background: #263048; border-radius: 8px; border: 2px solid #0b0e13; }
 ::-webkit-scrollbar-track { background: transparent; }
 
-.ant-layout { background: transparent; }
-.ant-btn { font-weight: 600; }
-.ant-tag { border-radius: 999px; font-weight: 600; }
-.ant-form-item-label > label { font-weight: 600; color: #c3c9d8; font-size: 13.5px; }
+body .ant-layout { background: transparent; }
+body .ant-btn { font-weight: 600; }
+body .ant-tag { border-radius: 999px; font-weight: 600; }
+.ant-form .ant-form-item-label > label { font-weight: 600; color: #c3c9d8; font-size: 13.5px; }
 .ant-descriptions .ant-descriptions-item-label { color: #667085; }
 
 /* ---------- header ---------- */
-.app-header {
+.app-header.ant-layout-header {
   position: sticky;
   top: 0;
   z-index: 200;
@@ -84,13 +84,13 @@ body {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 140px), #12161f;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
 }
-.section-card .ant-card-head { border-bottom: 1px solid #1b2333; min-height: 54px; }
-.section-card .ant-card-head-title { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+.section-card.ant-card .ant-card-head { border-bottom: 1px solid #1b2333; min-height: 54px; }
+.section-card.ant-card .ant-card-head-title { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
 .card-sub { display: block; color: #8b93a7; font-size: 13px; margin-bottom: 14px; }
 .anchor-section { scroll-margin-top: 84px; }
 
 /* ---------- create form ---------- */
-.mode-segmented {
+.ant-segmented.mode-segmented {
   padding: 4px;
   background: #0d1119 !important;
   border: 1px solid #1e2635;
@@ -177,6 +177,21 @@ pre.tool-detail {
   padding: 18px 24px 28px;
 }
 .app-footer code { color: #9aa3b8; }
+
+/* WanGP core controls in the UI */
+.form-actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: stretch; }
+.form-actions .submit-btn { flex: 1 1 240px; }
+.form-actions .validate-btn { height: 50px; border-radius: 12px; padding: 0 18px; }
+.pipeline-quick {
+  margin-bottom: 14px; padding: 12px;
+  border: 1px solid #232c3f; border-radius: 12px;
+  background: rgba(99, 102, 241, 0.05);
+}
+.pipeline-quick-label { display: block; font-weight: 700; font-size: 13.5px; color: #c3c9d8; margin-bottom: 8px; }
+@media (max-width: 900px) {
+  .header-ask-btn { display: none; }
+  .form-actions .validate-btn { flex: 1 1 100%; height: 48px; }
+}
 
 /* ---------- mobile-app shell: hidden on desktop, shown <=900px ---------- */
 .mobile-tabbar { display: none; }

@@ -33,12 +33,17 @@ def test_mobile_tabbar_and_panel_anchors():
     # Design system: consistent cards/header/form sections (see index.css)
     assert "section-card" in app and "status-pill" in app and "brand-mark" in app
     assert "form-section-title" in app and "upload-slot" in app and "submit-btn" in app
+    # WanGP core in the UI: dry-run validation + pipeline-mode switch up front
+    assert "Validate in WanGP" in app and "Save pipeline mode" in app and "Ask Oris" in app
+    assert "The space for the credentials" not in app  # old wall of text gone
 
     css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
     assert "@media (max-width: 900px)" in css
     assert "safe-area-inset-bottom" in css
     assert ".mobile-tabbar" in css
     assert ".section-card" in css and ".page-wrap" in css and ".job-card" in css
+    # Overrides must out-specify antd's generated styles (no order-dependent ties)
+    assert ".app-header.ant-layout-header" in css and ".ant-segmented.mode-segmented" in css
     main = (ROOT / "frontend/src/main.jsx").read_text(encoding="utf-8")
     assert "#6366f1" in main and "#f59e0b" not in main  # indigo accent, no amber
 
