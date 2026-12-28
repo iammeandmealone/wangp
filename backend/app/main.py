@@ -21,7 +21,7 @@ from fastapi import Body, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, credentials, db, oris
+from . import config, credentials, db, oris, presets
 
 # Website-entered credentials (data/credentials.json) override env defaults.
 credentials.apply_saved_credentials()
@@ -136,6 +136,11 @@ def health(x_instance_id: str | None = Header(default="default")):
         "agent": oris_info,  # backward-compat alias (pre-Oris clients)
         "deepy": oris_info,  # backward-compat alias (pre-rename clients/tests)
     }
+
+
+@app.get("/api/presets")
+def get_presets(mode: str | None = None):
+    return {"presets": presets.list_presets(mode)}
 
 
 @app.get("/api/models")
