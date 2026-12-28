@@ -75,6 +75,7 @@ export default function App() {
   const [jobSearch, setJobSearch] = useState("");
   const [galleryType, setGalleryType] = useState("all"); // all | video | image
   const [lightbox, setLightbox] = useState(null); // {job, name} open in the viewer
+  const [usingGalleryItem, setUsingGalleryItem] = useState(false);
   const [formError, setFormError] = useState("");
 
   // create-job form state (also used as Agent "template" defaults)
@@ -427,6 +428,34 @@ export default function App() {
     setFormError(""); setWangpResult(null);
     setPage("create"); // page effect scrolls to top; the form state is already loaded
     message.success("Settings loaded into Create — attach media again if this mode needs it.");
+  }
+
+  async function useGalleryItemInCreate(job, name) {
+    const url = `/api/jobs/${job.id}/files/${encodeURIComponent(name)}`;
+    const isVideo = /\.(mp4|webm|mov)$/i.test(name);
+    setUsingGalleryItem(true);
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const file = new File([blob], name, { type: blob.type || (isVideo ? "video/mp4" : "image/png") });
+      if (isVideo) {
+        setRefVideo(file);
+        setMode("video_recreate");
+        message.success("Guide video attached in Create — add a prompt and generate");
+      } else if (mode === "video_recreate") {
+        setRefImages((prev) => [...prev, file]);
+        message.success("Reference image attached in Create");
+      } else {
+        setStartImage(file);
+        message.success(mode === "image_to_video" ? "Start image attached in Create" : "Reference image attached in Create");
+      }
+      setFormError(""); setLightbox(null); setPage("create");
+    } catch {
+      message.error("Could not load that output into Create — try Download instead");
+    } finally {
+      setUsingGalleryItem(false);
+    }
   }
 
   // ---------------- Agent ----------------
@@ -1198,6 +1227,9 @@ export default function App() {
                             <Button href={url} target="_blank">Open original</Button>
                             <Button icon={<DownloadOutlined />} href={url} download>Download</Button>
                             <Button onClick={() => { reuseJob(lightbox.job); setLightbox(null); }}>Reuse settings</Button>
+                            <Button loading={usingGalleryItem} onClick={() => useGalleryItemInCreate(lightbox.job, lightbox.name)}>
+                              {/\.(mp4|webm|mov)$/i.test(lightbox.name) ? "Use as guide video" : "Use in Create"}
+                            </Button>
                           </Space>
                           <div style={{ marginTop: 8 }}>
                             <Text type="secondary">{lightbox.name} · {lightbox.job.mode} · {lightbox.job.model_type || "default model"}</Text>

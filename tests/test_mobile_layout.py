@@ -234,3 +234,12 @@ def test_chat_paste_and_drop_attachments():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
     assert "attachment(s) to chat" in app
     assert 'page === "agent"' in app
+
+
+def test_gallery_output_can_be_reused_in_create():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "useGalleryItemInCreate" in app
+    assert "Use as guide video" in app
+    assert "setRefVideo(file)" in app
+    assert "setRefImages((prev) => [...prev, file])" in app
+    assert "setStartImage(file)" in app
