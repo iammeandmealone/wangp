@@ -329,3 +329,10 @@ def test_job_settings_downloadable_file():
     assert "Download settings JSON" in app
     assert "antwan-job-" in app and "-settings.json" in app
     assert app.count("jobSettingsPayload(job)") >= 2  # copy + download share one payload
+
+
+def test_oris_attach_latest_output_button():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "attachLatestOutputToChat" in app
+    assert "Attach latest output" in app
+    assert "from your latest job" in app

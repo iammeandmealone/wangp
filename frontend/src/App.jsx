@@ -149,6 +149,7 @@ export default function App() {
   const [agentMessages, setAgentMessages] = useState([]);
   const [agentInput, setAgentInput] = useState("");
   const [agentFiles, setAgentFiles] = useState([]);
+  const [attachingLatest, setAttachingLatest] = useState(false);
   const [agentSending, setAgentSending] = useState(false);
   const [agentProfile, setAgentProfile] = useState("general"); // Oris agent bundle (general/media/creator)
   const [liveTurn, setLiveTurn] = useState(null); // streamed reply in flight: {thoughts, steps, reply}
@@ -433,6 +434,25 @@ export default function App() {
     if (v?.num_inference_steps != null) setSteps(Number(v.num_inference_steps));
     if (v?.seed != null) setSeed(Number(v.seed));
     message.success("Settings JSON applied to the form");
+  }
+
+  async function attachLatestOutputToChat() {
+    const job = jobs.find((j) => (j.output_names || []).length);
+    if (!job) { message.info("No finished outputs yet — generate a video first"); return; }
+    const name = job.output_names[0];
+    setAttachingLatest(true);
+    try {
+      const res = await fetch(`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const file = new File([blob], name, { type: blob.type || "application/octet-stream" });
+      setAgentFiles((prev) => [...prev, file]);
+      message.success(`Attached ${name} from your latest job`);
+    } catch {
+      message.error("Could not attach the latest output — try the attach button in the composer");
+    } finally {
+      setAttachingLatest(false);
+    }
   }
 
   function exportTranscript() {
@@ -1410,6 +1430,10 @@ export default function App() {
                   <Tag color={agent.planner?.startsWith?.("llm") ? "processing" : "default"}>
                     {agent.planner?.startsWith?.("llm") ? `LLM · ${agent.model}` : "Local planner"}
                   </Tag>
+                  <Button size="small" icon={<PaperClipOutlined />} loading={attachingLatest} disabled={attachingLatest}
+                    onClick={attachLatestOutputToChat} title="Attach the newest job output to your next message">
+                    Attach latest output
+                  </Button>
                   <Button size="small" icon={<DownloadOutlined />} disabled={!agentMessages.length} onClick={exportTranscript}>
                     Export chat
                   </Button>
