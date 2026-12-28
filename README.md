@@ -312,6 +312,12 @@ sessions end (idle/max-duration rules) — a dead bridge shows as an
 "unreachable" job error, fix by restarting the notebook and updating
 `WANGP_COLAB_URL`; the tunnel URL changes each run; first jobs on a fresh
 runtime re-download model weights. Use it interactively within Colab's terms.
+Settings compatibility is verified against the real thing:
+`tests/test_wangp_dryrun.py` feeds our `build_settings()` output into a real
+WanGP checkout's `wgp.py --process … --dry-run` (skipped unless a checkout +
+torch are present). Generation itself still needs the GPU runtime — and a
+pre-Ampere GPU like T4 is a poor fit (FP16 fallback, likely OOM on bigger
+models); L4/A100/H100 tiers are the realistic choice.
 Job errors are meant to be diagnosable: `unreachable` = notebook/session
 down or stale URL, `HTTP 401` = token mismatch (`WANGP_COLAB_TOKEN` vs the
 notebook `TOKEN`), `WanGP was not found` = the clone/install cell didn't

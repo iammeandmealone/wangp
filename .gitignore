@@ -19,3 +19,6 @@ bridge_data/
 
 frontend/node_modules/
 frontend/dist/
+
+# Real WanGP checkout used only for local settings validation (never shipped)
+WanGP/
