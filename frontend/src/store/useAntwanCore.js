@@ -14,6 +14,7 @@ export function useAntwanCore(message) {
   const [instanceId, setInstanceIdState] = useState(() => getInstanceId());
   const [apiKey, setApiKeyState] = useState(() => getApiKey());
   const [models, setModels] = useState([]);
+  const [presets, setPresets] = useState([]);
   const [templates, setTemplates] = useState([]);
   const [jobs, setJobs] = useState([]);
 
@@ -55,6 +56,13 @@ export function useAntwanCore(message) {
     } catch { /* ignore */ }
   }, []);
 
+  const loadPresets = useCallback(async () => {
+    try {
+      const data = await api.presets();
+      setPresets(Array.isArray(data) ? data : data?.presets || []);
+    } catch { /* ignore */ }
+  }, []);
+
   const loadTemplates = useCallback(async () => {
     try {
       const data = await api.templates();
@@ -75,10 +83,11 @@ export function useAntwanCore(message) {
     loadHealth();
     loadCredentials();
     loadModels();
+    loadPresets();
     loadTemplates();
     loadJobs();
     loadSessions();
-  }, [loadHealth, loadCredentials, loadModels, loadTemplates, loadJobs, loadSessions]);
+  }, [loadHealth, loadCredentials, loadModels, loadPresets, loadTemplates, loadJobs, loadSessions]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -304,7 +313,7 @@ export function useAntwanCore(message) {
   }), [credStatus, health, jobs]);
 
   return {
-    health, credStatus, models, templates, jobs, loadJobs,
+    health, credStatus, models, presets, templates, jobs, loadJobs,
     instanceId, switchInstance,
     apiKey, updateApiKey,
     submitting, validating, formError, wangpResult, submitJob, validateJob,

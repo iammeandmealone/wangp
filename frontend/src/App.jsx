@@ -162,6 +162,7 @@ export default function App() {
               health={core.health}
               credStatus={core.credStatus}
               models={core.models}
+              presets={core.presets}
               templates={core.templates}
               onGoSetup={() => setPage("setup")}
               onSubmit={handleCreateSubmit}

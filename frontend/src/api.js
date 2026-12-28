@@ -62,6 +62,7 @@ export async function apiJson(url, opts = {}) {
 export const api = {
   health: () => apiJson("/api/health"),
   models: () => apiJson("/api/models"),
+  presets: () => apiJson("/api/presets"),
   templates: () => apiJson("/api/oris/templates"),
   credentials: () => apiJson("/api/credentials"),
   saveCredentials: (payload) =>

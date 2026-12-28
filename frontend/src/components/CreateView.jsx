@@ -55,6 +55,7 @@ export default function CreateView({
   health,
   credStatus,
   models = [],
+  presets = [],
   templates = [],
   onGoSetup,
   onSubmit,
@@ -100,15 +101,20 @@ export default function CreateView({
         ? "Animate image"
         : "Create video";
 
+  const allStarters = [...presets, ...templates];
+
   const applyTemplate = (name) => {
     setTemplateName(name || "");
-    const t = templates.find((x) => x.name === name);
+    const t = allStarters.find((x) => x.name === name);
     if (!t) return;
     if (t.mode) setMode(t.mode);
     if (t.model_type) setModelType(t.model_type);
     if (t.resolution) setResolution(t.resolution);
     if (t.video_length) setVideoLength(t.video_length);
     if (t.steps) setSteps(t.steps);
+    if (t.prompt_suffix && !prompt.includes(t.prompt_suffix)) {
+      setPrompt((p) => (p.trim() ? `${p.trim()}, ${t.prompt_suffix}` : t.prompt_suffix));
+    }
   };
 
   const buildFormData = () => {
@@ -161,14 +167,14 @@ export default function CreateView({
             onChange={setMode}
             options={MODE_OPTIONS}
           />
-          {templates.length > 0 && (
+          {allStarters.length > 0 && (
             <Select
               allowClear
-              placeholder="Starter template"
+              placeholder="Antwan preset"
               value={templateName || undefined}
               onChange={applyTemplate}
-              style={{ minWidth: 180 }}
-              options={templates.map((t) => ({ value: t.name, label: t.name }))}
+              style={{ minWidth: 190 }}
+              options={allStarters.map((t) => ({ value: t.name, label: t.name }))}
             />
           )}
         </div>
