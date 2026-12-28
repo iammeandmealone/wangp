@@ -1,0 +1,18 @@
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+
+// Dev: `npm run dev` on :5173 proxies API calls to the backend on :8000
+// (browser only ever uses relative /api URLs, so Arena preview works too).
+// Prod: `npm run build` -> dist/, served by FastAPI on :8000.
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    host: "0.0.0.0",
+    port: 5173,
+    allowedHosts: true, // allow Arena preview host (and LAN/phone access in dev)
+    proxy: {
+      "/api": "http://127.0.0.1:8000",
+    },
+  },
+  build: { outDir: "dist" },
+});

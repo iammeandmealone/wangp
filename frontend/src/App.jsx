@@ -1,0 +1,460 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Alert, App as AntApp, AutoComplete, Badge, Button, Card, Col, Collapse,
+  Descriptions, Empty, Form, Input, InputNumber, Layout, Popconfirm, Progress,
+  Row, Select, Space, Tag, Typography, Upload,
+} from "antd";
+import {
+  CloudUploadOutlined, DeleteOutlined, DownloadOutlined, PaperClipOutlined,
+  PlusOutlined, ReloadOutlined, RobotOutlined, SendOutlined,
+  SyncOutlined, UserOutlined,
+} from "@ant-design/icons";
+import { Bubble, Conversations, Prompts, Sender, ThoughtChain, Welcome } from "@ant-design/x";
+
+const { Header, Content, Footer } = Layout;
+const { Title, Text, Paragraph } = Typography;
+
+const MODE_OPTIONS = [
+  { value: "text_to_video", label: "Text → Video" },
+  { value: "image_to_video", label: "Image → Video (start frame)" },
+  { value: "video_recreate", label: "Video Recreate / Edit (reference video + prompt)" },
+  { value: "text_to_image", label: "Text → Image" },
+];
+const STATUS_COLORS = {
+  queued: "default", running: "processing", succeeded: "success",
+  failed: "error", cancelled: "warning",
+};
+
+async function apiJson(url, options = {}) {
+  const res = await fetch(url, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
+  return data;
+}
+
+export default function App() {
+  const { message } = AntApp.useApp();
+  const [health, setHealth] = useState(null);
+  const [models, setModels] = useState([]);
+  const [jobs, setJobs] = useState([]);
+  const [apiKey, setApiKey] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  // create-job form state (also used as Deepy "template" defaults)
+  const [mode, setMode] = useState("video_recreate");
+  const [prompt, setPrompt] = useState("");
+  const [negativePrompt, setNegativePrompt] = useState("");
+  const [modelType, setModelType] = useState("");
+  const [resolution, setResolution] = useState("832x480");
+  const [videoLength, setVideoLength] = useState(81);
+  const [steps, setSteps] = useState(30);
+  const [seed, setSeed] = useState(-1);
+  const [settingsText, setSettingsText] = useState("");
+  const [files, setFiles] = useState([]); // File[]
+
+  // Deepy state
+  const [sessions, setSessions] = useState([]);
+  const [sessionId, setSessionId] = useState(null);
+  const [deepyMessages, setDeepyMessages] = useState([]);
+  const [deepyInput, setDeepyInput] = useState("");
+  const [deepyFiles, setDeepyFiles] = useState([]);
+  const [deepySending, setDeepySending] = useState(false);
+  const [deepyError, setDeepyError] = useState("");
+  const chatEndRef = useRef(null);
+
+  const authHeaders = useCallback(() => {
+    const h = {};
+    if (apiKey.trim()) h["X-API-Key"] = apiKey.trim();
+    return h;
+  }, [apiKey]);
+
+  const loadHealth = useCallback(async () => {
+    try { setHealth(await apiJson("/api/health")); } catch { setHealth(null); }
+  }, []);
+
+  const loadModels = useCallback(async () => {
+    try { setModels((await apiJson("/api/models")).models || []); } catch { setModels([]); }
+  }, []);
+
+  const loadJobs = useCallback(async () => {
+    try { setJobs((await apiJson("/api/jobs")).jobs || []); } catch { /* keep old list */ }
+  }, []);
+
+  useEffect(() => {
+    loadHealth(); loadModels(); loadJobs();
+    const t = setInterval(loadJobs, 2000);
+    return () => clearInterval(t);
+  }, [loadHealth, loadModels, loadJobs]);
+
+  // ---------------- create job ----------------
+  async function submitJob() {
+    setFormError("");
+    let extra = {};
+    if (settingsText.trim()) {
+      try { extra = JSON.parse(settingsText); } catch { setFormError("Advanced settings is not valid JSON."); return; }
+    }
+    setSubmitting(true);
+    try {
+      const fd = new FormData();
+      fd.set("mode", mode); fd.set("prompt", prompt); fd.set("negative_prompt", negativePrompt);
+      fd.set("model_type", modelType); fd.set("resolution", resolution);
+      fd.set("video_length", String(videoLength)); fd.set("num_inference_steps", String(steps));
+      fd.set("seed", String(seed)); fd.set("settings", JSON.stringify(extra));
+      files.forEach((f) => fd.append("files", f));
+      await apiJson("/api/jobs", { method: "POST", body: fd, headers: authHeaders() });
+      message.success("Job created — watch its progress below.");
+      setPrompt(""); setFiles([]);
+      loadJobs();
+    } catch (e) { setFormError(e.message); }
+    finally { setSubmitting(false); }
+  }
+
+  async function jobAction(job, action) {
+    try {
+      if (action === "delete") {
+        const res = await fetch(`/api/jobs/${job.id}`, { method: "DELETE", headers: authHeaders() });
+        if (!res.ok && res.status !== 204) throw new Error(`Delete failed (${res.status})`);
+      } else {
+        await apiJson(`/api/jobs/${job.id}/${action}`, { method: "POST", headers: authHeaders() });
+      }
+      loadJobs();
+    } catch (e) { message.error(e.message); }
+  }
+
+  // ---------------- Deepy ----------------
+  const loadSessions = useCallback(async (selectFirst = false) => {
+    try {
+      const { sessions: list } = await apiJson("/api/deepy/sessions");
+      setSessions(list || []);
+      if (selectFirst || !sessionId) {
+        const first = (list || [])[0];
+        if (first) setSessionId(first.id);
+      }
+    } catch { /* ignore */ }
+  }, [sessionId]);
+
+  const loadMessages = useCallback(async (sid) => {
+    if (!sid) { setDeepyMessages([]); return; }
+    try { setDeepyMessages((await apiJson(`/api/deepy/sessions/${sid}`)).messages || []); }
+    catch { setDeepyMessages([]); }
+  }, []);
+
+  useEffect(() => { loadSessions(true); }, []); // once on mount
+  useEffect(() => { loadMessages(sessionId); }, [sessionId, loadMessages]);
+  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [deepyMessages]);
+
+  async function newSession() {
+    try {
+      const s = await apiJson("/api/deepy/sessions", {
+        method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}",
+      });
+      setSessionId(s.id);
+      setSessions((prev) => [{...s, message_count: 0}, ...prev]);
+    } catch (e) { setDeepyError(e.message); }
+  }
+
+  async function deleteSession() {
+    if (!sessionId) return;
+    try {
+      await fetch(`/api/deepy/sessions/${sessionId}`, { method: "DELETE", headers: authHeaders() });
+      setSessionId(null); setDeepyMessages([]);
+      await loadSessions(true);
+    } catch (e) { setDeepyError(e.message); }
+  }
+
+  async function sendToDeepy(text) {
+    const value = (text ?? deepyInput).trim();
+    if (!value && deepyFiles.length === 0) return;
+    setDeepyError(""); setDeepySending(true);
+    try {
+      let sid = sessionId;
+      if (!sid) {
+        const s = await apiJson("/api/deepy/sessions", {
+          method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}",
+        });
+        sid = s.id; setSessionId(sid);
+      }
+      const fd = new FormData();
+      fd.set("message", value);
+      fd.set("context", JSON.stringify({
+        model_type: modelType || undefined, resolution,
+        video_length: videoLength, num_inference_steps: steps, seed,
+      }));
+      deepyFiles.forEach((f) => fd.append("files", f));
+      await apiJson(`/api/deepy/sessions/${sid}/messages`, { method: "POST", body: fd, headers: authHeaders() });
+      setDeepyInput(""); setDeepyFiles([]);
+      await loadMessages(sid); await loadSessions(); loadJobs();
+    } catch (e) { setDeepyError(e.message); }
+    finally { setDeepySending(false); }
+  }
+
+  const deepy = health?.deepy || {};
+  const pipelineFake = health?.mode === "fake";
+
+  const bubbleItems = deepyMessages.map((m) => ({
+    key: m.id,
+    role: m.role,
+    content: (
+      <div>
+        <div style={{ whiteSpace: "pre-wrap" }}>{m.content}</div>
+        {m.attachments?.length > 0 && <div><Text type="secondary">📎 {m.attachments.join(", ")}</Text></div>}
+        {m.role === "assistant" && m.steps?.length > 0 && (
+          <ThoughtChain
+            style={{ marginTop: 8 }}
+            items={m.steps.map((s, i) => ({
+              key: String(i),
+              title: `${s.tool} — ${s.status}`,
+              description: s.job_id ? `job ${s.job_id.slice(0, 8)}…` : undefined,
+              content: (
+                <pre className="tool-detail">
+                  {s.shots ? JSON.stringify(s.shots, null, 1)
+                    : s.settings ? JSON.stringify(s.settings, null, 1)
+                    : s.summary || ""}
+                </pre>
+              ),
+            }))}
+          />
+        )}
+      </div>
+    ),
+  }));
+
+  return (
+    <Layout style={{ minHeight: "100vh" }}>
+      <Header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", height: "auto", padding: "12px 24px", lineHeight: 1.4 }}>
+        <div>
+          <Title level={3} style={{ margin: 0 }}>🎬 WanGP Studio</Title>
+          <Text type="secondary">Recreate / edit videos with the WanGP pipeline — upload, prompt, generate, download.</Text>
+        </div>
+        {health ? (
+          <Space wrap>
+            <Badge status={pipelineFake ? "warning" : "success"} />
+            <Tag color={pipelineFake ? "warning" : "success"}>
+              {pipelineFake ? "DEMO pipeline (fake) — set WANGP_MODE=cli/api on a GPU server"
+                : `WanGP pipeline: ${health.mode}${health.wangp_found ? "" : " (WanGP not found!)"}`}
+            </Tag>
+          </Space>
+        ) : <Tag>checking pipeline…</Tag>}
+      </Header>
+
+      <Content style={{ padding: 24 }}>
+        <Row gutter={[16, 16]} align="top">
+          {/* ------- create job ------- */}
+          <Col xs={24} lg={10}>
+            <Card title="Create a job" extra={<Tag color="orange">Ant Design UI</Tag>}>
+              <Form layout="vertical" onFinish={submitJob}>
+                <Form.Item label="Mode">
+                  <Select value={mode} onChange={setMode} options={MODE_OPTIONS} />
+                </Form.Item>
+                <Form.Item label="Prompt — describe the new video / the change you want">
+                  <Input.TextArea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
+                    placeholder="e.g. Same motion and camera, but a rainy neon Tokyo street at night, cinematic…" />
+                </Form.Item>
+                <Form.Item label="Negative prompt (optional)">
+                  <Input value={negativePrompt} onChange={(e) => setNegativePrompt(e.target.value)} placeholder="blurry, deformed…" />
+                </Form.Item>
+
+                <Form.Item label="Reference file(s)">
+                  <Upload.Dragger
+                    multiple accept="video/*,image/*,audio/*" beforeUpload={() => false}
+                    fileList={files.map((f, i) => ({ uid: String(i), name: f.name, status: "done" }))}
+                    onChange={({ fileList }) => setFiles(fileList.map((x) => x.originFileObj).filter(Boolean))}
+                  >
+                    <p><CloudUploadOutlined style={{ fontSize: 28 }} /></p>
+                    <p>Drop reference file(s) here or click to browse</p>
+                    <Text type="secondary">video for Recreate · image for Image→Video · audio for reference</Text>
+                  </Upload.Dragger>
+                </Form.Item>
+
+                <Row gutter={12}>
+                  <Col span={12}>
+                    <Form.Item label="Model type (WanGP id)" tooltip="Official ids from WanGP docs/MODELS.md — type freely or pick.">
+                      <AutoComplete value={modelType} onChange={setModelType} allowClear
+                        placeholder="bernini / vace_14B / t2v_2_2 …"
+                        options={models.filter((m) => m.model_type).map((m) => ({ value: m.model_type, label: `${m.model_type} — ${m.name}` }))} />
+                    </Form.Item>
+                  </Col>
+                  <Col span={12}>
+                    <Form.Item label="Resolution">
+                      <Select value={resolution} onChange={setResolution} options={[
+                        "832x480", "1280x720", "720x1280", "1024x1024", "640x360",
+                      ].map((v) => ({ value: v, label: v }))} />
+                    </Form.Item>
+                  </Col>
+                  <Col span={8}>
+                    <Form.Item label="Video length (frames)"><InputNumber min={1} max={2000} value={videoLength} onChange={setVideoLength} style={{ width: "100%" }} /></Form.Item>
+                  </Col>
+                  <Col span={8}>
+                    <Form.Item label="Inference steps"><InputNumber min={1} max={200} value={steps} onChange={setSteps} style={{ width: "100%" }} /></Form.Item>
+                  </Col>
+                  <Col span={8}>
+                    <Form.Item label="Seed (-1 = random)"><InputNumber value={seed} onChange={setSeed} style={{ width: "100%" }} /></Form.Item>
+                  </Col>
+                </Row>
+
+                <Form.Item label="API key (only if server requires it)">
+                  <Input.Password value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="optional" />
+                </Form.Item>
+
+                <Collapse items={[{
+                  key: "adv", label: "Advanced — model-specific WanGP settings (JSON passthrough)",
+                  children: <Input.TextArea rows={4} value={settingsText} onChange={(e) => setSettingsText(e.target.value)}
+                    placeholder='Official keys (docs/SETTINGS.md), e.g. {"video_prompt_type":"V","denoising_strength":0.8} — these override the fields above.' />,
+                }]} style={{ marginBottom: 16 }} />
+
+                {formError && <Alert type="error" message={formError} showIcon style={{ marginBottom: 12 }} />}
+                <Button type="primary" htmlType="submit" block size="large" loading={submitting} icon={<SendOutlined />}>
+                  Create job
+                </Button>
+              </Form>
+            </Card>
+          </Col>
+
+          {/* ------- jobs ------- */}
+          <Col xs={24} lg={14}>
+            <Card title="Jobs"
+              extra={<Button icon={<ReloadOutlined />} onClick={loadJobs}>Refresh</Button>}>
+              <Text type="secondary">One GPU job runs at a time (queue). Progress updates automatically.</Text>
+              {jobs.length === 0 ? (
+                <Empty description="No jobs yet — create one on the left." style={{ marginTop: 24 }} />
+              ) : jobs.map((job) => (
+                <Card key={job.id} size="small" style={{ marginTop: 12 }}
+                  title={<Space><span>{job.mode}</span><Tag color={STATUS_COLORS[job.status]}>{job.status}{["running", "queued"].includes(job.status) ? ` · ${job.progress}%` : ""}</Tag></Space>}>
+                  <Paragraph style={{ marginBottom: 4 }}>{job.prompt || "(no prompt)"}</Paragraph>
+                  <Descriptions size="small" column={1} items={[
+                    { key: "meta", label: "Details", children: `${job.model_type || "model: —"} · ${job.resolution} · ${job.video_length}f · ${job.num_inference_steps} steps · seed ${job.seed}` },
+                    { key: "stage", label: "Stage", children: `${job.stage || ""} · ${new Date(job.created_at).toLocaleString()}${job.input_names?.length ? ` · input: ${job.input_names.join(", ")}` : ""}` },
+                  ]} />
+                  {["running", "queued"].includes(job.status) && <Progress percent={job.progress} status="active" style={{ marginTop: 8 }} />}
+                  {job.error && <Alert type="error" message={job.error} showIcon style={{ marginTop: 8 }} />}
+                  {(job.output_names || []).map((name) => {
+                    const url = `/api/jobs/${job.id}/files/${encodeURIComponent(name)}`;
+                    if (/\.(mp4|webm|mov)$/i.test(name)) return <video key={name} className="job-media" controls preload="metadata" src={url} />;
+                    if (/\.(gif|png|jpe?g|webp)$/i.test(name)) return <img key={name} className="job-media" alt="result" src={url} />;
+                    return null;
+                  })}
+                  <Space wrap style={{ marginTop: 10 }}>
+                    {(job.output_names || []).map((name) => (
+                      <Button key={name} size="small" icon={<DownloadOutlined />}
+                        href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name}</Button>
+                    ))}
+                    {["running", "queued"].includes(job.status) && (
+                      <Button size="small" danger onClick={() => jobAction(job, "cancel")}>Cancel</Button>
+                    )}
+                    {["failed", "cancelled", "succeeded"].includes(job.status) && (
+                      <Button size="small" onClick={() => jobAction(job, "retry")}>Retry</Button>
+                    )}
+                    {job.status !== "running" && job.status !== "queued" && (
+                      <Popconfirm title="Delete this job and its files?" onConfirm={() => jobAction(job, "delete")}>
+                        <Button size="small" danger icon={<DeleteOutlined />}>Delete</Button>
+                      </Popconfirm>
+                    )}
+                  </Space>
+                </Card>
+              ))}
+            </Card>
+          </Col>
+
+          {/* ------- Deepy ------- */}
+          <Col span={24}>
+            <Card title={<Space><RobotOutlined /> Deepy — our agent</Space>}
+              extra={<Tag color={deepy.planner?.startsWith?.("llm") ? "blue" : "default"}>
+                planner: {deepy.planner?.startsWith?.("llm") ? `LLM (${deepy.model})` : "local rules (set DEEPY_LLM_MODEL for an LLM brain)"}
+              </Tag>}>
+              <Paragraph type="secondary">
+                Tell Deepy what you want in plain words. It plans steps, uses whitelisted tools
+                (same WanGP pipeline as the form), and shows its work. Attach a video/image when
+                recreating/animating. Deepy is <em>our</em> agent in this repo — not WanGP’s built-in Deepy.
+                Tools: {(deepy.tools || []).join(", ")}
+              </Paragraph>
+              <Row gutter={16} align="top">
+                <Col xs={24} lg={6}>
+                  <Space style={{ marginBottom: 8 }}>
+                    <Button icon={<PlusOutlined />} onClick={newSession}>New chat</Button>
+                    <Popconfirm title="Delete this chat?" onConfirm={deleteSession} disabled={!sessionId}>
+                      <Button danger icon={<DeleteOutlined />} disabled={!sessionId}>Delete</Button>
+                    </Popconfirm>
+                  </Space>
+                  {sessions.length > 0 ? (
+                    <Conversations
+                      items={sessions.map((s) => ({ key: s.id, label: s.title || "Untitled chat" }))}
+                      activeKey={sessionId || undefined}
+                      onActiveChange={(key) => setSessionId(key)}
+                    />
+                  ) : <Empty description="No chats yet" />}
+                </Col>
+
+                <Col xs={24} lg={18}>
+                  {deepyError && <Alert type="error" message={deepyError} showIcon style={{ marginBottom: 8 }} />}
+                  {deepyMessages.length === 0 ? (
+                    <Welcome icon={<RobotOutlined style={{ fontSize: 32 }} />}
+                      title="Hi, I'm Deepy" description="Describe a video to make or recreate — or pick a quick action:" />
+                  ) : (
+                    <div className="deepy-chat-box">
+                      <Bubble.List
+                        role={{
+                          user: { placement: "end", avatar: <UserOutlined /> },
+                          assistant: { placement: "start", avatar: <RobotOutlined /> },
+                        }}
+                        items={bubbleItems}
+                      />
+                    </div>
+                  )}
+                  <Prompts style={{ margin: "12px 0" }}
+                    items={[
+                      { key: "make", icon: <SendOutlined />, label: "Make a video", description: "🎬 cat on the moon, 5 seconds" },
+                      { key: "plan", icon: <SyncOutlined />, label: "Plan 3 shots", description: "📋 storyboard for a coffee ad" },
+                      { key: "recreate", icon: <ReloadOutlined />, label: "Recreate attached video", description: "♻️ same motion, neon night" },
+                      { key: "check", icon: <RobotOutlined />, label: "Check latest job", description: "🔍 status report" },
+                    ]}
+                    onItemClick={(info) => {
+                      const q = {
+                        make: "Make a video of a cat walking on the moon, 5 seconds",
+                        plan: "Plan a 3-shot storyboard for an ad about a coffee brand",
+                        recreate: "Recreate this video: same motion and camera, but rainy neon street at night",
+                        check: "Check latest job",
+                      }[info?.data?.key];
+                      if (q) setDeepyInput(q);
+                    }} />
+
+                  {deepyFiles.length > 0 && (
+                    <Space wrap style={{ marginBottom: 8 }}>
+                      {deepyFiles.map((f, i) => (
+                        <Tag key={f.name + i} closable onClose={() => setDeepyFiles(deepyFiles.filter((_, x) => x !== i))}>
+                          📎 {f.name}
+                        </Tag>
+                      ))}
+                    </Space>
+                  )}
+                  <Sender
+                    value={deepyInput}
+                    onChange={setDeepyInput}
+                    onSubmit={(text) => sendToDeepy(text)}
+                    loading={deepySending}
+                    placeholder="e.g. Make a vertical 5-second video of a surfer at sunset… (📎 attach a reference first if recreating)"
+                    prefix={
+                      <Upload multiple accept="video/*,image/*,audio/*" showUploadList={false}
+                        beforeUpload={(file) => { setDeepyFiles((prev) => [...prev, file]); return false; }}>
+                        <Button type="text" icon={<PaperClipOutlined />} aria-label="Attach reference file" />
+                      </Upload>
+                    }
+                  />
+                  <div ref={chatEndRef} />
+                  <Text type="secondary">
+                    Deepy uses the Model/Resolution/etc. values from the form above as its defaults (like Deepy templates).
+                  </Text>
+                </Col>
+              </Row>
+            </Card>
+          </Col>
+        </Row>
+      </Content>
+
+      <Footer style={{ textAlign: "center" }}>
+        Pipeline: this site → queue → WanGP (<code>python wgp.py --process settings.json</code> or in-process
+        <code> shared.api</code>). Set <code>WANGP_MODE=fake|cli|api</code> + <code>WANGP_ROOT</code> on the server. See README.md.
+      </Footer>
+    </Layout>
+  );
+}

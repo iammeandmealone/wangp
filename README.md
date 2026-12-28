@@ -108,7 +108,7 @@ wins), and with `WANGP_MODE=api` also merges `session.get_default_settings(model
 ## Architecture
 
 ```
-Browser (frontend/, vanilla JS — no build step)
+Browser (frontend/, React + Ant Design UI + Ant Design X chat — Vite build)
    │  upload ref video/image + prompt + params, poll progress
    ▼
 FastAPI backend (backend/app/)
@@ -198,10 +198,19 @@ image inspection/vision, audio/3D/world tools, external MCP agents.
 ### 1. Demo mode (no GPU, no WanGP) — works anywhere
 
 ```bash
+# Frontend (Ant Design UI — React + Vite): build once, backend serves dist/
+cd frontend && npm install && npm run build && cd ..
+
 pip install -r backend/requirements.txt
 cd backend && WANGP_MODE=fake uvicorn app.main:app --host 0.0.0.0 --port 8000
 # open http://localhost:8000
 ```
+
+Frontend development: run the backend above, then `cd frontend && npm run dev`
+(Vite on :5173, hot reload, proxies `/api` → `:8000`). The UI is built with
+**Ant Design** (`antd` — Layout/Form/Upload/Progress/Tag/…) and **Ant Design X**
+(`@ant-design/x` — `Bubble` chat, `Sender`, `ThoughtChain` tool traces,
+`Conversations` sessions, `Prompts` quick actions) for our Deepy agent, dark theme.
 
 Fake mode simulates denoising progress, copies an uploaded reference video as
 the "recreated" output, or renders a text GIF for text-only prompts — so the
@@ -263,7 +272,7 @@ docker compose up --build        # demo mode on :8000
 
 ```
 backend/app/{main,config,db,pipeline,queue_worker,deepy}.py  API, config, SQLite, pipeline adapters, GPU queue, our Deepy agent
-frontend/{index.html,styles.css,app.js}                  upload form + live job list/player
+frontend/src/{main,App}.jsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Deepy chat (Vite → dist/)
 tests/{test_api,test_deepy}.py                           fake-mode end-to-end tests (incl. our Deepy)
 Dockerfile, docker-compose.yml, .env.example
 data/                                                    uploads/, outputs/, wangp.db (git-ignored)

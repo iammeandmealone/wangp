@@ -13,3 +13,6 @@ WanGP/
 
 .venv/
 data/test/
+
+frontend/node_modules/
+frontend/dist/

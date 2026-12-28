@@ -1,9 +1,18 @@
+# Stage 1: build the Ant Design (React + Vite) frontend
+FROM node:22-alpine AS web
+WORKDIR /web
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend ./
+RUN npm run build
+
+# Stage 2: backend serving the built bundle from frontend/dist
 FROM python:3.11-slim
 WORKDIR /app
 COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend ./backend
-COPY frontend ./frontend
+COPY --from=web /web/dist ./frontend/dist
 WORKDIR /app/backend
 ENV WANGP_MODE=fake DATA_DIR=/app/data
 VOLUME ["/app/data"]

@@ -20,7 +20,11 @@ from fastapi.staticfiles import StaticFiles
 from . import config, db, deepy
 from .queue_worker import request_cancel, start_worker, stop_worker
 
-FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_DIST_DIR = _REPO_ROOT / "frontend" / "dist"
+# Production: serve the built Ant Design (Vite) bundle if present;
+# otherwise fall back to the frontend/ source dir (dev via `npm run dev`).
+FRONTEND_DIR = _DIST_DIR if (_DIST_DIR / "index.html").exists() else (_REPO_ROOT / "frontend")
 
 # Model ids verified against WanGP's official docs/MODELS.md (modeltype: links,
 # checked 2026-12-28 against wangp.ai / deepbeepmeep/WanGP). The UI also allows
