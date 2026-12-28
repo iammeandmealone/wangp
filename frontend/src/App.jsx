@@ -71,6 +71,7 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false);
   const [jobFilter, setJobFilter] = useState("all");
   const [jobSort, setJobSort] = useState("new"); // new = newest first (API order), old = reversed
+  const [jobModeFilter, setJobModeFilter] = useState("all");
   const [jobSearch, setJobSearch] = useState("");
   const [galleryType, setGalleryType] = useState("all"); // all | video | image
   const [lightbox, setLightbox] = useState(null); // {job, name} open in the viewer
@@ -788,11 +789,14 @@ export default function App() {
   const singleJobs = jobs.filter((j) => !j.series_id);
   const matchesJobFilter = (j) => {
     if (jobFilter !== "all" && j.status !== jobFilter) return false;
+    if (jobModeFilter !== "all" && j.mode !== jobModeFilter) return false;
     const q = jobSearch.trim().toLowerCase();
     return !q || [j.prompt, j.model_type, j.mode, j.status].some((v) => String(v || "").toLowerCase().includes(q));
   };
   const jobCounts = jobs.reduce((acc, j) => ({ ...acc, [j.status]: (acc[j.status] || 0) + 1 }), {});
   const countLabel = (label, v) => jobCounts[v] ? `${label} (${jobCounts[v]})` : label;
+  const jobModeCounts = jobs.reduce((acc, j) => { acc[j.mode] = (acc[j.mode] || 0) + 1; return acc; }, {});
+  const modeCountLabel = (label, v) => jobModeCounts[v] ? `${label} (${jobModeCounts[v]})` : label;
 
   const sortJobs = (arr) => (jobSort === "old" ? [...arr].reverse() : arr);
   const displaySingleJobs = sortJobs(singleJobs).filter(matchesJobFilter);
@@ -1181,6 +1185,10 @@ export default function App() {
                 ]} />
                 <Input allowClear prefix={<SearchOutlined />} placeholder="Search jobs…" value={jobSearch}
                   onChange={(e) => setJobSearch(e.target.value)} style={{ width: 220 }} />
+                <Select size="small" value={jobModeFilter} onChange={setJobModeFilter} style={{ width: 175 }}
+                  aria-label="Filter by mode"
+                  options={[{ label: `All modes (${jobs.length})`, value: "all" },
+                    ...MODE_OPTIONS.map((o) => ({ label: modeCountLabel(o.label, o.value), value: o.value }))]} />
                 <Segmented size="small" value={jobSort} onChange={setJobSort} options={[
                   { label: "Newest first", value: "new" },
                   { label: "Oldest first", value: "old" },
@@ -1192,7 +1200,7 @@ export default function App() {
                 </Empty>
               ) : displaySingleJobs.length === 0 && displaySeriesGroups.length === 0 ? (
                 <Empty className="empty-state" description="No jobs match this filter or search.">
-                  <Button onClick={() => { setJobFilter("all"); setJobSearch(""); }}>Clear filter &amp; search</Button>
+                  <Button onClick={() => { setJobFilter("all"); setJobSearch(""); setJobModeFilter("all"); }}>Clear filter &amp; search</Button>
                 </Empty>
               ) : (
                 <>

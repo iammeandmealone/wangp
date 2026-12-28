@@ -312,3 +312,11 @@ def test_colab_notebook_runs_ollama_too():
     joined = "\n".join(sources)
     assert "OLLAMA_TUNNEL_URL" in joined and "11434" in joined
     assert "LLM base URL (Ollama, optional)" in joined
+
+
+def test_jobs_mode_filter():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "jobModeFilter" in app
+    assert "All modes" in app
+    assert "Filter by mode" in app
+    assert "j.mode !== jobModeFilter" in app
