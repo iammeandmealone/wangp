@@ -976,6 +976,12 @@ export default function App() {
             <span className="status-pill"><span className="status-dot warn" />Connecting…</span>
           )}
         </div>
+        <div className="console-strip" aria-hidden="true">
+          <div className="console-strip-inner">
+            <span>~/antwan$ pipeline={health?.mode || "…"} · {runningCount} running · {health?.queue?.counts?.queued || 0} queued · wangp {health ? (health.wangp_found ? "ready" : "not found") : "…"}</span>
+            <span className="console-strip-right">antwan studio<span className="console-cursor" /></span>
+          </div>
+        </div>
       </Header>
 
       <Content className="app-content"><div className="page-wrap">

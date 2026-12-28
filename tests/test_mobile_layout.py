@@ -336,3 +336,11 @@ def test_oris_attach_latest_output_button():
     assert "attachLatestOutputToChat" in app
     assert "Attach latest output" in app
     assert "from your latest job" in app
+
+
+def test_console_structure_present():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
+    assert "console-strip" in app and "~/antwan$" in app
+    assert ".console-strip" in css and ".console-cursor" in css
+    assert "ui-monospace" in css
