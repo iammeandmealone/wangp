@@ -183,3 +183,8 @@ def test_jobs_sort_toggle():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
     assert "jobSort" in app and "Newest first" in app and "Oldest first" in app
     assert "sortJobs" in app
+
+
+def test_jobs_polling_limit_and_hidden_skip():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "/api/jobs?limit=500" in app and "!document.hidden" in app

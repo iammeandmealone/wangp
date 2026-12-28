@@ -180,3 +180,12 @@ def test_gallery_download_all_zip():
         assert z.status_code == 200 and z.headers["content-type"] == "application/zip"
         names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
         assert any(n.startswith(job["id"][:8] + "/") and n.endswith(".mp4") for n in names), names
+
+
+def test_list_jobs_limit_is_clamped():
+    client = TestClient(app)
+    one = client.get("/api/jobs?limit=1").json()["jobs"]
+    assert len(one) <= 1
+    neg = client.get("/api/jobs?limit=-5")
+    assert neg.status_code == 200  # clamped to 1..500, never SQL LIMIT -1 (unbounded)
+    assert len(neg.json()["jobs"]) <= 500

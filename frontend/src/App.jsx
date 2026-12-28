@@ -150,12 +150,12 @@ export default function App() {
   }, []);
 
   const loadJobs = useCallback(async () => {
-    try { setJobs((await apiJson("/api/jobs")).jobs || []); } catch { /* keep old list */ }
+    try { setJobs((await apiJson("/api/jobs?limit=500")).jobs || []); } catch { /* keep old list */ }
   }, []);
 
   useEffect(() => {
     loadHealth(); loadModels(); loadJobs(); loadWangp(); loadCredentials(); loadTemplates();
-    const t = setInterval(loadJobs, 2000);
+    const t = setInterval(() => { if (!document.hidden) loadJobs(); }, 2000); // don't poll a background tab
     return () => clearInterval(t);
   }, [loadHealth, loadModels, loadJobs, loadWangp, loadCredentials, loadTemplates]);
 

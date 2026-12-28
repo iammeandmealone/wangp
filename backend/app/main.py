@@ -259,7 +259,7 @@ async def create_job(
 @app.get("/api/jobs")
 def list_jobs(limit: int = 100):
     # Only expose basenames for outputs/inputs in list view + a playable URL.
-    return {"jobs": [_public_job(j) for j in db.list_jobs(limit=min(limit, 500))]}
+    return {"jobs": [_public_job(j) for j in db.list_jobs(limit=max(1, min(limit, 500)))]}
 
 
 @app.get("/api/jobs/{job_id}")
