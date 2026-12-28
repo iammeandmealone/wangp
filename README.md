@@ -256,9 +256,12 @@ Frontend development: run the backend above, then `cd frontend && npm run dev`
 On phones it behaves like an app: sticky compact header, a bottom tab bar
 (Create / Jobs / Oris / Setup, ≤900px), touch-sized targets, 16px inputs (no
 iOS focus zoom), safe-area padding. (A responsive web app — no PWA/install
-machinery.) The Create form is prompting-first: the prompt label adapts to the
-mode, with dedicated slots for the i2v start/end images and the recreate
-reference video/images (assembled into `files[]` in the order WanGP expects).
+machinery.) The Create form is prompting-first: mode is a tappable segmented
+control with a one-line plain-English explainer, the prompt label adapts to
+the mode, dedicated slots exist for the i2v start/end images and the recreate
+reference video/images (assembled into `files[]` in the order WanGP expects),
+required media is checked *before* submit with a friendly message, and the
+submit button says what it will do ("Animate image", "Recreate video", …).
 
 Live mode really renders/transforms video with ffmpeg: prompt→animated mp4,
 still image→zoompan mp4, reference video→keyword-graded mp4 (neon night, B&W,

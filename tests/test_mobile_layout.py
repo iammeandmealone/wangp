@@ -22,6 +22,10 @@ def test_mobile_tabbar_and_panel_anchors():
     assert "Reference video — motion/camera guide" in app
     assert "Image prompt — describe the picture" in app
     assert "Drop reference file(s)" not in app
+    # Intuitive mode picker + pre-submit guidance
+    assert "MODE_HELP" in app and "what are we making?" in app
+    assert "missingMediaHint" in app
+    assert "Animate image" in app and "Recreate video" in app and "Create image" in app
 
     css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
     assert "@media (max-width: 900px)" in css

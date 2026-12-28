@@ -5,7 +5,7 @@ import {
   Row, Segmented, Select, Space, Tag, Typography, Upload,
 } from "antd";
 import {
-  CloudUploadOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, FolderOpenOutlined, PaperClipOutlined,
+  CloudUploadOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, FileImageOutlined, FolderOpenOutlined, PaperClipOutlined, PictureOutlined,
   AppstoreOutlined, ExperimentOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, RobotOutlined, SendOutlined,
   SettingOutlined, SyncOutlined, UnorderedListOutlined, UserOutlined, VideoCameraOutlined,
 } from "@ant-design/icons";
@@ -15,11 +15,17 @@ const { Header, Content, Footer } = Layout;
 const { Title, Text, Paragraph } = Typography;
 
 const MODE_OPTIONS = [
-  { value: "text_to_video", label: "Text → Video" },
-  { value: "image_to_video", label: "Image → Video (start frame)" },
-  { value: "video_recreate", label: "Video Recreate / Edit (reference video + prompt)" },
-  { value: "text_to_image", label: "Text → Image" },
+  { value: "text_to_video", label: "Text→Video", icon: <VideoCameraOutlined /> },
+  { value: "image_to_video", label: "Image→Video", icon: <PictureOutlined /> },
+  { value: "video_recreate", label: "Recreate", icon: <ReloadOutlined /> },
+  { value: "text_to_image", label: "Text→Image", icon: <FileImageOutlined /> },
 ];
+const MODE_HELP = {
+  text_to_video: "Type a prompt — the model imagines the video from your words.",
+  image_to_video: "Upload a start image, then describe how it should move.",
+  video_recreate: "Upload a video to copy its motion and camera, then describe the change.",
+  text_to_image: "Type a prompt — you get one still image back.",
+};
 const STATUS_COLORS = {
   queued: "default", running: "processing", succeeded: "success",
   failed: "error", cancelled: "warning",
@@ -159,6 +165,21 @@ export default function App() {
   }
 
   // ---------------- create job / validate (shared form handling) ----------------
+  // Friendly pre-submit check: required media must be attached first,
+  // so the user hears it instantly instead of getting a failed job.
+  function missingMediaHint() {
+    if (mode === "image_to_video" && !startImage)
+      return "Add a start image first — that's the first frame WanGP will animate from.";
+    if (mode === "video_recreate" && !refVideo)
+      return "Add a reference video first — its motion and camera guide the result.";
+    return null;
+  }
+
+  const submitLabel = mode === "text_to_image" ? "Create image"
+    : mode === "video_recreate" ? "Recreate video"
+    : mode === "image_to_video" ? "Animate image"
+    : "Create video";
+
   // Both actions submit the same form fields; parse + pack them in one place.
   function parseFormSettings() {
     if (!settingsText.trim()) return {};
@@ -216,6 +237,8 @@ export default function App() {
     setFormError("");
     const extra = parseFormSettings();
     if (extra === null) return;
+    const hint = missingMediaHint();
+    if (hint) { setFormError(hint); message.warning(hint); return; }
     setSubmitting(true);
     try {
       await apiJson("/api/jobs", { method: "POST", body: buildJobFormData(extra), headers: authHeaders() });
@@ -230,6 +253,8 @@ export default function App() {
     setFormError("");
     const extra = parseFormSettings();
     if (extra === null) return;
+    const hint = missingMediaHint();
+    if (hint) { setFormError(hint); message.warning(hint); return; }
     setWangpValidating(true);
     setWangpResult(null);
     try {
@@ -524,8 +549,9 @@ export default function App() {
                     placeholder="Choose a template…"
                     options={templates.map((t) => ({ value: t.name, label: `${t.name} — ${t.model_type}` }))} />
                 </Form.Item>
-                <Form.Item label="Mode">
-                  <Select value={mode} onChange={setMode} options={MODE_OPTIONS} />
+                <Form.Item label="Mode — what are we making?">
+                  <Segmented block size="large" value={mode} onChange={setMode} options={MODE_OPTIONS} />
+                  <Text type="secondary" style={{ display: "block", marginTop: 6 }}>{MODE_HELP[mode]}</Text>
                 </Form.Item>
                 <Form.Item label={
                   mode === "text_to_image" ? "Image prompt — describe the picture"
@@ -583,17 +609,17 @@ export default function App() {
                     </Form.Item>
                   </Col>
                   <Col span={12}>
-                    <Form.Item label="Resolution">
+                    <Form.Item label="Resolution" tooltip="832x480 is the balanced default. 720x1280 is vertical (Reels/Shorts). Bigger = slower + more GPU memory.">
                       <Select value={resolution} onChange={setResolution} options={[
                         "832x480", "1280x720", "720x1280", "1024x1024", "640x360",
                       ].map((v) => ({ value: v, label: v }))} />
                     </Form.Item>
                   </Col>
                   <Col span={8}>
-                    <Form.Item label="Video length (frames)"><InputNumber min={1} max={2000} value={videoLength} onChange={setVideoLength} style={{ width: "100%" }} /></Form.Item>
+                    <Form.Item label="Video length (frames)" tooltip="How many frames. ~24fps in live mode; WanGP models use their own timing (81 ≈ 5 seconds is typical)."><InputNumber min={1} max={2000} value={videoLength} onChange={setVideoLength} style={{ width: "100%" }} /></Form.Item>
                   </Col>
                   <Col span={8}>
-                    <Form.Item label="Inference steps"><InputNumber min={1} max={200} value={steps} onChange={setSteps} style={{ width: "100%" }} /></Form.Item>
+                    <Form.Item label="Inference steps" tooltip="More steps = slower but finer detail. Distilled models: 8. Standard models: 30."><InputNumber min={1} max={200} value={steps} onChange={setSteps} style={{ width: "100%" }} /></Form.Item>
                   </Col>
                   <Col span={8}>
                     <Form.Item label="Seed (-1 = random)"><InputNumber value={seed} onChange={setSeed} style={{ width: "100%" }} /></Form.Item>
@@ -612,7 +638,7 @@ export default function App() {
 
                 {formError && <Alert type="error" message={formError} showIcon style={{ marginBottom: 12 }} />}
                 <Button type="primary" htmlType="submit" block size="large" loading={submitting} icon={<SendOutlined />}>
-                  Create job
+                  {submitLabel}
                 </Button>
               </Form>
             </Card>
