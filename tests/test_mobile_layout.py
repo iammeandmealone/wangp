@@ -195,3 +195,9 @@ def test_mobile_header_compact_and_steps_titles():
     css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
     assert "header-wangp-tag" in app and ".header-wangp-tag { display: none; }" in css
     assert ".ant-steps-item-title { font-size: 11px" in css
+
+
+def test_download_buttons_use_short_labels():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert app.count('pop().toUpperCase()') >= 2  # single jobs + series shots
+    assert "download>{name}</Button>" not in app  # no more giant filename pills

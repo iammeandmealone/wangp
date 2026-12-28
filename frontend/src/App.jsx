@@ -1016,9 +1016,9 @@ export default function App() {
                               <Space wrap style={{ marginTop: 8 }}>
                                 <Button size="small" onClick={() => reuseJob(job)}>Reuse settings</Button>
 <Button size="small" onClick={() => copyJobSettings(job)}>Copy settings</Button>
-                                {(job.output_names || []).map((name) => (
-                                  <Button key={name} size="small" icon={<DownloadOutlined />}
-                                    href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name}</Button>
+                                {(job.output_names || []).map((name, i) => (
+                                  <Button key={name} size="small" icon={<DownloadOutlined />} title={name}
+                                    href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name.split(".").pop().toUpperCase()}{(job.output_names || []).length > 1 ? ` ${i + 1}` : ""}</Button>
                                 ))}
                                 {(job.output_names || []).length > 1 && (
                                   <Button size="small" icon={<DownloadOutlined />} href={`/api/jobs/${job.id}/download-all`} download>Download all (.zip)</Button>
@@ -1061,9 +1061,9 @@ export default function App() {
                   <Space wrap style={{ marginTop: 10 }}>
                     <Button size="small" onClick={() => reuseJob(job)}>Reuse settings</Button>
 <Button size="small" onClick={() => copyJobSettings(job)}>Copy settings</Button>
-                    {(job.output_names || []).map((name) => (
-                      <Button key={name} size="small" icon={<DownloadOutlined />}
-                        href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name}</Button>
+                    {(job.output_names || []).map((name, i) => (
+                      <Button key={name} size="small" icon={<DownloadOutlined />} title={name}
+                        href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name.split(".").pop().toUpperCase()}{(job.output_names || []).length > 1 ? ` ${i + 1}` : ""}</Button>
                     ))}
                     {(job.output_names || []).length > 1 && (
                       <Button size="small" icon={<DownloadOutlined />} href={`/api/jobs/${job.id}/download-all`} download>Download all (.zip)</Button>
