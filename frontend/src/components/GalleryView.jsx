@@ -28,6 +28,12 @@ export default function GalleryView({ jobs = [], onGoCreate }) {
 
   return (
     <div className="wv-section-wrap">
+      <div className="wv-toolbar">
+        <span>{items.length} {items.length === 1 ? "video" : "videos"}</span>
+        <Button icon={<DownloadOutlined />} href="/api/gallery/download-all" download="antwan-gallery.zip">
+          Download all (ZIP)
+        </Button>
+      </div>
       <Row gutter={[16, 16]}>
         {items.map((item) => (
           <Col xs={24} sm={12} lg={8} key={item.key}>
