@@ -369,3 +369,10 @@ def test_command_palette_present():
     assert '(e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k"' in app
     assert "paletteCommands" in app and "Attach latest output to chat" in app
     assert ".agent-side" in css and "position: sticky" in css
+
+
+def test_command_palette_keyboard_navigation():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "paletteIndex" in app and "paletteActive" in app
+    assert '"ArrowDown"' in app and '"ArrowUp"' in app
+    assert "navigate · Enter run" in app

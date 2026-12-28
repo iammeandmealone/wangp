@@ -82,6 +82,7 @@ export default function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
+  const [paletteIndex, setPaletteIndex] = useState(0);
   const [formError, setFormError] = useState("");
 
   // create-job form state (also used as Agent "template" defaults)
@@ -936,7 +937,8 @@ export default function App() {
     { label: "Keyboard shortcuts help", hint: "?", run: () => setShortcutsOpen(true) },
   ];
   const paletteShown = paletteCommands.filter((c) => c.label.toLowerCase().includes(paletteQuery.trim().toLowerCase()));
-  const runPalette = (cmd) => { setPaletteOpen(false); setPaletteQuery(""); cmd.run(); };
+  const paletteActive = Math.min(paletteIndex, Math.max(0, paletteShown.length - 1));
+  const runPalette = (cmd) => { setPaletteOpen(false); setPaletteQuery(""); setPaletteIndex(0); cmd.run(); };
 
   const mobileTabs = [
     { key: "create", label: "Create", icon: <PlusOutlined />, target: "create-panel" },
@@ -951,7 +953,7 @@ export default function App() {
   // "?" opens shortcut help; 1-5 switch tabs. Never hijack keys while typing.
   useEffect(() => {
     const onKey = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPaletteOpen(true); return; }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPaletteIndex(0); setPaletteOpen(true); return; }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target;
       const typing = !!t && (t.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(t.tagName || ""));
@@ -979,7 +981,7 @@ export default function App() {
             onClick={() => setPage("agent")}>
             Ask Oris
           </Button>
-          <Button className="header-ask-btn" onClick={() => setPaletteOpen(true)} title="Command palette (Ctrl/Cmd+K)">⌘K</Button>
+          <Button className="header-ask-btn" onClick={() => { setPaletteIndex(0); setPaletteOpen(true); }} title="Command palette (Ctrl/Cmd+K)">⌘K</Button>
           <Button icon={<QuestionCircleOutlined />} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"
             onClick={() => setShortcutsOpen(true)} />
           {health ? (
@@ -1849,18 +1851,25 @@ export default function App() {
       <Modal open={paletteOpen} onCancel={() => { setPaletteOpen(false); setPaletteQuery(""); }}
         title="Command palette" footer={null} destroyOnClose width={520}>
         <Input autoFocus placeholder="Type a command — e.g. gallery, attach, test bridge…"
-          value={paletteQuery} onChange={(e) => setPaletteQuery(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && paletteShown[0]) runPalette(paletteShown[0]); }} />
+          value={paletteQuery} onChange={(e) => { setPaletteQuery(e.target.value); setPaletteIndex(0); }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") { e.preventDefault(); setPaletteIndex((i) => Math.min(i + 1, Math.max(0, paletteShown.length - 1))); }
+            else if (e.key === "ArrowUp") { e.preventDefault(); setPaletteIndex((i) => Math.max(0, i - 1)); }
+            else if (e.key === "Enter" && paletteShown[paletteActive]) runPalette(paletteShown[paletteActive]);
+          }} />
         <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 2, maxHeight: 360, overflowY: "auto" }}>
-          {paletteShown.map((c) => (
+          {paletteShown.map((c, i) => (
             <Button key={c.label} type="text"
-              style={{ display: "flex", justifyContent: "space-between", alignItems: "center", textAlign: "left" }}
+              style={{ display: "flex", justifyContent: "space-between", alignItems: "center", textAlign: "left",
+                       background: i === paletteActive ? "#f0f0ea" : undefined }}
+              onMouseEnter={() => setPaletteIndex(i)}
               onClick={() => runPalette(c)}>
               <span>{c.label}</span><Text type="secondary">{c.hint}</Text>
             </Button>
           ))}
           {paletteShown.length === 0 && <Text type="secondary" style={{ padding: 8 }}>No matching commands.</Text>}
         </div>
+        <Text type="secondary" style={{ display: "block", marginTop: 8, fontSize: 12.5 }}>↑↓ navigate · Enter run · Esc close</Text>
       </Modal>
 
       <Modal open={shortcutsOpen} onCancel={() => setShortcutsOpen(false)}
