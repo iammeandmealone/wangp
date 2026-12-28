@@ -592,6 +592,9 @@ export default function App() {
     const q = jobSearch.trim().toLowerCase();
     return !q || [j.prompt, j.model_type, j.mode, j.status].some((v) => String(v || "").toLowerCase().includes(q));
   };
+  const jobCounts = jobs.reduce((acc, j) => ({ ...acc, [j.status]: (acc[j.status] || 0) + 1 }), {});
+  const countLabel = (label, v) => jobCounts[v] ? `${label} (${jobCounts[v]})` : label;
+
   const displaySingleJobs = singleJobs.filter(matchesJobFilter);
   const displaySeriesGroups = seriesGroups.map((shots) => shots.filter(matchesJobFilter)).filter((shots) => shots.length > 0);
   const galleryItems = jobs.flatMap((j) => (j.output_names || [])
@@ -887,11 +890,12 @@ export default function App() {
               <Text className="card-sub">One job runs at a time — progress updates automatically.</Text>
               <Space wrap className="jobs-toolbar">
                 <Segmented value={jobFilter} onChange={setJobFilter} options={[
-                  { label: "All", value: "all" },
-                  { label: "Queued", value: "queued" },
-                  { label: "Running", value: "running" },
-                  { label: "Succeeded", value: "succeeded" },
-                  { label: "Failed", value: "failed" },
+                  { label: `All (${jobs.length})`, value: "all" },
+                  { label: countLabel("Queued", "queued"), value: "queued" },
+                  { label: countLabel("Running", "running"), value: "running" },
+                  { label: countLabel("Succeeded", "succeeded"), value: "succeeded" },
+                  { label: countLabel("Failed", "failed"), value: "failed" },
+                  { label: countLabel("Cancelled", "cancelled"), value: "cancelled" },
                 ]} />
                 <Input allowClear prefix={<SearchOutlined />} placeholder="Search jobs…" value={jobSearch}
                   onChange={(e) => setJobSearch(e.target.value)} style={{ width: 220 }} />
@@ -916,7 +920,7 @@ export default function App() {
                             <Card className="job-card" size="small" title={<Space><Tag>Shot {job.shot_index + 1}</Tag><Tag color={STATUS_COLORS[job.status]}>{job.status}</Tag></Space>}>
                               <Paragraph className="prompt-text" ellipsis={{ rows: 2 }} style={{ marginBottom: 4 }}>{job.prompt}</Paragraph>
                               {["running", "queued"].includes(job.status) && <Progress percent={job.progress} status="active" />}
-                              {job.error && <Alert type="error" message={job.error} showIcon />}
+                              {job.error && <Alert type="error" showIcon message={<span className="job-error" title={job.error}>{job.error}</span>} />}
                               {jobMedia(job)}
                               <Space wrap style={{ marginTop: 8 }}>
                                 <Button size="small" onClick={() => reuseJob(job)}>Reuse settings</Button>
@@ -924,6 +928,20 @@ export default function App() {
                                   <Button key={name} size="small" icon={<DownloadOutlined />}
                                     href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name}</Button>
                                 ))}
+                                {(job.output_names || []).length > 1 && (
+                                  <Button size="small" icon={<DownloadOutlined />} href={`/api/jobs/${job.id}/download-all`} download>Download all (.zip)</Button>
+                                )}
+                                {["running", "queued"].includes(job.status) && (
+                                  <Button size="small" danger onClick={() => jobAction(job, "cancel")}>Cancel</Button>
+                                )}
+                                {["failed", "cancelled", "succeeded"].includes(job.status) && (
+                                  <Button size="small" onClick={() => jobAction(job, "retry")}>Retry</Button>
+                                )}
+                                {job.status !== "running" && job.status !== "queued" && (
+                                  <Popconfirm title="Delete this shot and its files?" onConfirm={() => jobAction(job, "delete")}>
+                                    <Button size="small" danger icon={<DeleteOutlined />}>Delete</Button>
+                                  </Popconfirm>
+                                )}
                               </Space>
                             </Card>
                           </Col>
@@ -940,7 +958,7 @@ export default function App() {
                     { key: "stage", label: "Stage", children: `${job.stage || ""} · ${new Date(job.created_at).toLocaleString()}${job.status === "running" ? ` · ${formatElapsed(job.created_at)} elapsed` : ""}${job.status === "queued" && queuePos[job.id] ? ` · position ${queuePos[job.id]} in queue` : ""}${job.input_names?.length ? ` · input: ${job.input_names.join(", ")}` : ""}` },
                   ]} />
                   {["running", "queued"].includes(job.status) && <Progress percent={job.progress} status="active" style={{ marginTop: 8 }} />}
-                  {job.error && <Alert type="error" message={job.error} showIcon style={{ marginTop: 8 }} />}
+                  {job.error && <Alert type="error" showIcon style={{ marginTop: 8 }} message={<span className="job-error" title={job.error}>{job.error}</span>} />}
                   {(job.output_names || []).map((name) => {
                     const url = `/api/jobs/${job.id}/files/${encodeURIComponent(name)}`;
                     if (/\.(mp4|webm|mov)$/i.test(name)) return <video key={name} className="job-media" controls preload="metadata" src={url} />;

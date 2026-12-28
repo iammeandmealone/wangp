@@ -123,3 +123,11 @@ def test_create_panel_seed_seconds_and_json_feedback():
     assert 'aria-label="Random seed"' in app
     assert "at 24fps (live timing)" in app
     assert "settingsJsonState" in app and "Valid JSON — merged over the fields above." in app
+
+
+def test_jobs_filter_counts_cancelled_and_shot_actions():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
+    assert "jobCounts" in app and 'countLabel("Cancelled", "cancelled")' in app
+    assert app.count('jobAction(job, "cancel")') >= 2  # single jobs + series shots
+    assert ".job-error" in css and "-webkit-line-clamp: 4" in css

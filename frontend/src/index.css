@@ -342,3 +342,8 @@ body .ant-segmented-item-selected {
     text-shadow: 0 0 12px rgba(99, 102, 241, 0.8);
   }
 }
+
+.job-error {
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical;
+  overflow: hidden; word-break: break-word; font-size: 12.5px;
+}
