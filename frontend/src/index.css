@@ -362,3 +362,13 @@ body .ant-segmented-item-selected {
   aspect-ratio: auto; height: auto; max-height: 440px;
   object-fit: contain; background: #000; width: 100%;
 }
+
+.drop-overlay {
+  position: fixed; inset: 0; z-index: 1500; display: grid; place-items: center;
+  background: rgba(11, 14, 19, 0.72); backdrop-filter: blur(3px); pointer-events: none;
+}
+.drop-overlay-box {
+  border: 2px dashed #6366f1; border-radius: 18px; padding: 36px 48px;
+  font-size: 20px; font-weight: 700; text-align: center; color: #e8ebf3;
+  background: rgba(99, 102, 241, 0.12);
+}

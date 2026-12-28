@@ -103,6 +103,7 @@ export default function App() {
   const [agentProfile, setAgentProfile] = useState("general"); // Oris agent bundle (general/media/creator)
   const [liveTurn, setLiveTurn] = useState(null); // streamed reply in flight: {thoughts, steps, reply}
   const streamAbortRef = useRef(null); // Stop button aborts the in-flight stream
+  const [dragOver, setDragOver] = useState(false); // media drag overlay on Create
   const [agentError, setAgentError] = useState("");
 
   // Simple UI: Single video vs Series (multi-shot) — Agent panel switch
@@ -450,22 +451,52 @@ export default function App() {
   useEffect(() => { loadMessages(sessionId); }, [sessionId, loadMessages]);
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [agentMessages]);
 
-  // Paste media straight into the right Create slot (image -> start/reference, video -> reference guide)
+  // Paste or drop media straight into the right Create slot (image -> start/reference, video -> reference guide)
+  function placeMediaFiles(files, verb) {
+    const imgs = files.filter((f) => f.type.startsWith("image/"));
+    const vids = files.filter((f) => f.type.startsWith("video/"));
+    const placed = [];
+    if (imgs.length && mode === "video_recreate") { setRefImages((p) => [...p, ...imgs]); placed.push(`${imgs.length} reference image(s)`); }
+    else if (imgs.length) { setStartImage(imgs[0]); placed.push("start image"); }
+    if (vids.length && mode === "video_recreate") { setRefVideo(vids[0]); placed.push("reference video"); }
+    if (placed.length) message.success(`${verb} into Create: ${placed.join(" + ")}`);
+    return placed.length > 0;
+  }
+
   useEffect(() => {
     const onPaste = (e) => {
       if (page !== "create") return;
       const files = [...(e.clipboardData?.files || [])];
-      if (!files.length) return;
-      const imgs = files.filter((f) => f.type.startsWith("image/"));
-      const vids = files.filter((f) => f.type.startsWith("video/"));
-      const placed = [];
-      if (imgs.length && mode === "video_recreate") { setRefImages((p) => [...p, ...imgs]); placed.push(`${imgs.length} reference image(s)`); }
-      else if (imgs.length) { setStartImage(imgs[0]); placed.push("start image"); }
-      if (vids.length && mode === "video_recreate") { setRefVideo(vids[0]); placed.push("reference video"); }
-      if (placed.length) { e.preventDefault(); message.success(`Pasted into Create: ${placed.join(" + ")}`); }
+      if (files.length && placeMediaFiles(files, "Pasted")) e.preventDefault();
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
+  }, [page, mode]);
+
+  useEffect(() => {
+    if (page !== "create") return undefined;
+    let counter = 0;
+    const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+    const onDragEnter = (e) => { if (hasFiles(e)) { counter++; setDragOver(true); } };
+    const onDragLeave = () => { counter--; if (counter <= 0) { counter = 0; setDragOver(false); } };
+    const onDragOver = (e) => { if (hasFiles(e)) e.preventDefault(); };
+    const onDrop = (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      counter = 0; setDragOver(false);
+      placeMediaFiles([...(e.dataTransfer.files || [])], "Dropped");
+    };
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("drop", onDrop);
+      setDragOver(false);
+    };
   }, [page, mode]);
 
   async function newSession() {
@@ -1487,6 +1518,11 @@ export default function App() {
       </Footer>
 
       {/* Mobile-app bottom tab bar (<=900px only, see index.css) */}
+      {dragOver && page === "create" && (
+        <div className="drop-overlay">
+          <div className="drop-overlay-box">Drop media to attach<br /><Text type="secondary">image / video → matching slot</Text></div>
+        </div>
+      )}
       <div className="mobile-tab-spacer" />
       <nav className="mobile-tabbar" aria-label="App sections">
         {mobileTabs.map((tab) => (

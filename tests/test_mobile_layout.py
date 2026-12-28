@@ -158,7 +158,7 @@ def test_setup_hints_match_state():
 
 def test_create_paste_attach_and_cmd_enter():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
-    assert "Pasted into Create" in app and 'addEventListener("paste"' in app
+    assert '"Pasted"' in app and "into Create" in app and 'addEventListener("paste"' in app
     assert "requestSubmit" in app and "Ctrl/Cmd + Enter" in app
 
 
@@ -220,3 +220,11 @@ def test_demo_mode_points_to_colab_setup():
 def test_create_warns_when_colab_url_missing():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
     assert "Colab mode is on, but no bridge URL is saved" in app
+
+
+def test_create_drag_and_drop_attach():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
+    assert "placeMediaFiles" in app and '"Dropped"' in app
+    assert "Drop media to attach" in app and ".drop-overlay" in css
+    assert 'addEventListener("drop"' in app
