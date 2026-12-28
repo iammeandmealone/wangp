@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import queue
 import re
 import shutil
 import subprocess
@@ -162,7 +163,7 @@ def wangp_checkout_info() -> dict:
         "counts": {name: _entry_count(root / name)
                    for name in ("models", "defaults", "profiles", "docs", "shared")},
         "note": ("Downloaded WanGP checkout used by cli/api modes and dry-run validation. "
-                 "Full AI generation still needs a GPU + model weights; live mode is CPU ffmpeg."),
+                 "AI generation needs a GPU + model weights here, or the Colab bridge."),
     }
 
 
@@ -257,14 +258,45 @@ class CliPipeline:
         )
         started = time.monotonic()
         assert proc.stdout is not None
+        # Read stdout on a thread: a plain `for line in proc.stdout` blocks
+        # forever on a silent/hung WanGP, so cancel/timeout checks placed in
+        # the loop would never run. With a queue we poll timeouts/cancel
+        # every 0.2s regardless of output, and keep a tail for error reports.
+        line_q: queue.Queue = queue.Queue()
+
+        def _reader() -> None:
+            try:
+                for _line in proc.stdout:
+                    line_q.put(_line)
+            finally:
+                line_q.put(None)  # EOF sentinel
+
+        threading.Thread(target=_reader, daemon=True, name="wangp-cli-reader").start()
+        tail: deque[str] = deque(maxlen=30)
+
+        def _tail_text() -> str:
+            return "\n".join(tail)[-800:].strip()
+
         try:
-            for line in proc.stdout:
+            while True:
                 if is_cancelled():
                     proc.terminate()
                     raise Cancelled()
                 if config.WANGP_TIMEOUT_SECONDS and time.monotonic() - started > config.WANGP_TIMEOUT_SECONDS:
                     proc.kill()
-                    raise PipelineError(f"WanGP CLI timed out after {config.WANGP_TIMEOUT_SECONDS}s")
+                    try:
+                        proc.wait(timeout=5)
+                    except Exception:
+                        pass
+                    detail = f"\nLast WanGP output:\n{_tail_text()}" if tail else ""
+                    raise PipelineError(f"WanGP CLI timed out after {config.WANGP_TIMEOUT_SECONDS}s{detail}")
+                try:
+                    line = line_q.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if line is None:
+                    break
+                tail.append(line.rstrip())
                 m = PROGRESS_RE.search(line)
                 if m and int(m.group(2)) > 0:
                     pct = max(3, min(97, int(int(m.group(1)) / int(m.group(2)) * 100)))
@@ -279,7 +311,8 @@ class CliPipeline:
                 proc.kill()
             raise
         if code != 0:
-            raise PipelineError(f"WanGP CLI exited with code {code} (see server logs)")
+            detail = f"\nLast WanGP output:\n{_tail_text()}" if tail else ""
+            raise PipelineError(f"WanGP CLI exited with code {code}{detail}")
 
         outputs = [p for p in sorted(output_dir.glob("*"))
                    if p.is_file() and p.resolve() not in before and p.suffix.lower() in VIDEO_EXTS]
@@ -303,70 +336,112 @@ class ApiPipeline:
             raise PipelineError(f"WanGP not found at {root}. Set WANGP_ROOT=/path/to/WanGP checkout")
         if root not in sys.path:
             sys.path.insert(0, root)
-
-        from shared.api import init  # WanGP's documented API entrypoint
+        try:
+            from shared.api import init  # WanGP's documented API entrypoint (docs/API.md)
+        except Exception as e:
+            raise PipelineError(f"WanGP API unavailable (shared.api import failed): {e}") from e
 
         settings = build_settings(job, input_paths)
+        last_pct = [0]
 
-        pipeline = self
+        def _report(pct, stage):
+            # Monotonic: on_status (10%) must not drag a later progress back.
+            pct = max(last_pct[0], max(3, min(97, int(pct))))
+            last_pct[0] = pct
+            progress_cb(pct, str(stage)[:160])
 
         class Callbacks:
             def on_status(self, status):
                 if status:
-                    progress_cb(10, str(status).strip()[:160])
+                    _report(10, str(status).strip())
 
             def on_progress(self, update):
-                pct = getattr(update, "progress", 0) or 0
-                stage = getattr(update, "status", "") or "Generating"
-                progress_cb(max(3, min(97, int(pct))), str(stage)[:160])
+                # ProgressUpdate(progress, phase, status, current_step, total_steps)
+                stage = getattr(update, "status", "") or getattr(update, "phase", "") or "Generating"
+                cur, total = getattr(update, "current_step", None), getattr(update, "total_steps", None)
+                if cur is not None and total:
+                    stage = f"[{cur}/{total}] {stage}"
+                _report(getattr(update, "progress", 0) or 0, stage)
 
-            def on_stream(self, line):  # console capture, if used
-                m = PROGRESS_RE.search(line or "")
+            def on_stream(self, line):
+                # Real payload is StreamMessage(stream, text) — accept str too.
+                text = str(getattr(line, "text", line) or "")
+                m = PROGRESS_RE.search(text)
                 if m and int(m.group(2)) > 0:
-                    progress_cb(max(3, min(97, int(int(m.group(1)) / int(m.group(2)) * 100))), line.strip()[:160])
+                    _report(int(int(m.group(1)) / int(m.group(2)) * 100), text.strip())
+                elif text.strip():
+                    _report(5, text.strip())
 
-        session = init(root=Path(root), output_dir=output_dir, callbacks=Callbacks(),
-                       cli_args=config.WANGP_CLI_ARGS or None, console_output=False)
+        try:
+            session = init(root=Path(root), output_dir=output_dir, callbacks=Callbacks(),
+                           cli_args=list(config.WANGP_CLI_ARGS or []), console_output=False)
+        except Exception as e:
+            raise PipelineError(f"WanGP API session init failed: {e}") from e
         # Fill model defaults so required keys for this model_type exist.
         try:
             defaults = session.get_default_settings(settings.get("model_type", "")) or {}
-            merged = {**defaults, **settings}
-            settings = merged
+            settings = {**defaults, **settings}
         except Exception:
             pass  # defaults are best-effort; our explicit fields still apply
 
         if is_cancelled():
             raise Cancelled()
         session_job = session.submit_task(settings, callbacks=Callbacks())
-        # Poll our cancel flag -> session_job.cancel()
-        def watcher():
-            while not getattr(session_job, "done", True):
-                if is_cancelled():
-                    try:
-                        session_job.cancel()
-                    except Exception:
-                        pass
-                    return
-                time.sleep(0.5)
-        t = threading.Thread(target=watcher, daemon=True)
-        t.start()
 
-        result = session_job.result()
-        if is_cancelled():
+        # Poll result(timeout=...) in slices so cancel/timeout stay responsive
+        # even if the WanGP task hangs (a bare result() would block forever).
+        started = time.monotonic()
+        timeout = float(config.WANGP_TIMEOUT_SECONDS or 0)
+        result = None
+        while result is None:
+            if is_cancelled():
+                try:
+                    session_job.cancel()
+                except Exception:
+                    pass
+                try:
+                    session_job.result(timeout=5)  # brief wind-down grace
+                except Exception:
+                    pass
+                raise Cancelled()
+            if timeout and time.monotonic() - started > timeout:
+                try:
+                    session_job.cancel()
+                except Exception:
+                    pass
+                raise PipelineError(f"WanGP API job timed out after {int(timeout)}s")
+            try:
+                result = session_job.result(timeout=0.5)
+            except TimeoutError:
+                continue
+            except TypeError:
+                # Alternate SessionJob without a timeout kwarg: poll `done`.
+                if getattr(session_job, "done", False):
+                    result = session_job.result()
+                else:
+                    time.sleep(0.5)
+
+        if is_cancelled() or getattr(result, "cancelled", False):
             raise Cancelled()
         if not getattr(result, "success", False):
-            raise PipelineError("WanGP API task failed (check WanGP logs)")
+            # GenerationResult.errors: GenerationError(message, stage) — surface them.
+            errors = [str(getattr(e, "message", e) or e).strip()
+                      for e in (getattr(result, "errors", []) or [])]
+            detail = "; ".join(e for e in errors if e)[:800]
+            raise PipelineError(f"WanGP API task failed: {detail}" if detail
+                                else "WanGP API task failed (no error details from WanGP)")
         outputs = [Path(p) for p in (getattr(result, "generated_files", []) or []) if Path(p).exists()]
+        if not outputs:  # fall back to artifact paths
+            outputs = [Path(a.path) for a in (getattr(result, "artifacts", ()) or [])
+                       if getattr(a, "path", None) and Path(a.path).exists()]
         if not outputs:
-            raise PipelineError("WanGP API finished but returned no generated_files")
+            raise PipelineError("WanGP API finished but returned no generated files")
         progress_cb(100, "Done")
         return outputs
-
 
 # --------------------------------------------------------------------------- #
 # Live pipeline: REAL cpu video processing with ffmpeg (no GPU).
 # - text_to_video : procedurally renders an animated mp4 from the prompt
-# - text_to_image : renders a real PNG from the prompt
 # - image_to_video: animates a still image (zoompan + fades) into mp4
 # - video_recreate: really transforms the reference video with ffmpeg filters
 #   chosen from prompt keywords into a NEW mp4 (audio kept when present)
@@ -440,6 +515,8 @@ class LivePipeline:
         proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE if stdin_writer else subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)  # binary: stdin may be raw frames
+        started = time.monotonic()
+        timeout = float(config.WANGP_TIMEOUT_SECONDS or 0)  # same bound as cli/colab/api
         tail: deque[str] = deque(maxlen=25)
         state = {"duration": None, "pct": 5}
 
@@ -464,6 +541,19 @@ class LivePipeline:
                     state["pct"] = min(pct, 97)
                     progress_cb(state["pct"], "Processing (ffmpeg)…")
 
+        def _tail_text() -> str:
+            return " | ".join(list(tail)[-6:])[:800]
+
+        def _kill_and_reap() -> None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+
         th = threading.Thread(target=reader, daemon=True)
         th.start()
         try:
@@ -474,15 +564,29 @@ class LivePipeline:
                 if is_cancelled():
                     proc.terminate()
                     raise Cancelled()
+                if timeout and time.monotonic() - started > timeout:
+                    _kill_and_reap()
+                    raise PipelineError(f"ffmpeg timed out after {int(timeout)}s: {_tail_text()}")
                 time.sleep(0.15)
         except Cancelled:
+            # Close stdin FIRST: with the pipe open a rawvideo ffmpeg waits
+            # forever for more frames, so terminate+wait would stall 10s.
             try:
+                if proc.stdin:
+                    proc.stdin.close()
+            except Exception:
+                pass
+            try:
+                proc.terminate()
                 proc.wait(timeout=10)
             except Exception:
                 proc.kill()
             raise
+        except TimeoutError:
+            _kill_and_reap()
+            raise PipelineError(f"ffmpeg timed out after {int(timeout)}s: {_tail_text()}")
         except BrokenPipeError:
-            pass
+            pass  # ffmpeg died while we were writing; exit code reported below
         finally:
             try:
                 if proc.stdin:
@@ -490,8 +594,13 @@ class LivePipeline:
             except Exception:
                 pass
         th.join(timeout=5)
+        if proc.poll() is None:  # broken-pipe path never polled: reap to get the real code
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                _kill_and_reap()
         if proc.returncode != 0:
-            raise PipelineError(f"ffmpeg failed (exit {proc.returncode}): {' | '.join(list(tail)[-3:])[:600]}")
+            raise PipelineError(f"ffmpeg failed (exit {proc.returncode}): {_tail_text()}")
         return proc.returncode
 
     # -- frame rendering (text->video / text->image) -------------------------
@@ -542,20 +651,19 @@ class LivePipeline:
                "-r", str(self.FPS), "-i", "-", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                "-preset", "veryfast", "-crf", "20", str(dest)]
 
+        write_started = time.monotonic()
+        write_timeout = float(config.WANGP_TIMEOUT_SECONDS or 0)
+
         def writer(stdin):
             for i in range(frames):
                 if is_cancelled():
                     raise Cancelled()
+                if write_timeout and time.monotonic() - write_started > write_timeout:
+                    raise TimeoutError()  # converted to PipelineError by _run_ffmpeg
                 frame = self._render_frame(job.get("prompt", ""), seed_value, i / self.FPS, w, h)
                 stdin.write(frame.tobytes())
                 progress_cb(min(90, 8 + int(i / frames * 80)), f"Rendering frame {i + 1}/{frames}…")
         self._run_ffmpeg(cmd, progress_cb, is_cancelled, stdin_writer=writer, frames_total=frames)
-
-    def _text_to_image(self, job, dest):
-        w, h = _even_size(job.get("resolution", "832x480"), cap=1024)
-        seed_value = self._seed_colors(job.get("prompt", ""), int(job.get("seed") if job.get("seed") is not None else -1))
-        img = self._render_frame(job.get("prompt", ""), seed_value, 1.2, w, h)
-        img.save(dest)
 
     # -- main ------------------------------------------------------------------
     def run(self, job, input_paths, output_dir: Path, progress_cb, is_cancelled):
@@ -563,15 +671,6 @@ class LivePipeline:
         mode = job.get("mode", "text_to_video")
         stamp = job["id"][:8]
         progress_cb(4, "Live pipeline: starting ffmpeg…")
-
-        if mode == "text_to_image":
-            dest = output_dir / f"generated_live_{stamp}.png"
-            progress_cb(30, "Rendering image (live)…")
-            if is_cancelled():
-                raise Cancelled()
-            self._text_to_image(job, dest)
-            progress_cb(100, "Done (live pipeline)")
-            return [dest]
 
         if mode == "image_to_video":
             images = [p for p in input_paths if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}]
@@ -693,6 +792,7 @@ class ColabPipeline:
 
         started = time.monotonic()
         last_pct = -1
+        poll_failures = 0
         while True:
             if is_cancelled():
                 try:
@@ -706,7 +806,22 @@ class ColabPipeline:
                 except Exception:
                     pass
                 raise PipelineError(f"Colab GPU job timed out after {config.WANGP_TIMEOUT_SECONDS}s")
-            st = self._json("GET", f"/bridge/jobs/{bridge_id}")
+            try:
+                st = self._json("GET", f"/bridge/jobs/{bridge_id}")
+                poll_failures = 0
+            except PipelineError as e:
+                # A tunnel blip shouldn't kill a GPU job still running remotely:
+                # tolerate consecutive failures (~12s at the default 2s poll),
+                # then fail with the bridge job id for diagnosis.
+                poll_failures += 1
+                if poll_failures >= 6:
+                    raise PipelineError(
+                        f"Lost connection to the Colab bridge after {poll_failures} retries "
+                        f"(bridge job {bridge_id}): {e}")
+                progress_cb(max(3, min(97, last_pct if last_pct >= 3 else 3)),
+                            f"Bridge connection lost — retrying ({poll_failures}/6)…")
+                time.sleep(max(0.05, float(config.WANGP_COLAB_POLL_SECONDS or 2)))
+                continue
             status = str(st.get("status") or "")
             pct = st.get("progress")
             pct = int(pct) if isinstance(pct, (int, float)) else 0
@@ -742,11 +857,13 @@ class ColabPipeline:
         return outputs
 
 
+# NOTE: "live" (CPU ffmpeg) remains registered ONLY as an automated-test fixture;
+# it is not a product mode — not the default, not in the UI, not accepted by credentials.
 _PIPELINES = {"live": LivePipeline, "cli": CliPipeline, "api": ApiPipeline, "colab": ColabPipeline}
 
 
 def get_pipeline():
     cls = _PIPELINES.get(config.WANGP_MODE)
     if cls is None:
-        raise PipelineError(f"Unknown WANGP_MODE={config.WANGP_MODE!r} (use live|cli|api|colab)")
+        raise PipelineError(f"Unknown WANGP_MODE={config.WANGP_MODE!r} (use cli|api|colab)")
     return cls()

@@ -26,15 +26,11 @@ DEFAULT_MODELS = [
     {"model_type": "ltx2_25_22B_distilled", "name": "LTX 2.5 Distilled 22B — fast 8-step, video+sound", "mode": "text_to_video"},
     {"model_type": "minimax_h3_fl2va_pruned", "name": "MiniMax H3 FL2VA Pruned — text/start/end frame, native stereo audio", "mode": "text_to_video"},
     {"model_type": "k6_lite_distill", "name": "Kandinsky 6 Lite Distilled 3B — small, text or start image, 5s/832x480 start", "mode": "text_to_video"},
-    # --- Image models (official docs/MODELS.md general image generation) ---
-    {"model_type": "krea2_turbo", "name": "Krea 2 Turbo — fast image generation", "mode": "text_to_image"},
-    {"model_type": "z_image", "name": "Z-Image Turbo — image generation", "mode": "text_to_image"},
-    {"model_type": "flux2_klein_4b", "name": "Flux 2 Klein 4B — small image model", "mode": "text_to_image"},
 ]
 
 
 # Mode keys in DEFAULT_MODELS entries use agent/launcher mode names:
-# text_to_video | image_to_video | video_recreate | text_to_image
+# text_to_video | image_to_video | video_recreate  (video-only: no image-generation models)
 
 MODEL_ALIASES = [
     # (spoken/typed alias fragments, model_type) — first match wins, order matters
@@ -52,7 +48,6 @@ MODEL_ALIASES = [
     (("wan ti2v", "ti2v"), "ti2v_2_2"),
     (("wan i2v", "i2v"), "i2v_2_2"),
     (("wan t2v", "wan 2.2 t2v", "wan"), "t2v_2_2"),
-    (("krea",), "krea2_turbo"),
 ]
 
 
@@ -79,9 +74,6 @@ NAMED_TEMPLATES = [
     {"name": "Wan Text-to-Video", "mode": "text_to_video", "model_type": "t2v_2_2",
      "defaults": {"resolution": "832x480", "video_length": 81, "num_inference_steps": 30, "seed": -1},
      "aliases": ["wan t2v", "wan text"]},
-    {"name": "Image Generator", "mode": "text_to_image", "model_type": "krea2_turbo",
-     "defaults": {"resolution": "832x480", "video_length": 81, "num_inference_steps": 8, "seed": -1},
-     "aliases": ["image generator", "krea"]},
 ]
 
 

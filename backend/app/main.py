@@ -5,17 +5,20 @@ Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000   (from backend/)
 from __future__ import annotations
 
 import asyncio
+import threading
+import io
 import json
 import mimetypes
 import re
 import shutil
 import uuid
+import zipfile
 from pathlib import Path
 
 from contextlib import asynccontextmanager
 
 from fastapi import Body, FastAPI, File, Form, Header, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import config, credentials, db, oris
@@ -27,7 +30,7 @@ antwan = oris  # compat alias (app name; app.antwan/app.agent/app.deepy shims to
 agent = oris  # compat alias
 from .models_catalog import DEFAULT_MODELS
 from .pipeline import PipelineError, validate_settings_with_wangp, wangp_checkout_info
-from .queue_worker import request_cancel, start_worker, stop_worker
+from .queue_worker import request_cancel, start_worker, stop_worker, worker_alive
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DIST_DIR = _REPO_ROOT / "frontend" / "dist"
@@ -55,7 +58,7 @@ def _check_key(x_api_key: str | None) -> None:
 
 
 # --- shared job-form handling (create job + WanGP dry-run validate) -------- #
-JOB_MODES = {"text_to_video", "image_to_video", "video_recreate", "text_to_image"}
+JOB_MODES = {"text_to_video", "image_to_video", "video_recreate"}  # video-only product
 _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
 _VIDEO_SUFFIXES = (".mp4", ".mov", ".webm", ".mkv", ".avi")
 
@@ -108,7 +111,8 @@ def _require_mode_files(mode: str, saved: list[Path]) -> None:
 
 
 @app.get("/api/health")
-def health():
+def health(x_instance_id: str | None = Header(default="default")):
+    clean_instance = "".join(ch for ch in (x_instance_id or "default") if ch.isalnum() or ch in "_-") or "default"
     oris_info = {
         "name": oris.AGENT_NAME,
         "reference": "built with official Deepy (docs/DEEPY.md) as reference — our own implementation",
@@ -119,10 +123,12 @@ def health():
     }
     return {
         "ok": True,
+        "instance_id": clean_instance,
         "mode": config.WANGP_MODE,
         "wangp_root": str(config.WANGP_ROOT),
         "wangp_found": (config.WANGP_ROOT / "wgp.py").exists(),
         "auth_required": bool(config.API_KEY),
+        "queue": {"worker_alive": worker_alive(), "counts": db.status_counts()},
         "app": {"name": "Antwan", "model": "Oris"},
         "model": oris_info,
         "oris": oris_info,
@@ -256,7 +262,7 @@ async def create_job(
 @app.get("/api/jobs")
 def list_jobs(limit: int = 100):
     # Only expose basenames for outputs/inputs in list view + a playable URL.
-    return {"jobs": [_public_job(j) for j in db.list_jobs(limit=min(limit, 500))]}
+    return {"jobs": [_public_job(j) for j in db.list_jobs(limit=max(1, min(limit, 500)))]}
 
 
 @app.get("/api/jobs/{job_id}")
@@ -323,13 +329,99 @@ def delete_job(job_id: str, x_api_key: str | None = Header(default=None)):
 @app.get("/api/jobs/{job_id}/files/{filename}")
 def serve_file(job_id: str, filename: str):
     """Serve an input/output file (range requests handled by FileResponse)."""
+    # job_id comes straight from the URL: without a format check, ".." would
+    # resolve the base dirs onto DATA_DIR itself (credentials.json lives there).
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", job_id):
+        raise HTTPException(404, "file not found")
     name = Path(filename).name  # strips any ../ traversal
     for base in (db.job_output_dir(job_id), db.job_dir(job_id)):
-        candidate = base / name
-        if candidate.is_file():
+        candidate = (base / name).resolve()
+        if candidate.is_file() and candidate.parent == base.resolve():
             media = mimetypes.guess_type(name)[0] or "application/octet-stream"
             return FileResponse(candidate, media_type=media, filename=name)
     raise HTTPException(404, "file not found")
+
+
+@app.get("/api/gallery/download-all")
+def download_gallery_all():
+    """Download every job output in the gallery as one ZIP (job-prefixed arcnames)."""
+    entries = []
+    for job in db.list_jobs(1000):
+        for raw in job.get("outputs") or []:
+            fp = Path(raw)
+            if fp.is_file():
+                entries.append((fp, f"{job['id'][:8]}/{fp.name}"))
+    if not entries:
+        raise HTTPException(404, "no outputs yet")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for fp, arcname in entries:
+            zf.write(fp, arcname=arcname)
+    buf.seek(0)
+    return StreamingResponse(
+        buf, media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="antwan-gallery.zip"'})
+
+
+@app.post("/api/gallery/download-selected")
+def download_gallery_selected(payload: dict = Body(...)):
+    """ZIP only the requested existing job outputs (validated server-side)."""
+    items = payload.get("items") if isinstance(payload, dict) else None
+    if not isinstance(items, list) or not items:
+        raise HTTPException(400, "items must be a non-empty list")
+    if len(items) > 200:
+        raise HTTPException(400, "too many items (max 200)")
+    entries = []
+    seen = set()
+    for item in items:
+        if not isinstance(item, dict):
+            raise HTTPException(400, "each item needs job_id and name")
+        job_id = str(item.get("job_id") or "")
+        name = Path(str(item.get("name") or "")).name
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", job_id) or not name:
+            raise HTTPException(400, "each item needs a valid job_id and name")
+        if (job_id, name) in seen:
+            continue
+        seen.add((job_id, name))
+        job = db.get_job(job_id)
+        if not job:
+            continue
+        outputs = {Path(raw).name: Path(raw) for raw in (job.get("outputs") or [])}
+        fp = outputs.get(name)
+        if fp is not None and fp.is_file():
+            entries.append((fp, f"{job_id[:8]}/{name}"))
+    if not entries:
+        raise HTTPException(404, "no selected outputs found")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for fp, arcname in entries:
+            zf.write(fp, arcname=arcname)
+    buf.seek(0)
+    return StreamingResponse(
+        buf, media_type="application/zip",
+        headers={
+            "Content-Disposition": 'attachment; filename="antwan-gallery-selected.zip"',
+            "X-Selected-Count": str(len(entries)),
+        })
+
+@app.get("/api/jobs/{job_id}/download-all")
+def download_all(job_id: str):
+    """Download every output file of a job as one ZIP."""
+    job = db.get_job(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    out_dir = db.job_output_dir(job_id)
+    files = [p for p in sorted(out_dir.iterdir()) if p.is_file()] if out_dir.exists() else []
+    if not files:
+        raise HTTPException(404, "no output files for this job")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for p in files:
+            zf.write(p, arcname=p.name)
+    buf.seek(0)
+    return StreamingResponse(
+        buf, media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="antwan-{job_id[:8]}.zip"'})
 
 
 # --------------------------------------------------------------------------
@@ -398,6 +490,32 @@ def agent_delete_session(session_id: str, x_api_key: str | None = Header(default
     return JSONResponse(status_code=204, content=None)
 
 
+async def _save_agent_uploads(session_id: str, files) -> list[Path]:
+    """Persist chat attachments (shared by one-shot + streaming endpoints)."""
+    upload_dir = oris.oris_upload_dir(session_id)
+    attachments: list[Path] = []
+    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
+    for f in files or []:
+        if not f.filename:
+            continue
+        ext = Path(f.filename).suffix.lower()
+        if ext not in config.ALLOWED_EXTENSIONS:
+            raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
+        dest = upload_dir / _safe_name(f.filename)
+        if dest.exists():  # keep both versions
+            dest = upload_dir / f"{uuid.uuid4().hex[:6]}_{_safe_name(f.filename)}"
+        size = 0
+        with dest.open("wb") as out:
+            while chunk := await f.read(1024 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    dest.unlink(missing_ok=True)
+                    raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
+                out.write(chunk)
+        attachments.append(dest)
+    return attachments
+
+
 @app.post("/api/antwan/sessions/{session_id}/messages")
 @app.post("/api/oris/sessions/{session_id}/messages")
 @app.post("/api/agent/sessions/{session_id}/messages")
@@ -420,31 +538,74 @@ async def agent_send_message(
             raise ValueError()
     except Exception:
         raise HTTPException(422, "context must be a JSON object")
-    upload_dir = oris.oris_upload_dir(session_id)
-    attachments: list[Path] = []
-    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
-    for f in files or []:
-        if not f.filename:
-            continue
-        ext = Path(f.filename).suffix.lower()
-        if ext not in config.ALLOWED_EXTENSIONS:
-            raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
-        dest = upload_dir / _safe_name(f.filename)
-        if dest.exists():  # keep both versions
-            dest = upload_dir / f"{uuid.uuid4().hex[:6]}_{_safe_name(f.filename)}"
-        size = 0
-        with dest.open("wb") as out:
-            while chunk := await f.read(1024 * 1024):
-                size += len(chunk)
-                if size > max_bytes:
-                    dest.unlink(missing_ok=True)
-                    raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
-                out.write(chunk)
-        attachments.append(dest)
+    attachments = await _save_agent_uploads(session_id, files)
     try:
         return oris.handle_message(session_id, message, attachments, ctx)
     except KeyError:
         raise HTTPException(404, "session not found")
+
+
+@app.post("/api/antwan/sessions/{session_id}/messages/stream")
+@app.post("/api/oris/sessions/{session_id}/messages/stream")
+@app.post("/api/agent/sessions/{session_id}/messages/stream")
+@app.post("/api/deepy/sessions/{session_id}/messages/stream")  # alias
+async def agent_send_message_stream(
+    session_id: str,
+    message: str = Form(""),
+    context: str = Form("{}"),
+    files: list[UploadFile] = File(default=[]),
+    x_api_key: str | None = Header(default=None),
+):
+    """Streaming twin of agent_send_message: SSE `data:` frames as Oris works —
+    {"type": "thought"|"tool"|"final"|"done"|"error", ...}. The blocking chat
+    runs in a thread; its events bridge back via call_soon_threadsafe."""
+    _check_key(x_api_key)
+    if not agent.get_session(session_id):
+        raise HTTPException(404, "session not found")
+    if not message.strip() and not files:
+        raise HTTPException(422, "message is empty")
+    try:
+        ctx = json.loads(context or "{}")
+        if not isinstance(ctx, dict):
+            raise ValueError()
+    except Exception:
+        raise HTTPException(422, "context must be a JSON object")
+    attachments = await _save_agent_uploads(session_id, files)
+
+    cancel_event = threading.Event()  # set on disconnect/stop; loop checks between turns
+
+    async def gen():
+        q: asyncio.Queue = asyncio.Queue()
+        running_loop = asyncio.get_running_loop()
+
+        def emit(ev):
+            running_loop.call_soon_threadsafe(q.put_nowait, ev)
+
+        async def run():
+            try:
+                out = await asyncio.to_thread(
+                    oris.handle_message, session_id, message, attachments, ctx, emit, cancel_event)
+                emit({"type": "done", "planner": out["planner"], "steps": out["steps"],
+                      "user_message": out["user_message"],
+                      "assistant_message": out["assistant_message"]})
+            except Exception as exc:  # surface failures, never hang the stream
+                emit({"type": "error", "message": str(exc)[:300]})
+            finally:
+                emit(None)  # same thread-safe path as events: arrives last, in order
+
+        task = asyncio.create_task(run())
+        try:
+            while True:
+                ev = await q.get()
+                if ev is None:
+                    break
+                yield f"data: {json.dumps(ev, ensure_ascii=False, default=str)}\n\n"
+        finally:
+            cancel_event.set()
+            task.cancel()
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.post("/api/antwan/sessions/{session_id}/series", status_code=201)

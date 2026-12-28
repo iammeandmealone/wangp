@@ -49,11 +49,21 @@ def run_job(job: dict) -> None:
 
 def _loop() -> None:
     while not _stop.is_set():
-        job = db.next_queued_job()
-        if job is None:
-            time.sleep(0.5)
-            continue
-        run_job(job)
+        try:
+            job = db.next_queued_job()
+            if job is None:
+                time.sleep(0.5)
+                continue
+            run_job(job)
+        except Exception:
+            # A transient DB error (locked/corrupt moment) must never kill
+            # the worker thread — jobs would sit 'queued' forever, silently.
+            traceback.print_exc()
+            time.sleep(1)  # back off instead of busy-spinning on a persistent error
+
+
+def worker_alive() -> bool:
+    return _thread is not None and _thread.is_alive()
 
 
 def start_worker() -> None:

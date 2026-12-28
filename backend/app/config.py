@@ -1,8 +1,7 @@
 """Configuration via environment variables.
 
-Modes (WANGP_MODE):
-  live  - REAL cpu processing with ffmpeg (render/animate/transform video).
-          Default. No GPU needed; not AI diffusion — use cli/api for that.
+Modes (WANGP_MODE) — AI only (real WanGP models; no procedural renders):
+  colab - HTTP bridge on a Colab GPU (default; see below).
   cli   - subprocess:  python wgp.py --process settings.json --output-dir ...
   api   - in-process:  from shared.api import init; session.submit_task(...)
   colab - HTTP bridge (colab/wangp_colab_bridge.py) running WanGP on a
@@ -32,7 +31,7 @@ UPLOAD_DIR = DATA_DIR / "uploads"
 OUTPUT_DIR = DATA_DIR / "outputs"
 DB_PATH = DATA_DIR / "wangp.db"
 
-WANGP_MODE = os.environ.get("WANGP_MODE", "live").lower()  # live | cli | api | colab
+WANGP_MODE = os.environ.get("WANGP_MODE", "colab").lower()  # cli | api | colab — AI generation only
 WANGP_ROOT = _path_from_env("WANGP_ROOT", REPO_ROOT / "WanGP")  # a WanGP checkout
 WANGP_PYTHON = os.environ.get("WANGP_PYTHON", "python3")
 # Python used only for POST /api/wangp/validate (real wgp.py --dry-run). Point it

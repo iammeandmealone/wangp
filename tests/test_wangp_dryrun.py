@@ -112,13 +112,3 @@ def test_real_wangp_validates_image_to_video_settings(tmp_path):
     assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
     assert "[OK]" in result.stdout and "1/1 task(s) valid" in result.stdout
 
-
-def test_real_wangp_validates_text_to_image_settings(tmp_path):
-    settings = build_settings(
-        {"mode": "text_to_image", "prompt": "a lighthouse at sunset",
-         "model_type": "krea2_turbo", "resolution": "832x480",
-         "video_length": 81, "num_inference_steps": 8, "seed": -1,
-         "negative_prompt": "", "settings": {}}, [])
-    result = _dry_run(settings, tmp_path)
-    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
-    assert "[OK]" in result.stdout and "1/1 task(s) valid" in result.stdout

@@ -85,7 +85,7 @@ def test_live_recreate_actually_transforms_video():
         assert out != original  # transformed, NOT a copy of the upload
 
 
-def test_live_image_to_video_and_text_to_image():
+def test_live_image_to_video_only():
     from PIL import Image
     img_path = Path(__file__).resolve().parent / "data" / "live_fixture.png"
     img_path.parent.mkdir(parents=True, exist_ok=True)
@@ -100,6 +100,6 @@ def test_live_image_to_video_and_text_to_image():
         data = client.get(f"/api/jobs/{job['id']}/files/{job['output_names'][0]}").content
         assert is_mp4(data)
 
+        # video-only product: text_to_image is rejected at the API boundary
         r2 = client.post("/api/jobs", data={"mode": "text_to_image", "prompt": "a lighthouse"})
-        job2 = wait_for(client, r2.json()["id"])
-        assert job2["status"] == "succeeded" and job2["output_names"][0].endswith(".png"), job2
+        assert r2.status_code == 422, r2.text

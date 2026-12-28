@@ -27,6 +27,7 @@ bridge only runs real WanGP (`--wan-root` must point at a WanGP checkout).
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import os
 import queue
@@ -37,6 +38,7 @@ import sys
 import threading
 import time
 import uuid
+from collections import deque
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -74,14 +76,41 @@ def _rewrite_settings_paths(settings: dict, in_dir: Path) -> dict:
     return settings
 
 
+def _stop_proc(proc) -> None:
+    """Terminate a WanGP process and reap it (kill if it ignores SIGTERM),
+    so a cancelled job never leaves a lingering wgp.py holding the GPU."""
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=10)
+        return
+    except Exception:
+        pass
+    try:
+        proc.kill()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+
+
 def create_app(wan_root: str | None = None, data_dir: str | None = None,
-               token: str | None = None) -> FastAPI:
+               token: str | None = None, job_timeout_seconds: float | None = None,
+               retention_seconds: float | None = None) -> FastAPI:
     wan_root = Path(wan_root or os.environ.get("WANGP_ROOT") or "/content/WanGP"
                     if Path("/content/WanGP").exists() else
                     wan_root or os.environ.get("WANGP_ROOT") or "./WanGP")
     data_dir = Path(data_dir or os.environ.get("BRIDGE_DATA_DIR") or "./bridge_data")
     data_dir.mkdir(parents=True, exist_ok=True)
     token = (token if token is not None else os.environ.get("BRIDGE_TOKEN", "")).strip()
+    job_timeout = float(job_timeout_seconds) if job_timeout_seconds is not None else float(os.environ.get("BRIDGE_JOB_TIMEOUT_SECONDS", "0") or 0)
+    retention = float(retention_seconds) if retention_seconds is not None else float(os.environ.get("BRIDGE_RETENTION_SECONDS", "3600") or 0)
 
     app = FastAPI(title="WanGP Colab Bridge")
     jobs: dict[str, dict] = {}
@@ -91,7 +120,7 @@ def create_app(wan_root: str | None = None, data_dir: str | None = None,
 
     # ------------------------------------------------------------------ util
     def check_auth(request: Request) -> None:
-        if token and request.headers.get("x-bridge-token", "") != token:
+        if token and not hmac.compare_digest(request.headers.get("x-bridge-token", ""), token):
             raise HTTPException(status_code=401, detail="Missing/invalid X-Bridge-Token")
 
     def public(rec: dict) -> dict:
@@ -114,25 +143,54 @@ def create_app(wan_root: str | None = None, data_dir: str | None = None,
                                 stderr=subprocess.STDOUT, text=True, bufsize=1)
         with lock:
             rec["proc"] = proc
-        tail: list[str] = []
+        tail: deque[str] = deque(maxlen=30)
         assert proc.stdout is not None
-        for line in proc.stdout:
-            if rec["cancel"].is_set():
-                proc.terminate()
-                raise InterruptedError("cancelled")
-            tail.append(line.rstrip())
-            tail[:] = tail[-5:]
-            m = PROGRESS_RE.search(line)
-            if m and int(m.group(2)) > 0:
-                pct = max(3, min(97, int(int(m.group(1)) / int(m.group(2)) * 100)))
-                set_state(rec, progress=pct, stage=line.strip()[:160])
-        code = proc.wait()
-        with lock:
-            rec["proc"] = None
+        # Threaded reader: timeout/cancel are polled even if WanGP goes
+        # silent (a plain for-line loop would block forever on a hang).
+        line_q: queue.Queue = queue.Queue()
+
+        def _reader() -> None:
+            try:
+                for _line in proc.stdout:
+                    line_q.put(_line)
+            finally:
+                line_q.put(None)  # EOF sentinel
+
+        threading.Thread(target=_reader, daemon=True, name="bridge-wgp-reader").start()
+        started = time.monotonic()
+
+        def _tail_text() -> str:
+            return " | ".join(tail)[-800:]
+
+        try:
+            while True:
+                if rec["cancel"].is_set():
+                    _stop_proc(proc)
+                    raise InterruptedError("cancelled")
+                if job_timeout and time.monotonic() - started > job_timeout:
+                    _stop_proc(proc)
+                    raise RuntimeError(f"WanGP timed out after {int(job_timeout)}s: {_tail_text()}")
+                try:
+                    line = line_q.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if line is None:
+                    break
+                tail.append(line.rstrip())
+                m = PROGRESS_RE.search(line)
+                if m and int(m.group(2)) > 0:
+                    pct = max(3, min(97, int(int(m.group(1)) / int(m.group(2)) * 100)))
+                    set_state(rec, progress=pct, stage=line.strip()[:160])
+                elif line.strip():
+                    set_state(rec, stage=line.strip()[:160])
+            code = proc.wait()
+        finally:
+            with lock:
+                rec["proc"] = None
         if rec["cancel"].is_set():
             raise InterruptedError("cancelled")
         if code != 0:
-            raise RuntimeError(f"WanGP exited with code {code}: {' | '.join(tail)}")
+            raise RuntimeError(f"WanGP exited with code {code}: {_tail_text()}")
         outputs = [p.name for p in sorted(rec["out_dir"].iterdir())
                    if p.is_file() and p.suffix.lower() in OUTPUT_EXTS]
         if not outputs:
@@ -148,13 +206,28 @@ def create_app(wan_root: str | None = None, data_dir: str | None = None,
                 continue
             try:
                 run_wangp(rec)
-                set_state(rec, status="succeeded", progress=100, stage="Done")
+                set_state(rec, status="succeeded", progress=100, stage="Done", finished_at=time.time())
             except InterruptedError:
-                set_state(rec, status="cancelled", stage="Cancelled")
+                set_state(rec, status="cancelled", stage="Cancelled", finished_at=time.time())
             except Exception as e:  # noqa: BLE001 - report to the submitter
-                set_state(rec, status="failed", stage="Failed", error=str(e)[:1000])
+                set_state(rec, status="failed", stage="Failed", error=str(e)[:1000], finished_at=time.time())
             finally:
                 work_q.task_done()
+
+    def _sweep_finished() -> None:
+        # Drop finished jobs (record + files) older than the retention window
+        # so bridge_data doesn't grow forever on a Colab disk. The website
+        # copies outputs locally right after success, so this is a backstop.
+        if not retention:
+            return
+        now = time.time()
+        with lock:
+            stale = [rec for rec in jobs.values()
+                     if rec.get("finished_at") and now - rec["finished_at"] > retention]
+        for rec in stale:
+            with lock:
+                jobs.pop(rec["id"], None)
+            shutil.rmtree(rec["in_dir"].parent, ignore_errors=True)
 
     def ensure_worker() -> None:
         t = worker_state["thread"]
@@ -187,6 +260,7 @@ def create_app(wan_root: str | None = None, data_dir: str | None = None,
     async def submit(request: Request, settings: str = Form(...),
                      files: list[UploadFile] = File(default=[])):
         check_auth(request)
+        _sweep_finished()
         try:
             settings_dict = json.loads(settings)
             if not isinstance(settings_dict, dict):
@@ -206,14 +280,15 @@ def create_app(wan_root: str | None = None, data_dir: str | None = None,
             while dest.exists():
                 dest = in_dir / f"{dest.stem}_{n}{dest.suffix}"
                 n += 1
-            dest.write_bytes(await f.read())
+            with dest.open("wb") as out:
+                shutil.copyfileobj(f.file, out)
         settings_dict = _rewrite_settings_paths(settings_dict, in_dir)
         settings_path = job_dir / "settings.json"
         settings_path.write_text(json.dumps(settings_dict, indent=2), encoding="utf-8")
         rec = {"id": job_id, "status": "queued", "progress": 0, "stage": "Queued on Colab GPU",
                "error": "", "outputs": [], "in_dir": in_dir, "out_dir": out_dir,
                "settings_path": settings_path, "settings": settings_dict,
-               "cancel": threading.Event(), "proc": None}
+               "cancel": threading.Event(), "proc": None, "finished_at": None}
         with lock:
             jobs[job_id] = rec
         ensure_worker()

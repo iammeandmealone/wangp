@@ -1,0 +1,376 @@
+import React, { useEffect, useState } from "react";
+import {
+  Alert, AutoComplete, Button, Col, Collapse, Form, Input, InputNumber,
+  Row, Segmented, Select, Space, Tag, Typography, Upload,
+} from "antd";
+import {
+  CloudUploadOutlined, DeleteOutlined, ExperimentOutlined,
+  ReloadOutlined, SendOutlined,
+} from "@ant-design/icons";
+
+const { Text } = Typography;
+
+export const MODE_OPTIONS = [
+  { label: "Text → Video", value: "text_to_video" },
+  { label: "Image → Video", value: "image_to_video" },
+  { label: "Recreate", value: "video_recreate" },
+];
+
+export const MODE_HELP = {
+  text_to_video: "Describe a scene in words and generate a new video.",
+  image_to_video: "Animate a starting image with your prompt.",
+  video_recreate: "Keep the motion and camera from a reference video, restyle the look.",
+};
+
+const COLAB_URL =
+  "https://colab.research.google.com/github/iammeandmealone/wangp/blob/arena/22a1aac7-wangp/colab/WanGP_Colab.ipynb";
+
+function MediaDropSlot({ file, onChange, label, accept }) {
+  return (
+    <div className="wv-media-slot">
+      {file ? (
+        <Space>
+          <Tag>{file.name}</Tag>
+          <Button type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => onChange(null)}>
+            Remove
+          </Button>
+        </Space>
+      ) : (
+        <Upload
+          accept={accept}
+          showUploadList={false}
+          beforeUpload={(f) => {
+            onChange(f);
+            return false;
+          }}
+        >
+          <Button icon={<CloudUploadOutlined />}>{label}</Button>
+        </Upload>
+      )}
+    </div>
+  );
+}
+
+export default function CreateView({
+  health,
+  credStatus,
+  models = [],
+  templates = [],
+  onGoSetup,
+  onSubmit,
+  onValidate,
+  submitting,
+  validating,
+  formError,
+  wangpResult,
+  reuseJob,
+  onAskOris,
+}) {
+  const [mode, setMode] = useState("text_to_video");
+  const [prompt, setPrompt] = useState("");
+  const [negativePrompt, setNegativePrompt] = useState("");
+  const [modelType, setModelType] = useState("");
+  const [resolution, setResolution] = useState("832x480");
+  const [videoLength, setVideoLength] = useState(81);
+  const [steps, setSteps] = useState(30);
+  const [seed, setSeed] = useState(-1);
+  const [settingsText, setSettingsText] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [startImage, setStartImage] = useState(null);
+  const [endImage, setEndImage] = useState(null);
+  const [refVideo, setRefVideo] = useState(null);
+  const [templateName, setTemplateName] = useState("");
+
+  useEffect(() => {
+    if (!reuseJob) return;
+    if (reuseJob.mode) setMode(reuseJob.mode);
+    if (typeof reuseJob.prompt === "string") setPrompt(reuseJob.prompt);
+    if (typeof reuseJob.negative_prompt === "string") setNegativePrompt(reuseJob.negative_prompt);
+    if (reuseJob.model_type) setModelType(reuseJob.model_type);
+    if (reuseJob.resolution) setResolution(reuseJob.resolution);
+    if (reuseJob.video_length) setVideoLength(Number(reuseJob.video_length));
+    if (reuseJob.num_inference_steps) setSteps(Number(reuseJob.num_inference_steps));
+    if (typeof reuseJob.seed === "number") setSeed(reuseJob.seed);
+  }, [reuseJob]);
+
+  const submitLabel =
+    mode === "video_recreate"
+      ? "Recreate video"
+      : mode === "image_to_video"
+        ? "Animate image"
+        : "Create video";
+
+  const applyTemplate = (name) => {
+    setTemplateName(name || "");
+    const t = templates.find((x) => x.name === name);
+    if (!t) return;
+    if (t.mode) setMode(t.mode);
+    if (t.model_type) setModelType(t.model_type);
+    if (t.resolution) setResolution(t.resolution);
+    if (t.video_length) setVideoLength(t.video_length);
+    if (t.steps) setSteps(t.steps);
+  };
+
+  const buildFormData = () => {
+    const fd = new FormData();
+    fd.append("mode", mode);
+    fd.append("prompt", prompt);
+    if (negativePrompt) fd.append("negative_prompt", negativePrompt);
+    if (modelType) fd.append("model_type", modelType);
+    fd.append("resolution", resolution);
+    fd.append("video_length", String(videoLength));
+    fd.append("num_inference_steps", String(steps));
+    fd.append("seed", String(seed));
+    if (settingsText.trim()) fd.append("settings_json", settingsText);
+    if (apiKey.trim()) fd.append("api_key", apiKey);
+    if (startImage) fd.append("start_image", startImage);
+    if (endImage) fd.append("end_image", endImage);
+    if (refVideo) fd.append("ref_video", refVideo);
+    return fd;
+  };
+
+  const handleFinish = () => onSubmit?.(buildFormData());
+  const handleValidate = () => onValidate?.(buildFormData());
+
+  const shapeLabel =
+    resolution === "720x1280" ? "Vertical"
+      : resolution === "1024x1024" ? "Square"
+        : resolution === "1280x720" ? "HD"
+          : "Landscape";
+  const qualityLabel = steps <= 10 ? "Fast" : steps <= 22 ? "Balanced" : "Best";
+
+  return (
+    <div className="wv-create-wrap">
+      {health?.mode === "colab" && credStatus && !credStatus.colab_url_set && (
+        <div className="quickstart-box" role="region" aria-label="Connect GPU checklist">
+          <div className="quickstart-title">Connect your GPU to start</div>
+          <div className="quickstart-sub">Run the Colab notebook once, then paste the URL &amp; token in Setup.</div>
+          <Space wrap size="small">
+            <Button type="primary" size="small" onClick={onGoSetup}>Go to Setup</Button>
+            <Button size="small" href={COLAB_URL} target="_blank" rel="noreferrer">Open Colab notebook</Button>
+          </Space>
+        </div>
+      )}
+
+      <div className="wv-prompt-card">
+        <div className="wv-mode-row">
+          <Segmented
+            className="mode-segmented"
+            size="large"
+            value={mode}
+            onChange={setMode}
+            options={MODE_OPTIONS}
+          />
+          {templates.length > 0 && (
+            <Select
+              allowClear
+              placeholder="Starter template"
+              value={templateName || undefined}
+              onChange={applyTemplate}
+              style={{ minWidth: 180 }}
+              options={templates.map((t) => ({ value: t.name, label: t.name }))}
+            />
+          )}
+        </div>
+
+        <Text type="secondary" className="wv-mode-help">{MODE_HELP[mode]}</Text>
+
+        <Form layout="vertical" onFinish={handleFinish}>
+          <Form.Item style={{ marginBottom: 12 }}>
+            <Input.TextArea
+              className="wv-prompt-input"
+              rows={4}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+              placeholder={
+                mode === "image_to_video"
+                  ? "Describe how the image should move…"
+                  : mode === "video_recreate"
+                    ? "Describe the new style or scene…"
+                    : "Describe the video you want to create…"
+              }
+            />
+          </Form.Item>
+
+          <div className="wv-media-row">
+            {mode === "image_to_video" && (
+              <>
+                <MediaDropSlot file={startImage} onChange={setStartImage} label="Start image" accept="image/*" />
+                <MediaDropSlot file={endImage} onChange={setEndImage} label="End image (optional)" accept="image/*" />
+              </>
+            )}
+            {mode === "video_recreate" && (
+              <MediaDropSlot file={refVideo} onChange={setRefVideo} label="Reference video" accept="video/*" />
+            )}
+            {mode === "text_to_video" && (
+              <MediaDropSlot file={startImage} onChange={setStartImage} label="Reference image (optional)" accept="image/*" />
+            )}
+          </div>
+
+          <Collapse
+            ghost
+            className="wv-advanced"
+            items={[
+              {
+                key: "adv",
+                label: `Advanced — ${shapeLabel} · ≈ ${((Number(videoLength) || 0) / 24).toFixed(0)}s · ${qualityLabel}`,
+                children: (
+                  <Space direction="vertical" size="middle" style={{ width: "100%" }}>
+                    <Row gutter={12}>
+                      <Col xs={24} md={8}>
+                        <Text strong className="wv-label">Shape</Text>
+                        <Segmented
+                          block
+                          value={["832x480", "1280x720", "720x1280", "1024x1024"].includes(resolution) ? resolution : undefined}
+                          onChange={setResolution}
+                          options={[
+                            { label: "Wide", value: "832x480" },
+                            { label: "HD", value: "1280x720" },
+                            { label: "Tall", value: "720x1280" },
+                            { label: "Square", value: "1024x1024" },
+                          ]}
+                        />
+                      </Col>
+                      <Col xs={24} md={8}>
+                        <Text strong className="wv-label">Length</Text>
+                        <Segmented
+                          block
+                          value={videoLength <= 81 ? 73 : videoLength <= 150 ? 121 : 193}
+                          onChange={setVideoLength}
+                          options={[
+                            { label: "~3s", value: 73 },
+                            { label: "~5s", value: 121 },
+                            { label: "~8s", value: 193 },
+                          ]}
+                        />
+                      </Col>
+                      <Col xs={24} md={8}>
+                        <Text strong className="wv-label">Quality</Text>
+                        <Segmented
+                          block
+                          value={steps <= 10 ? 8 : steps <= 22 ? 20 : 30}
+                          onChange={setSteps}
+                          options={[
+                            { label: "Fast", value: 8 },
+                            { label: "Balanced", value: 20 },
+                            { label: "Best", value: 30 },
+                          ]}
+                        />
+                      </Col>
+                    </Row>
+
+                    <Row gutter={12}>
+                      <Col xs={24} md={12}>
+                        <Form.Item label="Negative prompt">
+                          <Input value={negativePrompt} onChange={(e) => setNegativePrompt(e.target.value)} placeholder="blurry, deformed…" />
+                        </Form.Item>
+                      </Col>
+                      <Col xs={24} md={12}>
+                        <Form.Item label="Model (auto if blank)">
+                          <AutoComplete
+                            allowClear
+                            value={modelType}
+                            onChange={setModelType}
+                            placeholder="bernini / vace_14B / t2v_2_2 …"
+                            options={models.filter((m) => m.model_type).map((m) => ({
+                              value: m.model_type,
+                              label: `${m.model_type} — ${m.name}`,
+                            }))}
+                          />
+                        </Form.Item>
+                      </Col>
+                      <Col xs={12} md={8}>
+                        <Form.Item label="Exact resolution">
+                          <Select
+                            value={resolution}
+                            onChange={setResolution}
+                            options={["832x480", "1280x720", "720x1280", "1024x1024", "640x360"].map((v) => ({
+                              value: v,
+                              label: v,
+                            }))}
+                          />
+                        </Form.Item>
+                      </Col>
+                      <Col xs={12} md={8}>
+                        <Form.Item label="Seed (-1 = random)">
+                          <Space.Compact style={{ width: "100%" }}>
+                            <InputNumber value={seed} onChange={setSeed} style={{ width: "100%" }} />
+                            <Button
+                              icon={<ReloadOutlined />}
+                              aria-label="Random seed"
+                              onClick={() => setSeed(Math.floor(Math.random() * 1000000000))}
+                            />
+                          </Space.Compact>
+                        </Form.Item>
+                      </Col>
+                      <Col xs={24} md={8}>
+                        <Form.Item label="API key (optional)">
+                          <Input.Password value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="optional" />
+                        </Form.Item>
+                      </Col>
+                    </Row>
+
+                    <Form.Item label="Custom settings JSON (optional)" style={{ marginBottom: 0 }}>
+                      <Input.TextArea
+                        rows={3}
+                        value={settingsText}
+                        onChange={(e) => setSettingsText(e.target.value)}
+                        placeholder='{"denoising_strength": 0.8}'
+                      />
+                    </Form.Item>
+                  </Space>
+                ),
+              },
+            ]}
+          />
+
+          {formError && <Alert type="error" showIcon message={formError} style={{ marginBottom: 12 }} />}
+
+          <div className="wv-submit-bar">
+            <Button
+              type="primary"
+              htmlType="submit"
+              size="large"
+              className="wv-primary-btn"
+              loading={submitting}
+              icon={<SendOutlined />}
+            >
+              {submitLabel}
+            </Button>
+            <Button size="large" icon={<ExperimentOutlined />} loading={validating} onClick={handleValidate}>
+              Validate
+            </Button>
+            {onAskOris && (
+              <Button
+                size="large"
+                disabled={!prompt.trim()}
+                onClick={() => onAskOris(`Refine this ${mode} video prompt to be more cinematic and specific: "${prompt.trim()}"`)}
+              >
+                Refine with Oris
+              </Button>
+            )}
+          </div>
+        </Form>
+
+        {wangpResult && (
+          <Alert
+            style={{ marginTop: 14 }}
+            type={wangpResult.ok ? "success" : "warning"}
+            showIcon
+            message={wangpResult.ok ? "Validated by WanGP pipeline" : "WanGP check returned warnings"}
+            description={
+              <pre style={{ margin: 0, maxHeight: 160, overflow: "auto", fontSize: 12 }}>
+                {JSON.stringify(wangpResult, null, 2)}
+              </pre>
+            }
+          />
+        )}
+      </div>
+    </div>
+  );
+}

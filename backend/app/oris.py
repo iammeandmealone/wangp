@@ -67,26 +67,26 @@ CREATE TABLE IF NOT EXISTS oris_preferences (
     session_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (session_id, key)
 );
+CREATE INDEX IF NOT EXISTS idx_oris_messages_session ON oris_messages(session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_oris_sessions_updated ON oris_sessions(updated_at);
 """
 
-TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_image", "generate_series", "check_job", "list_jobs", "list_models", "model_info", "validate_settings", "inspect_media", "regenerate_job", "list_templates", "set_default_template", "clear_default_template"}
-MODES = {"text_to_video", "image_to_video", "video_recreate", "text_to_image"}
+TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_series", "check_job", "list_jobs", "list_models", "model_info", "validate_settings", "inspect_media", "regenerate_job", "list_templates", "set_default_template", "clear_default_template", "cancel_job", "delete_job"}
+MODES = {"text_to_video", "image_to_video", "video_recreate"}  # video-only
 
 TOOL_DEFS = [
     {"name": "plan_shots", "description": "Break a request into a shot list (no generation).",
      "params": ["topic", "shot_count"]},
     {"name": "build_settings", "description": "Preview the official WanGP settings dict for a request (no generation).",
-     "params": ["mode", "model_type", "prompt"]},
+     "params": ["mode", "model_type", "template", "prompt", "negative_prompt", "resolution", "video_length", "num_inference_steps", "seed", "settings"]},
     {"name": "generate_video", "description": "Queue a video job (text/image-to-video or video recreate) through the WanGP pipeline.",
-     "params": ["mode", "model_type", "prompt", "negative_prompt", "resolution", "video_length", "num_inference_steps", "seed"]},
-    {"name": "generate_image", "description": "Queue an image job through the WanGP pipeline.",
-     "params": ["model_type", "prompt", "negative_prompt", "resolution", "seed"]},
+     "params": ["mode", "model_type", "template", "prompt", "negative_prompt", "resolution", "video_length", "num_inference_steps", "seed", "settings"]},
     {"name": "generate_series", "description": "Plan a multi-shot series and queue one job per shot (same pipeline queue, in order).",
      "params": ["topic", "shot_count", "mode", "model_type", "style_prompt", "resolution", "video_length", "num_inference_steps", "seed"]},
     {"name": "check_job", "description": "Report status/outputs of a job (job_id or 'latest').",
      "params": ["job_id"]},
     {"name": "list_jobs", "description": "List recent jobs and their statuses.",
-     "params": []},
+     "params": ["limit", "status"]},
     {"name": "list_models", "description": "Discover WanGP models (curated catalog; live metadata in api mode) optionally filtered by mode/query.",
      "params": ["mode", "query"]},
     {"name": "model_info", "description": "Inspect one model_type: catalog role, and in api mode its live schema/defaults/availability from WanGP.",
@@ -97,6 +97,10 @@ TOOL_DEFS = [
      "params": ["job_id"]},
     {"name": "regenerate_job", "description": "Create a new take of a job with a new seed, keeping its prompt/model/inputs.",
      "params": ["job_id", "seed"]},
+    {"name": "cancel_job", "description": "Cancel a queued or running job (job_id or 'latest'). Only when the user asks to cancel/stop it.",
+     "params": ["job_id"]},
+    {"name": "delete_job", "description": "Delete a job and its files (job_id or 'latest'). Running jobs must be cancelled first. Only when the user explicitly asks to delete/remove it.",
+     "params": ["job_id"]},
     {"name": "list_templates", "description": "List Oris's named per-tool templates (model + defaults) and this chat's default template.",
      "params": []},
     {"name": "set_default_template", "description": "Remember a template as this chat's default (like Deepy's configured template); explicit requests still win.",
@@ -105,12 +109,46 @@ TOOL_DEFS = [
      "params": []},
 ]
 
+# Tool permissions + agent profiles (OpenCode-style composition): an agent is
+# a named bundle of a system-prompt addendum and a tool allow-list drawn from
+# the one registry above. Read-only bundles can never reach mutating tools.
+MUTATING_TOOLS = {"generate_video", "generate_series", "regenerate_job",
+                  "set_default_template", "clear_default_template", "cancel_job", "delete_job"}
+READONLY_TOOLS = TOOL_NAMES - MUTATING_TOOLS
+
+AGENT_PROFILES = {
+    "general": {"description": "Primary agent: every tool (default).",
+                "tools": set(TOOL_NAMES), "prompt": ""},
+    "media": {"description": "Read-only librarian subagent: inspect/list/plan/preview only.",
+              "tools": set(READONLY_TOOLS),
+              "prompt": "You are in read-only media mode: inspect, list, plan and preview only - never queue generation. "
+                        "If the user wants something generated, finish by saying so and what to ask instead.\n"},
+    "creator": {"description": "Generation-focused subagent: create jobs, validate first.",
+                "tools": {"plan_shots", "build_settings", "validate_settings", "generate_video",
+                          "generate_series", "list_models", "model_info", "list_templates",
+                          "cancel_job", "delete_job"},
+                "prompt": "You are in creator mode: focus on generating. Validate with validate_settings when unsure, "
+                          "then queue, and report the job id from the result.\n"},
+}
+
+
+def tool_schema_text(profile: str = "general") -> str:
+    """Prompt-facing tool list generated from TOOL_DEFS + the profile's
+    allow-list, so planner prompts can never drift from the real registry."""
+    allowed = AGENT_PROFILES.get(profile, AGENT_PROFILES["general"])["tools"]
+    lines = []
+    for d in TOOL_DEFS:
+        if d["name"] in allowed:
+            params = ", ".join(d["params"]) or "no params"
+            lines.append(f"- {d['name']}({params}): {d['description']}")
+    return "\n".join(lines)
+
+
 # Default templates (our equivalent of Deepy tool templates): model + steps per mode.
 TEMPLATES = {
     "text_to_video": {"model_type": "ltx2_25_22B_distilled", "num_inference_steps": 8},
     "image_to_video": {"model_type": "i2v_2_2", "num_inference_steps": 30},
     "video_recreate": {"model_type": "bernini", "num_inference_steps": 30},
-    "text_to_image": {"model_type": "krea2_turbo", "num_inference_steps": 8},
 }
 
 
@@ -144,8 +182,14 @@ def _conn():
     return conn
 
 
+def _safe_session_id(session_id: str) -> str:
+    """Session ids are uuid hex; strip anything path-like. Defense in depth
+    for URL-sourced ids reaching filesystem paths (every caller benefits)."""
+    return re.sub(r"[^A-Za-z0-9_-]", "_", str(session_id)) or "_"
+
+
 def oris_upload_dir(session_id: str) -> Path:
-    p = config.DATA_DIR / "oris_uploads" / session_id
+    p = config.DATA_DIR / "oris_uploads" / _safe_session_id(session_id)
     p.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -222,9 +266,10 @@ def delete_session(session_id: str) -> bool:
         cur = conn.execute("DELETE FROM oris_sessions WHERE id=?", (session_id,))
         conn.execute("DELETE FROM oris_messages WHERE session_id=?", (session_id,))
         conn.execute("DELETE FROM oris_preferences WHERE session_id=?", (session_id,))
-    shutil.rmtree(config.DATA_DIR / "oris_uploads" / session_id, ignore_errors=True)
-    shutil.rmtree(config.DATA_DIR / "antwan_uploads" / session_id, ignore_errors=True)  # Oris-era uploads
-    shutil.rmtree(config.DATA_DIR / "deepy_uploads" / session_id, ignore_errors=True)  # pre-Oris uploads
+    safe = _safe_session_id(session_id)
+    shutil.rmtree(config.DATA_DIR / "oris_uploads" / safe, ignore_errors=True)
+    shutil.rmtree(config.DATA_DIR / "antwan_uploads" / safe, ignore_errors=True)  # Antwan-era uploads
+    shutil.rmtree(config.DATA_DIR / "deepy_uploads" / safe, ignore_errors=True)  # pre-Oris uploads
     return cur.rowcount > 0
 
 
@@ -319,12 +364,31 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
     if _has(msg, "validate", "preflight", "check settings", "will this work", "is this valid"):
         v_mode = ("video_recreate" if _has(msg, "recreate", "edit", "restyle")
                   else "image_to_video" if _has(msg, "animate", "image")
-                  else "text_to_image" if _has(msg, "image", "picture")
                   else "text_to_video")
         return {"reply": "Running a preflight check on those settings (nothing will generate):",
                 "steps": [{"tool": "validate_settings", "params": {
                     "mode": v_mode, "prompt": prompt,
                     "model_type": context.get("model_type") or detect_model_alias(message) or ""}}]}
+
+    # cancel/delete a job (same safety rules as the Jobs UI buttons)
+    if (re.search(r"\b(cancel|abort)\b", msg) and (jm_early or "job" in msg)
+            or re.search(r"\bstop (the |this |that )?(latest |running )?job\b", msg)):
+        return {"reply": "Cancelling that job for you.",
+                "steps": [{"tool": "cancel_job", "params": {"job_id": jm_early.group(0) if jm_early else "latest"}}]}
+    if (re.search(r"\bdelete (the |this |that )?(latest )?job\b", msg)
+            or (re.search(r"\bdelete\b", msg) and jm_early)):
+        return {"reply": "Deleting that job and its files.",
+                "steps": [{"tool": "delete_job", "params": {"job_id": jm_early.group(0) if jm_early else "latest"}}]}
+
+    # plural job listings ("what jobs failed?", "jobs with status succeeded?")
+    # take list_jobs with a status filter; singular "the job" stays check_job.
+    if (not re.search(r"[a-f0-9]{32}", msg) and re.search(r"\bjobs\b", msg)
+            and _has(msg, "what", "which", "list", "show", "all", "my", "recent", "how many")
+            and not re.search(r"\b(make|create|generate|animate)\b", msg)):
+        sm = re.search(r"\b(succeeded|failed|cancelled|canceled|running|queued)\b", msg)
+        lparams = {"status": {"canceled": "cancelled"}.get(sm.group(1), sm.group(1))} if sm else {}
+        return {"reply": (f"Jobs with status {lparams['status']}:" if sm else "Here are your recent jobs."),
+                "steps": [{"tool": "list_jobs", "params": lparams}]}
 
     # status checks
     jm = re.search(r"[a-f0-9]{32}", msg)
@@ -340,7 +404,6 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
     if asks_about_models and not re.search(r"\b(make|create|generate)\b", msg):  # \b: "recreate" must not count as "create"
         mode_guess = ("video_recreate" if _has(msg, "recreate", "edit", "restyle", "remake")
                       else "image_to_video" if _has(msg, "animate", "image")
-                      else "text_to_image" if _has(msg, "image", "picture")
                       else "text_to_video")
         return {"reply": "Here are the WanGP models I can work with for that:",
                 "steps": [{"tool": "list_models", "params": {"mode": mode_guess}}]}
@@ -354,16 +417,6 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
     if not wants_gen and not wants_plan:
         # Plain description -> treat as a video request anyway (Deepy is action-first).
         wants_gen = True
-
-    if _has(msg, "image", "picture", "photo", "logo", "poster") and not has_image and not _has(msg, "video", "animate"):
-        if wants_gen:
-            steps.append({"tool": "generate_image", "params": {
-                "model_type": context.get("model_type") or detect_model_alias(message) or TEMPLATES["text_to_image"]["model_type"],
-                "prompt": prompt, "resolution": gen["resolution"], "seed": gen["seed"],
-                "num_inference_steps": TEMPLATES["text_to_image"]["num_inference_steps"]}})
-            return {"reply": "I'll generate that image for you.", "steps": steps}
-        return {"reply": "Here's a plan — say 'make it' and I'll generate the first asset.",
-                "steps": steps}
 
     mode, model = "text_to_video", context.get("model_type") or TEMPLATES["text_to_video"]["model_type"]
     if _has(msg, "recreate", "restyle", "remake", "edit this", "transform") or (has_video and _has(msg, "same", "keep")):
@@ -433,8 +486,8 @@ def _llm_plan(message, attachments, history, context) -> dict | None:
     system = (
         "You are Oris, our own video-creation agent (built with official Deepy as reference) working on WanGP models. Reply with ONLY JSON: "
         '{"reply": str, "steps": [{"tool": ..., "params": {...}}]}. '
-        f"Allowed tools: {sorted(TOOL_NAMES)}. "
-        "Modes: text_to_video, image_to_video, video_recreate, text_to_image. "
+        "Tools (name(params): purpose):\n" + tool_schema_text("general") + " "
+        "Modes (video only): text_to_video, image_to_video, video_recreate. "
         f"Attachments in this message (extensions): {kinds or 'none'}. "
         "video_recreate requires an attached video; image_to_video requires an attached image. "
         "When unsure which model fits, use list_models first; use model_info to inspect a model_type. "
@@ -442,7 +495,7 @@ def _llm_plan(message, attachments, history, context) -> dict | None:
         "regenerate_job for a new take, and list_templates/set_default_template for template questions and this chat's remembered default. You may set params.template to one of: "
         + ", ".join(t["name"] for t in NAMED_TEMPLATES) + ". "
         "Model ids available: bernini, vace_14B, minimax_h3_control_pruned, t2v_2_2, i2v_2_2, "
-        "ltx2_25_22B_distilled, krea2_turbo. Keep steps valid; never invent job ids."
+        "ltx2_25_22B_distilled. Keep steps valid; never invent job ids."
     )
     convo = [{"role": "system", "content": system}]
     for h in (history or [])[-6:]:
@@ -482,10 +535,14 @@ def make_plan(message, attachments, history=None, context=None) -> tuple[dict, s
 # Tool execution
 # --------------------------------------------------------------------------
 def _params_int(params, key, default):
+    raw = params.get(key) if params.get(key) is not None else default
     try:
-        return int(params.get(key) if params.get(key) is not None else default)
-    except Exception:
-        return default
+        return int(raw)
+    except (TypeError, ValueError):
+        try:
+            return int(float(raw))
+        except Exception:
+            return default
 
 
 def _queue_job(session_id, mode, params, attachments) -> dict:
@@ -497,6 +554,7 @@ def _queue_job(session_id, mode, params, attachments) -> dict:
         video_length=_params_int(params, "video_length", 81),
         num_inference_steps=_params_int(params, "num_inference_steps", TEMPLATES.get(mode, {}).get("num_inference_steps", 30)),
         seed=_params_int(params, "seed", -1),
+        settings=params.get("settings") if isinstance(params.get("settings"), dict) else {},
         series_id=str(params.get("_series_id") or ""), series_title=str(params.get("_series_title") or ""),
         shot_index=_params_int(params, "_shot_index", 0), shot_count=_params_int(params, "_shot_count", 0),
     )
@@ -542,10 +600,7 @@ def generate_series_jobs(session_id: str, params: dict, attachments: list[Path])
         job_params = {**params, "prompt": shot["prompt"],
                       "_series_id": series_id, "_series_title": topic,
                       "_shot_index": shot["shot"] - 1, "_shot_count": len(shots)}
-        if mode == "text_to_image":
-            job = _queue_job(session_id, mode, job_params, [])
-        else:
-            job = _queue_job(session_id, mode, job_params, attachments)
+        job = _queue_job(session_id, mode, job_params, attachments)
         out_shots.append({**shot, "job_id": job["id"]})
     return {"status": "queued", "series_id": series_id, "preflight": preflight,
             "summary": f"Queued series of {len(out_shots)} shot(s) for: {topic} — watch them in Jobs, in order.",
@@ -577,9 +632,12 @@ def _live_session():
     import sys
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
-    from shared.api import init
-    _agent_session = init(root=root, output_dir=config.OUTPUT_DIR / "_agent_discovery",
-                          cli_args=config.WANGP_CLI_ARGS or None, console_output=False)
+    try:
+        from shared.api import init
+        _agent_session = init(root=root, output_dir=config.OUTPUT_DIR / "_agent_discovery",
+                              cli_args=list(config.WANGP_CLI_ARGS or []), console_output=False)
+    except Exception:
+        return None  # discovery is best-effort; the curated catalog still works
     return _agent_session
 
 
@@ -691,12 +749,21 @@ def _preflight(mode: str, params: dict, attachments: list[Path]) -> dict:
         warnings.append(f"'{model_type}' is not in the verified catalog (free-text ids are allowed; exact id comes from your WanGP install).")
     elif entry.get("mode") and mode in MODES and entry["mode"] != mode and mode != "text_to_video":
         warnings.append(f"Catalog mode for {model_type} is '{entry['mode']}', but request mode is '{mode}' — inputs may not match this model.")
-    if mode in {"text_to_video", "text_to_image"} and not str(params.get("prompt") or "").strip():
+    if mode == "text_to_video" and not str(params.get("prompt") or "").strip():
         errors.append("A prompt is required for text generation.")
     res = str(params.get("resolution") or "")
     m = re.match(r"(\d+)x(\d+)$", res)
-    if m and (int(m.group(1)) > 1920 or int(m.group(2)) > 1920):
+    if res and not m:
+        errors.append(f"Resolution must look like '832x480' (got '{res}').")
+    elif m and (int(m.group(1)) > 1920 or int(m.group(2)) > 1920):
         warnings.append(f"Resolution {res} is very large — expect high VRAM/time on real models.")
+    for _key, _label in (("video_length", "video_length"), ("num_inference_steps", "num_inference_steps")):
+        if params.get(_key) is not None:
+            try:
+                if int(float(params[_key])) < 1:
+                    errors.append(f"{_label} must be at least 1 (got {params[_key]!r}).")
+            except (TypeError, ValueError):
+                errors.append(f"{_label} must be a number (got {params[_key]!r}).")
     frames = params.get("video_length")
     try:
         if frames is not None and int(frames) > 240 and config.WANGP_MODE == "live":
@@ -711,15 +778,12 @@ def _preflight(mode: str, params: dict, attachments: list[Path]) -> dict:
 
 def _resolve_job(params: dict) -> dict | None:
     wanted = str(params.get("job_id") or "latest")
-    job = None
     if wanted != "latest":
-        job = db.get_job(wanted)
-        if job is None:
-            job = next((j for j in db.list_jobs(200) if j["id"].startswith(wanted)), None)
-    if job is None:
-        jobs = db.list_jobs(1)
-        job = jobs[0] if jobs else None
-    return job
+        # An explicit id that doesn't match means NO job — silently falling
+        # back to the latest would inspect/regenerate the wrong job.
+        return _find_job(wanted)
+    jobs = db.list_jobs(1)
+    return jobs[0] if jobs else None
 
 
 def _probe_media(path: Path) -> str:
@@ -769,9 +833,14 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                 results.append({"tool": tool, "status": "done",
                                 "summary": f"Planned {len(shots)} shot(s) for: {topic}", "shots": shots})
             elif tool == "build_settings":
+                params = _effective_params(params, context or {})
                 mode = params.get("mode") if params.get("mode") in MODES else "text_to_video"
-                demo_job = {"mode": mode, "prompt": params.get("prompt", ""), "model_type": params.get("model_type", ""),
-                            "resolution": "832x480", "video_length": 81, "num_inference_steps": 30, "seed": -1, "settings": {}}
+                demo_job = {"mode": mode, "prompt": params.get("prompt", ""), "negative_prompt": params.get("negative_prompt", ""),
+                            "model_type": params.get("model_type", ""), "resolution": params.get("resolution", "832x480"),
+                            "video_length": _params_int(params, "video_length", 81),
+                            "num_inference_steps": _params_int(params, "num_inference_steps", 30),
+                            "seed": _params_int(params, "seed", -1),
+                            "settings": params.get("settings") if isinstance(params.get("settings"), dict) else {}}
                 settings = build_settings(demo_job, attachments)
                 results.append({"tool": tool, "status": "done", "summary": "Settings preview (nothing generated)",
                                 "settings": settings})
@@ -787,16 +856,6 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                 warn = f" ⚠️ {'; '.join(preflight['warnings'])}" if preflight["warnings"] else ""
                 results.append({"tool": tool, "status": "queued", "job_id": job["id"], "preflight": preflight,
                                 "summary": f"Queued job {job['id'][:8]}… · {mode} · {job['model_type'] or 'default model'} · template '{params.get('template', '')}' · '{job['prompt'][:60]}' — watch it in Jobs.{warn}"})
-            elif tool == "generate_image":
-                params = _effective_params({**params, "mode": "text_to_image"}, context or {})
-                preflight = _preflight("text_to_image", params, attachments)
-                if not preflight["ok"]:
-                    results.append({"tool": tool, "status": "needs_input", "preflight": preflight,
-                                    "summary": " ".join(preflight["errors"])})
-                    continue
-                job = _queue_job(session_id, "text_to_image", params, [])
-                results.append({"tool": tool, "status": "queued", "job_id": job["id"], "preflight": preflight,
-                                "summary": f"Queued image job {job['id'][:8]}… · {job['model_type']} — watch it in Jobs."})
             elif tool == "generate_series":
                 params = _effective_params(params, context or {})
                 res = generate_series_jobs(session_id, params, attachments)
@@ -811,7 +870,8 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                 demo_job = {"mode": mode, "prompt": params.get("prompt", ""), "model_type": params.get("model_type", ""),
                             "resolution": params.get("resolution", "832x480"), "video_length": _params_int(params, "video_length", 81),
                             "num_inference_steps": _params_int(params, "num_inference_steps", 30),
-                            "seed": _params_int(params, "seed", -1), "settings": {}}
+                            "seed": _params_int(params, "seed", -1),
+                            "settings": params.get("settings") if isinstance(params.get("settings"), dict) else {}}
                 settings = build_settings(demo_job, attachments)
                 bits = ["✅ ready"] if preflight["ok"] else ["❌ " + " ".join(preflight["errors"])]
                 if preflight["warnings"]:
@@ -851,6 +911,40 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                     job = _queue_job(session_id, old.get("mode", "text_to_video"), new_params, old_inputs)
                     results.append({"tool": tool, "status": "queued", "job_id": job["id"],
                                     "summary": f"New take of job {old['id'][:8]}… queued as {job['id'][:8]}… (seed {new_seed}) — compare them in Jobs."})
+            elif tool == "cancel_job":
+                job = _resolve_job(params)
+                if job is None:
+                    wanted = str(params.get("job_id") or "latest")
+                    results.append({"tool": tool, "status": "error",
+                                    "summary": f"No job matching '{wanted}' to cancel." if wanted != "latest" else "No jobs yet to cancel."})
+                elif job["status"] == "queued":
+                    db.update_job(job["id"], status="cancelled", stage="Cancelled", progress=0)
+                    results.append({"tool": tool, "status": "done", "job_id": job["id"],
+                                    "summary": f"Job {job['id'][:8]}… was queued — cancelled before it started."})
+                elif job["status"] == "running":
+                    from .queue_worker import request_cancel
+                    request_cancel(job["id"])
+                    db.update_job(job["id"], stage="Cancelling...")
+                    results.append({"tool": tool, "status": "done", "job_id": job["id"],
+                                    "summary": f"Job {job['id'][:8]}… is running — cancellation requested; it stops at the next checkpoint."})
+                else:
+                    results.append({"tool": tool, "status": "done", "job_id": job["id"],
+                                    "summary": f"Job {job['id'][:8]}… is already {job['status']} — nothing to cancel."})
+            elif tool == "delete_job":
+                job = _resolve_job(params)
+                if job is None:
+                    wanted = str(params.get("job_id") or "latest")
+                    results.append({"tool": tool, "status": "error",
+                                    "summary": f"No job matching '{wanted}' to delete." if wanted != "latest" else "No jobs yet to delete."})
+                elif job["status"] == "running":
+                    results.append({"tool": tool, "status": "error", "job_id": job["id"],
+                                    "summary": f"Job {job['id'][:8]}… is running — cancel it first, then delete."})
+                else:
+                    shutil.rmtree(db.job_dir(job["id"]), ignore_errors=True)
+                    shutil.rmtree(db.job_output_dir(job["id"]), ignore_errors=True)
+                    db.delete_job(job["id"])
+                    results.append({"tool": tool, "status": "done", "job_id": job["id"],
+                                    "summary": f"Deleted job {job['id'][:8]}… and its files."})
             elif tool == "list_templates":
                 pref = _default_template(session_id)
                 pub = [{"name": t["name"], "mode": t["mode"], "model_type": t["model_type"],
@@ -881,16 +975,10 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                                 "model_type": r.get("model_type", ""), "model": r.get("model"), "live": r.get("live", {})})
             elif tool == "check_job":
                 wanted = str(params.get("job_id") or "latest")
-                job = None
-                if wanted != "latest":
-                    job = db.get_job(wanted)
-                    if job is None:  # allow short prefix
-                        job = next((j for j in db.list_jobs(200) if j["id"].startswith(wanted)), None)
+                job = _resolve_job(params)
                 if job is None:
-                    jobs = db.list_jobs(1)
-                    job = jobs[0] if jobs else None
-                if job is None:
-                    results.append({"tool": tool, "status": "error", "summary": "No jobs yet."})
+                    summary = f"No job matching '{wanted}'." if wanted != "latest" else "No jobs yet."
+                    results.append({"tool": tool, "status": "error", "summary": summary})
                 else:
                     outs = [Path(p).name for p in job.get("outputs", [])]
                     results.append({"tool": tool, "status": "done", "job_id": job["id"],
@@ -899,14 +987,30 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                                                + (f" · outputs: {', '.join(outs)}" if outs else "")
                                                + (f" · error: {job['error']}" if job.get("error") else "")})
             elif tool == "list_jobs":
-                lines = [f"{j['id'][:8]}… {j['status']} · {j['mode']} · {(j['prompt'] or '')[:40]}" for j in db.list_jobs(10)]
+                limit = max(1, min(_params_int(params, "limit", 10), 25))
+                status_filter = str(params.get("status") or "")
+                recent = db.list_jobs(200 if status_filter else limit)
+                if status_filter:
+                    recent = [j for j in recent if j["status"] == status_filter][:limit]
+                lines = [f"{j['id'][:8]}… {j['status']} · {j['mode']} · {(j['prompt'] or '')[:40]}" for j in recent]
+                label = f"Recent jobs with status {status_filter}:\n" if status_filter else "Recent jobs:\n"
                 results.append({"tool": tool, "status": "done",
-                                "summary": "Recent jobs:\n" + ("\n".join(lines) if lines else "none yet")})
+                                "summary": label + ("\n".join(lines) if lines else "none yet")})
             else:
-                results.append({"tool": str(tool), "status": "error", "summary": "Unknown tool (ignored)."})
+                results.append({"tool": str(tool), "status": "error", "summary": f"Unknown tool '{tool}' (ignored). Valid tools: {', '.join(sorted(TOOL_NAMES))}."})
         except Exception as exc:  # a failed tool step must not kill the chat
             results.append({"tool": str(tool), "status": "error", "summary": f"Tool failed: {exc}"})
     return results
+
+
+def call_tool(session_id: str, name: str, params: dict, attachments: list[Path],
+              context: dict | None = None) -> dict:
+    """Compose tools: run exactly one registered tool, return its result dict.
+
+    The agent loop (and anything building on other tools) goes through here
+    so dispatch, error containment and result shape stay identical."""
+    return execute_steps(session_id, [{"tool": name, "params": params or {}}],
+                         attachments, context or {})[0]
 
 
 _VIDEO_OUT_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".gif"}  # WanGP may also return gifs
@@ -1010,8 +1114,129 @@ def _resolve_reference(session_id: str, message: str,
     return list(attachments), notes
 
 
+def run_agent_loop(session_id: str, message: str, attachments: list[Path], history,
+                   context: dict | None, profile: str = "general", max_steps: int = 6,
+                   on_event=None, cancel_event=None):
+    """Claude-style iterative tool-use loop: think -> tool -> observe -> ...
+
+    The model chooses ONE tool call, sees the real result, then chooses the
+    next call or finishes - instead of the single-shot planners, which must
+    commit to a whole plan (and a reply) blind, before any tool has run.
+    Tools come from the profile's registry slice (OpenCode-style agent
+    composition); results are truncated into the transcript; needs_input
+    short-circuits into a question; repeated tool errors stop the loop with
+    a synthesis of what did happen. Returns (reply, steps, planner_label),
+    or None to fall back to make_plan (no LLM model, or model never engaged).
+    """
+    if not config.ORIS_LLM_MODEL:
+        return None
+    if profile not in AGENT_PROFILES:
+        profile = "general"
+
+    def _emit(ev):
+        if on_event is not None:
+            try:
+                on_event(ev)
+            except Exception:
+                pass
+    allowed = AGENT_PROFILES[profile]["tools"]
+    kinds = [p.suffix.lower().lstrip(".") for p in attachments]
+    system = (
+        "You are Oris, our own video-creation agent (built with official Deepy as reference) working on WanGP models. "
+        "You work in a loop: on each turn reply with ONLY one JSON object, either "
+        '{"thought": "...", "tool": "<tool name>", "params": {...}} to call ONE tool, or '
+        '{"thought": "...", "final": "your answer to the user"} to finish. '
+        "After each tool call you will see its real result; use it to decide the next step. "
+        f"Attachments in this message (extensions): {kinds or 'none'}. "
+        "Modes (video only): text_to_video, image_to_video, video_recreate. "
+        "video_recreate requires an attached video; image_to_video requires an attached image. "
+        "Never invent job ids or model ids - discover them with list_jobs/list_models/check_job first "
+        "when unsure, and reuse ids that appear in tool results. "
+        "Only call tools that create or change things (generate_*, regenerate_job, cancel_job, delete_job, "
+        "set/clear_default_template) when the user actually asked to create or change something; "
+        "read-only tools are always safe. "
+        "Prefer validate_settings before risky generation and inspect_media to report on a finished job. "
+        "Template names you may pass as params.template: "
+        + ", ".join(t["name"] for t in NAMED_TEMPLATES) + ". "
+        + AGENT_PROFILES[profile]["prompt"]
+        + "\nTools available to you:\n" + tool_schema_text(profile)
+    )
+    convo = [{"role": "system", "content": system}]
+    for h in (history or [])[-6:]:
+        convo.append({"role": h["role"], "content": h["content"]})
+    convo.append({"role": "user", "content": message})
+    steps: list[dict] = []
+    final_text = ""
+    model_used = None
+    tool_calls = 0
+    consecutive_errors = 0
+    for _ in range(max_steps + 2):  # extra turns: the final answer after tool calls
+        if cancel_event is not None and cancel_event.is_set():
+            break  # user pressed stop: synthesize from observations so far
+        data, used = llm.chat(convo, temperature=0.3)
+        if data is None:
+            break
+        model_used = used or model_used
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except Exception:
+            break
+        decision = llm.extract_json_object(content)
+        if decision is None:
+            break
+        if decision.get("thought"):
+            _emit({"type": "thought", "text": str(decision["thought"])[:300]})
+        final = str(decision.get("final") or "").strip()
+        if final:
+            final_text = final
+            break
+        tool = str(decision.get("tool") or "")
+        params = decision.get("params") if isinstance(decision.get("params"), dict) else {}
+        if "mode" in params and params.get("mode") not in MODES:
+            params["mode"] = "text_to_video"
+        if tool_calls >= max_steps:
+            break  # step budget spent: synthesize from observations below
+        if tool not in allowed:
+            result = {"tool": tool or "(none)", "status": "error",
+                      "summary": f"Tool '{tool}' is not available to the {profile} agent. "
+                                 f"Available: {', '.join(sorted(allowed))}."}
+            if decision.get("thought"):
+                result["thought"] = str(decision["thought"])[:300]
+            steps.append(result)
+            _emit({"type": "tool", "step": result})
+            consecutive_errors += 1
+            convo.append({"role": "user", "content":
+                          f"Tool result for {tool} (status error): {result['summary']}\n"
+                          "Pick a valid tool or finish."})
+            if consecutive_errors >= 2:
+                break
+            continue
+        tool_calls += 1
+        result = call_tool(session_id, tool, params, attachments, context or {})
+        if decision.get("thought"):
+            result["thought"] = str(decision["thought"])[:300]
+        steps.append(result)
+        _emit({"type": "tool", "step": result})
+        if result.get("status") == "needs_input":
+            final_text = result.get("summary") or "I need one more input to continue."
+            break
+        consecutive_errors = consecutive_errors + 1 if result.get("status") == "error" else 0
+        convo.append({"role": "user", "content":
+                      f"Tool result for {tool} (status {result.get('status')}): "
+                      f"{json.dumps(result, default=str)[:1500]}\n"
+                      'Decide the next step: another {"tool": ...} call or {"final": ...}.'})
+        if consecutive_errors >= 2:
+            break
+    if not steps and not final_text:
+        return None  # model never engaged -> single-shot/local planner
+    if not final_text:
+        summaries = [str(st.get("summary") or "").strip() for st in steps if st.get("summary")]
+        final_text = summaries[-1] if summaries else "Here's where things stand - check the Jobs panel."
+    return final_text, steps, f"llm-loop:{model_used or 'model'}"
+
+
 def handle_message(session_id: str, message: str, attachments: list[Path] | None = None,
-                   context: dict | None = None) -> dict:
+                   context: dict | None = None, on_event=None, cancel_event=None) -> dict:
     session = get_session(session_id)
     if session is None:
         raise KeyError(session_id)
@@ -1027,9 +1252,22 @@ def handle_message(session_id: str, message: str, attachments: list[Path] | None
     if pref and not ctx.get("template"):
         ctx["template"] = pref
     attachments, ref_notes = _resolve_reference(session_id, message, attachments)
-    plan, planner = make_plan(message, attachments, history, ctx)
-    results = execute_steps(session_id, plan.get("steps") or [], attachments, ctx)
-    reply = plan.get("reply") or "On it."
+    # Claude way first: iterative tool-use loop (think -> tool -> observe)
+    # when an LLM is configured; single-shot planners remain the fallback.
+    profile = ctx.get("agent_profile") if ctx.get("agent_profile") in AGENT_PROFILES else "general"
+    looped = run_agent_loop(session_id, message, attachments, history, ctx, profile, on_event=on_event, cancel_event=cancel_event)
+    if looped is not None:
+        reply, results, planner = looped
+    else:
+        plan, planner = make_plan(message, attachments, history, ctx)
+        results = execute_steps(session_id, plan.get("steps") or [], attachments, ctx)
+        if on_event is not None:
+            for _r in results:
+                try:
+                    on_event({"type": "tool", "step": _r})
+                except Exception:
+                    pass
+        reply = plan.get("reply") or "On it."
     if ref_notes:
         reply = " ".join(ref_notes) + " " + reply
     job_ids = [r["job_id"] for r in results if r.get("job_id")]
@@ -1037,6 +1275,11 @@ def handle_message(session_id: str, message: str, attachments: list[Path] | None
         job_ids.extend(r.get("job_ids") or [])
     if job_ids:
         reply += f" Job(s) started: {', '.join(j[:8] + '…' for j in job_ids)} (see Jobs panel)."
+    if on_event is not None:
+        try:
+            on_event({"type": "final", "text": reply})
+        except Exception:
+            pass
     assistant_msg = _add_message(session_id, "assistant", reply, steps=results)
     return {"user_message": user_msg, "assistant_message": assistant_msg,
             "planner": planner, "steps": results}

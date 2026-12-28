@@ -19,7 +19,18 @@ from app.main import app  # noqa: E402
 _TINY_MP4: bytes | None = None
 
 
+def test_health_echoes_sanitized_instance_id():
+    with TestClient(app) as client:
+        r = client.get("/api/health", headers={"X-Instance-Id": "studio-alpha!!"})
+        assert r.status_code == 200
+        assert r.json()["instance_id"] == "studio-alpha"
+        r2 = client.get("/api/health")
+        assert r2.status_code == 200
+        assert r2.json()["instance_id"] == "default"
+
+
 def _tiny_mp4() -> bytes:
+
     """A real 0.5s mp4 generated with ffmpeg (live pipeline needs real media)."""
     global _TINY_MP4
     if _TINY_MP4 is None:
@@ -114,12 +125,26 @@ def test_models_endpoint_lists_verified_official_ids():
 def test_templates_endpoint_lists_named_templates():
     with TestClient(app) as client:
         names = {t["name"] for t in client.get("/api/oris/templates").json()["templates"]}
-        assert {"Video Generator", "VACE Edit", "Image-to-Video", "Image Generator"} <= names
+        assert {"Video Generator", "VACE Edit", "Image-to-Video"} <= names
         # former-name alias serves the same catalog
         assert client.get("/api/antwan/templates").json()["templates"]
         tpl = next(t for t in client.get("/api/oris/templates").json()["templates"]
                    if t["name"] == "Video Generator")
         assert tpl["model_type"] == "ltx2_25_22B_distilled" and tpl["defaults"]["num_inference_steps"] == 8
+
+
+def test_download_all_zips_outputs():
+    import io
+    import zipfile
+    with TestClient(app) as client:
+        r = client.post("/api/jobs", data={"mode": "text_to_video", "prompt": "zip me"})
+        job = wait_for(client, r.json()["id"])
+        assert job["status"] == "succeeded", job
+        z = client.get(f"/api/jobs/{job['id']}/download-all")
+        assert z.status_code == 200 and "zip" in z.headers["content-type"]
+        names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
+        assert names == job["output_names"]
+        assert client.get("/api/jobs/nope/download-all").status_code == 404
 
 
 def test_wangp_checkout_endpoint():
@@ -150,3 +175,76 @@ def test_validation():
         assert client.get("/api/jobs/nope").status_code == 404
         # path traversal on file download
         assert client.get("/api/jobs/x/files/..%2F..%2Fsecret").status_code == 404
+
+
+def test_gallery_download_all_zip():
+    import io
+    import zipfile
+    with TestClient(app) as client:  # lifespan starts the queue worker
+        r = client.post("/api/jobs", data={"mode": "text_to_video", "prompt": "gallery zip check",
+                                           "video_length": 24, "resolution": "640x360"})
+        assert r.status_code == 201
+        job = r.json()
+        done = wait_for(client, job["id"])
+        assert done["status"] == "succeeded", done
+        z = client.get("/api/gallery/download-all")
+        assert z.status_code == 200 and z.headers["content-type"] == "application/zip"
+        names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
+        assert any(n.startswith(job["id"][:8] + "/") and n.endswith(".mp4") for n in names), names
+
+
+def test_list_jobs_limit_is_clamped():
+    client = TestClient(app)
+    one = client.get("/api/jobs?limit=1").json()["jobs"]
+    assert len(one) <= 1
+    neg = client.get("/api/jobs?limit=-5")
+    assert neg.status_code == 200  # clamped to 1..500, never SQL LIMIT -1 (unbounded)
+    assert len(neg.json()["jobs"]) <= 500
+
+
+def test_serve_file_rejects_traversal_job_ids():
+    with TestClient(app) as client:
+        r = client.post("/api/jobs", data={"mode": "text_to_video", "prompt": "traversal check",
+                                           "video_length": 24, "resolution": "640x360"})
+        job = wait_for(client, r.json()["id"])
+        assert job["status"] == "succeeded", job
+        name = job["output_names"][0]
+        ok = client.get(f"/api/jobs/{job['id']}/files/{name}")
+        assert ok.status_code == 200  # legitimate file still serves
+        for evil in ("..", "%2E%2E", "..%2F.."):
+            resp = client.get(f"/api/jobs/{evil}/files/credentials.json")
+            assert resp.status_code == 404, (evil, resp.status_code)
+        trav = client.get(f"/api/jobs/{job['id']}/files/..%2F..%2Fcredentials.json")
+        assert trav.status_code == 404
+
+
+def test_health_reports_queue_state():
+    with TestClient(app) as client:  # lifespan starts the worker
+        h = client.get("/api/health").json()
+        assert h["queue"]["worker_alive"] is True
+        assert isinstance(h["queue"]["counts"], dict)
+        assert all(isinstance(v, int) for v in h["queue"]["counts"].values())
+
+
+def test_gallery_download_selected_zip():
+    import io
+    import zipfile
+    with TestClient(app) as client:
+        r = client.post("/api/jobs", data={"mode": "text_to_video", "prompt": "selected zip check",
+                                           "video_length": 24, "resolution": "640x360"})
+        assert r.status_code == 201
+        job = wait_for(client, r.json()["id"])
+        assert job["status"] == "succeeded", job
+        name = job["output_names"][0]
+        z = client.post("/api/gallery/download-selected", json={"items": [
+            {"job_id": job["id"], "name": name},
+            {"job_id": job["id"], "name": "../../etc/passwd"},
+        ]})
+        assert z.status_code == 200 and z.headers["content-type"] == "application/zip"
+        assert z.headers.get("x-selected-count") == "1"
+        assert zipfile.ZipFile(io.BytesIO(z.content)).namelist() == [f"{job['id'][:8]}/{name}"]
+        assert client.post("/api/gallery/download-selected", json={"items": []}).status_code == 400
+        assert client.post("/api/gallery/download-selected", json={"items": [
+            {"job_id": "../x", "name": name}]}).status_code == 400
+        assert client.post("/api/gallery/download-selected", json={"items": [
+            {"job_id": job["id"], "name": "../../etc/passwd"}]}).status_code == 404

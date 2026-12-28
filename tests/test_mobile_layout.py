@@ -1,34 +1,93 @@
-"""Mobile-app layout: bottom tab bar + phone CSS. (No PWA — by design; the
-site is a responsive web app, not an installable PWA.)
-
-Run: python -m pytest tests/test_mobile_layout.py -q
-"""
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_mobile_tabbar_and_panel_anchors():
-    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+def _read(rel: str) -> str:
+    return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def test_modular_frontend_structure():
+    assert (ROOT / "frontend/src/api.js").exists()
+    assert (ROOT / "frontend/src/store/useAntwanCore.js").exists()
+    for view in ("CreateView.jsx", "JobsView.jsx", "GalleryView.jsx", "OrisView.jsx", "SetupView.jsx"):
+        assert (ROOT / "frontend/src/components" / view).exists()
+
+
+def test_app_shell_uses_core_and_five_tabs():
+    app = _read("frontend/src/App.jsx")
+    assert "useAntwanCore" in app
+    for tab in ("Oris", "Create", "Jobs", "Gallery", "Setup"):
+        assert tab in app
+    assert "studio-sidebar" in app
+    assert "studio-topbar" in app
+    assert "studio-console-line" in app
+    assert "studio-copilot" in app
+    assert "New video" in app
     assert "mobile-tabbar" in app
-    # Easy Colab connect: one-tap URL copy + one-click end-to-end test job
-    assert "copyColabUrl" in app and "Copy URL" in app
-    assert "sendTestJob" in app and "Send tiny test job via Colab" in app
-    for panel in ("create-panel", "jobs-panel", "agent-panel", "credentials-panel"):
-        assert f'id="{panel}"' in app
-
-    css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
-    assert "@media (max-width: 900px)" in css
-    assert "safe-area-inset-bottom" in css
-    assert ".mobile-tabbar" in css
+    assert "Colab GPU · AI" in app
 
 
-def test_no_pwa_artifacts():
-    # Deliberately NOT a PWA: no manifest, no icon, no service worker.
-    assert not (ROOT / "frontend/public/manifest.webmanifest").exists()
-    assert not (ROOT / "frontend/public/sw.js").exists()
-    html = (ROOT / "frontend/index.html").read_text(encoding="utf-8")
-    assert 'rel="manifest"' not in html
-    assert "apple-mobile-web-app" not in html
-    main = (ROOT / "frontend/src/main.jsx").read_text(encoding="utf-8")
-    assert "serviceWorker" not in main
+def test_editorial_light_theme_present():
+    main = _read("frontend/src/main.jsx")
+    css = _read("frontend/src/index.css")
+    assert "defaultAlgorithm" in main
+    assert "#171717" in main
+    assert "linear-gradient" not in css
+    assert ".wv-prompt-card" in css
+
+
+def test_create_view_wan_video_style():
+    create = _read("frontend/src/components/CreateView.jsx")
+    assert "Text → Video" in create
+    assert "Image → Video" in create
+    assert "Recreate" in create
+    assert "Connect your GPU to start" in create
+    assert "Advanced — " in create
+    assert "Shape" in create and "Length" in create and "Quality" in create
+
+
+def test_jobs_and_gallery_views():
+    jobs = _read("frontend/src/components/JobsView.jsx")
+    gallery = _read("frontend/src/components/GalleryView.jsx")
+    assert "statusFilter" in jobs and "modeFilter" in jobs
+    assert "Cancel" in jobs and "Retry" in jobs and "MP4" in jobs and "Delete" in jobs
+    assert "Completed videos will appear here" in gallery
+
+
+def test_oris_view_clean_chat():
+    oris = _read("frontend/src/components/OrisView.jsx")
+    assert "messages.length === 0" in oris
+    assert "Read-only" in oris and '"creator"' in oris
+    assert "Stop" in oris and "Send" in oris
+    assert "compact" in oris
+
+
+def test_setup_view_ollama_and_status_badges():
+    setup = _read("frontend/src/components/SetupView.jsx")
+    assert "GPU connected" in setup
+    assert "GPU not connected" in setup
+    assert "Use Ollama preset (no key)" in setup
+    assert "Test Colab bridge" in setup
+    assert "http://127.0.0.1:11434/v1" in setup
+
+
+def test_app_core_owns_state_and_streaming():
+    core = _read("frontend/src/store/useAntwanCore.js")
+    assert "/api/oris/chat/stream" in core
+    assert "AbortController" in core
+    assert "submitJob" in core and "validateJob" in core
+    assert "saveCredentials" in core and "testBridge" in core
+    assert "gpuConnected" in core
+    assert "updateApiKey" in core
+    assert "switchInstance" in core
+    assert "authHeaders" in core
+
+
+def test_api_client_supports_instance_and_auth():
+    api_js = _read("frontend/src/api.js")
+    setup = _read("frontend/src/components/SetupView.jsx")
+    assert "X-Instance-Id" in api_js
+    assert "X-API-Key" in api_js
+    assert "Switch instance" in setup
+    assert "App access key" in setup
