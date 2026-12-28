@@ -18,6 +18,7 @@ export default function SetupView({
   onSaveApiKey,
   onSave,
   onTestBridge,
+  onSendTestJob,
   saving,
   testing,
   testResult,
@@ -141,6 +142,9 @@ export default function SetupView({
             <Button icon={<ApiOutlined />} loading={testing} onClick={onTestBridge}>
               Test Colab bridge
             </Button>
+            {onSendTestJob && (
+              <Button onClick={onSendTestJob}>Send test job</Button>
+            )}
             <Button onClick={applyOllamaPreset}>Use Ollama preset (no key)</Button>
           </Space>
         </Form>
