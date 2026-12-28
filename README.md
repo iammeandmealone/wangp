@@ -135,7 +135,7 @@ optional `X-API-Key` auth, and a health banner showing which pipeline is live.
 Pipeline hardening: CLI stdout is read on a thread, so cancel/timeout fire even
 if WanGP goes silent, and CLI failures carry WanGP's last output in the job
 error; Colab polling tolerates transient tunnel blips (6 retries) before
-failing; `WANGP_TIMEOUT_SECONDS` optionally bounds cli/colab runs (0 = none).
+failing; `WANGP_TIMEOUT_SECONDS` optionally bounds cli/colab/api runs (0 = none); api mode polls `SessionJob.result(timeout=…)` so cancel/timeout work there too, understands WanGP's `StreamMessage`/`ProgressUpdate` callbacks, and surfaces `GenerationError` messages in the job error.
 
 ### API
 

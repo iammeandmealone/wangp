@@ -336,65 +336,108 @@ class ApiPipeline:
             raise PipelineError(f"WanGP not found at {root}. Set WANGP_ROOT=/path/to/WanGP checkout")
         if root not in sys.path:
             sys.path.insert(0, root)
-
-        from shared.api import init  # WanGP's documented API entrypoint
+        try:
+            from shared.api import init  # WanGP's documented API entrypoint (docs/API.md)
+        except Exception as e:
+            raise PipelineError(f"WanGP API unavailable (shared.api import failed): {e}") from e
 
         settings = build_settings(job, input_paths)
+        last_pct = [0]
 
-        pipeline = self
+        def _report(pct, stage):
+            # Monotonic: on_status (10%) must not drag a later progress back.
+            pct = max(last_pct[0], max(3, min(97, int(pct))))
+            last_pct[0] = pct
+            progress_cb(pct, str(stage)[:160])
 
         class Callbacks:
             def on_status(self, status):
                 if status:
-                    progress_cb(10, str(status).strip()[:160])
+                    _report(10, str(status).strip())
 
             def on_progress(self, update):
-                pct = getattr(update, "progress", 0) or 0
-                stage = getattr(update, "status", "") or "Generating"
-                progress_cb(max(3, min(97, int(pct))), str(stage)[:160])
+                # ProgressUpdate(progress, phase, status, current_step, total_steps)
+                stage = getattr(update, "status", "") or getattr(update, "phase", "") or "Generating"
+                cur, total = getattr(update, "current_step", None), getattr(update, "total_steps", None)
+                if cur is not None and total:
+                    stage = f"[{cur}/{total}] {stage}"
+                _report(getattr(update, "progress", 0) or 0, stage)
 
-            def on_stream(self, line):  # console capture, if used
-                m = PROGRESS_RE.search(line or "")
+            def on_stream(self, line):
+                # Real payload is StreamMessage(stream, text) — accept str too.
+                text = str(getattr(line, "text", line) or "")
+                m = PROGRESS_RE.search(text)
                 if m and int(m.group(2)) > 0:
-                    progress_cb(max(3, min(97, int(int(m.group(1)) / int(m.group(2)) * 100))), line.strip()[:160])
+                    _report(int(int(m.group(1)) / int(m.group(2)) * 100), text.strip())
+                elif text.strip():
+                    _report(5, text.strip())
 
-        session = init(root=Path(root), output_dir=output_dir, callbacks=Callbacks(),
-                       cli_args=config.WANGP_CLI_ARGS or None, console_output=False)
+        try:
+            session = init(root=Path(root), output_dir=output_dir, callbacks=Callbacks(),
+                           cli_args=list(config.WANGP_CLI_ARGS or []), console_output=False)
+        except Exception as e:
+            raise PipelineError(f"WanGP API session init failed: {e}") from e
         # Fill model defaults so required keys for this model_type exist.
         try:
             defaults = session.get_default_settings(settings.get("model_type", "")) or {}
-            merged = {**defaults, **settings}
-            settings = merged
+            settings = {**defaults, **settings}
         except Exception:
             pass  # defaults are best-effort; our explicit fields still apply
 
         if is_cancelled():
             raise Cancelled()
         session_job = session.submit_task(settings, callbacks=Callbacks())
-        # Poll our cancel flag -> session_job.cancel()
-        def watcher():
-            while not getattr(session_job, "done", True):
-                if is_cancelled():
-                    try:
-                        session_job.cancel()
-                    except Exception:
-                        pass
-                    return
-                time.sleep(0.5)
-        t = threading.Thread(target=watcher, daemon=True)
-        t.start()
 
-        result = session_job.result()
-        if is_cancelled():
+        # Poll result(timeout=...) in slices so cancel/timeout stay responsive
+        # even if the WanGP task hangs (a bare result() would block forever).
+        started = time.monotonic()
+        timeout = float(config.WANGP_TIMEOUT_SECONDS or 0)
+        result = None
+        while result is None:
+            if is_cancelled():
+                try:
+                    session_job.cancel()
+                except Exception:
+                    pass
+                try:
+                    session_job.result(timeout=5)  # brief wind-down grace
+                except Exception:
+                    pass
+                raise Cancelled()
+            if timeout and time.monotonic() - started > timeout:
+                try:
+                    session_job.cancel()
+                except Exception:
+                    pass
+                raise PipelineError(f"WanGP API job timed out after {int(timeout)}s")
+            try:
+                result = session_job.result(timeout=0.5)
+            except TimeoutError:
+                continue
+            except TypeError:
+                # Alternate SessionJob without a timeout kwarg: poll `done`.
+                if getattr(session_job, "done", False):
+                    result = session_job.result()
+                else:
+                    time.sleep(0.5)
+
+        if is_cancelled() or getattr(result, "cancelled", False):
             raise Cancelled()
         if not getattr(result, "success", False):
-            raise PipelineError("WanGP API task failed (check WanGP logs)")
+            # GenerationResult.errors: GenerationError(message, stage) — surface them.
+            errors = [str(getattr(e, "message", e) or e).strip()
+                      for e in (getattr(result, "errors", []) or [])]
+            detail = "; ".join(e for e in errors if e)[:800]
+            raise PipelineError(f"WanGP API task failed: {detail}" if detail
+                                else "WanGP API task failed (no error details from WanGP)")
         outputs = [Path(p) for p in (getattr(result, "generated_files", []) or []) if Path(p).exists()]
+        if not outputs:  # fall back to artifact paths
+            outputs = [Path(a.path) for a in (getattr(result, "artifacts", ()) or [])
+                       if getattr(a, "path", None) and Path(a.path).exists()]
         if not outputs:
-            raise PipelineError("WanGP API finished but returned no generated_files")
+            raise PipelineError("WanGP API finished but returned no generated files")
         progress_cb(100, "Done")
         return outputs
-
 
 # --------------------------------------------------------------------------- #
 # Live pipeline: REAL cpu video processing with ffmpeg (no GPU).
