@@ -250,3 +250,12 @@ def test_jobs_outputs_open_in_gallery():
     assert app.count("View in Gallery") == 2
     assert "function openInGallery(job, name)" in app
     assert 'setPage("gallery")' in app
+
+
+def test_create_draft_autosaves_locally():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "antwan.createDraft.v1" in app
+    assert "localStorage.getItem(CREATE_DRAFT_KEY)" in app
+    assert "localStorage.setItem(CREATE_DRAFT_KEY" in app
+    assert "attached files are not saved" in app
+    assert "Clear draft" in app

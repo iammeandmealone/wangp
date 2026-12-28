@@ -30,6 +30,7 @@ const STATUS_COLORS = {
   queued: "default", running: "processing", succeeded: "success",
   failed: "error", cancelled: "warning",
 };
+const CREATE_DRAFT_KEY = "antwan.createDraft.v1";
 
 async function apiJson(url, options = {}) {
   const res = await fetch(url, options);
@@ -93,6 +94,51 @@ export default function App() {
   const [endImage, setEndImage] = useState(null);     // File | null (i2v end frame)
   const [refVideo, setRefVideo] = useState(null);     // File | null (recreate guide video)
   const [refImages, setRefImages] = useState([]);     // File[] (recreate reference images)
+  const [draftReady, setDraftReady] = useState(false); // true once any saved draft is restored
+
+  // Create draft autosave: text/settings fields only (browser File objects cannot be restored).
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(CREATE_DRAFT_KEY);
+      if (raw) {
+        const d = JSON.parse(raw);
+        if (d && typeof d === "object") {
+          if (MODE_OPTIONS.some((o) => o.value === d.mode)) setMode(d.mode);
+          if (typeof d.prompt === "string") setPrompt(d.prompt);
+          if (typeof d.negativePrompt === "string") setNegativePrompt(d.negativePrompt);
+          if (typeof d.modelType === "string") setModelType(d.modelType);
+          if (typeof d.resolution === "string" && d.resolution) setResolution(d.resolution);
+          if (typeof d.settingsText === "string") setSettingsText(d.settingsText);
+          if (typeof d.templateName === "string") setTemplateName(d.templateName);
+          if (Number.isFinite(d.videoLength)) setVideoLength(d.videoLength);
+          if (Number.isFinite(d.steps)) setSteps(d.steps);
+          if (Number.isFinite(d.seed)) setSeed(d.seed);
+        }
+      }
+    } catch { /* corrupted draft ignored */ }
+    setDraftReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!draftReady) return undefined;
+    const t = setTimeout(() => {
+      try {
+        localStorage.setItem(CREATE_DRAFT_KEY, JSON.stringify({
+          mode, prompt, negativePrompt, modelType, resolution,
+          videoLength, steps, seed, settingsText, templateName,
+        }));
+      } catch { /* storage full/blocked: draft is best-effort */ }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [draftReady, mode, prompt, negativePrompt, modelType, resolution, videoLength, steps, seed, settingsText, templateName]);
+
+  function clearCreateDraft() {
+    try { localStorage.removeItem(CREATE_DRAFT_KEY); } catch { /* ignore */ }
+    setMode("video_recreate"); setPrompt(""); setNegativePrompt("");
+    setModelType(""); setTemplateName(""); setResolution("832x480");
+    setVideoLength(81); setSteps(30); setSeed(-1); setSettingsText("");
+    setFormError("");
+  }
 
   // Agent state
   const [sessions, setSessions] = useState([]);
@@ -968,6 +1014,10 @@ export default function App() {
                   <Button className="validate-btn" icon={<ExperimentOutlined />} loading={wangpValidating} onClick={validateWithWangp}>
                     Validate in WanGP
                   </Button>
+                </div>
+                <div style={{ marginTop: 8 }}>
+                  <Text type="secondary" style={{ fontSize: 12.5 }}>Draft autosaves in this browser only — attached files are not saved.</Text>{" "}
+                  <Button type="link" size="small" danger onClick={clearCreateDraft} style={{ paddingInline: 0 }}>Clear draft</Button>
                 </div>
                 {wangpResult && (
                   <>
