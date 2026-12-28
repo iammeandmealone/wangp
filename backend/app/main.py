@@ -1,0 +1,221 @@
+"""WanGP Studio backend: upload -> queue -> WanGP pipeline -> result.
+
+Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000   (from backend/)
+"""
+from __future__ import annotations
+
+import json
+import mimetypes
+import re
+import shutil
+from pathlib import Path
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import config, db
+from .queue_worker import request_cancel, start_worker, stop_worker
+
+FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+
+# Curated starting points. model_type strings are WanGP's own ids; the UI also
+# allows free text, and WANGP_MODE=api merges get_default_settings() for the
+# chosen model. Verify/extend via WanGP UI "Export Settings" for your model.
+DEFAULT_MODELS = [
+    {"model_type": "ltx2_22B_distilled", "name": "LTX-2 22B Distilled (video)", "mode": "text_to_video"},
+    {"model_type": "", "name": "Wan 2.2 (set exact id from your WanGP install)", "mode": "video_recreate"},
+]
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    config.ensure_dirs()
+    start_worker()
+    try:
+        yield
+    finally:
+        stop_worker()
+
+
+app = FastAPI(title="WanGP Studio", version="1.0.0", lifespan=lifespan)
+
+
+def _check_key(x_api_key: str | None) -> None:
+    if config.API_KEY and x_api_key != config.API_KEY:
+        raise HTTPException(status_code=401, detail="Missing/invalid X-API-Key")
+
+
+@app.get("/api/health")
+def health():
+    return {
+        "ok": True,
+        "mode": config.WANGP_MODE,
+        "wangp_root": str(config.WANGP_ROOT),
+        "wangp_found": (config.WANGP_ROOT / "wgp.py").exists(),
+        "auth_required": bool(config.API_KEY),
+    }
+
+
+@app.get("/api/models")
+def models():
+    return {"models": DEFAULT_MODELS, "note": "model_type is free text — copy it from WanGP Export Settings"}
+
+
+def _public_job(job: dict) -> dict:
+    """Strip absolute server paths; expose basenames only."""
+    out = {k: v for k, v in job.items() if k not in {"inputs", "outputs"}}
+    out["input_names"] = [Path(p).name for p in job.get("inputs", [])]
+    out["output_names"] = [Path(p).name for p in job.get("outputs", [])]
+    return out
+
+
+def _safe_name(name: str) -> str:
+    name = Path(name).name
+    return re.sub(r"[^A-Za-z0-9._-]", "_", name) or "file"
+
+
+@app.post("/api/jobs", status_code=201)
+async def create_job(
+    prompt: str = Form(""),
+    negative_prompt: str = Form(""),
+    mode: str = Form("text_to_video"),
+    model_type: str = Form(""),
+    resolution: str = Form("832x480"),
+    video_length: int = Form(81),
+    num_inference_steps: int = Form(30),
+    seed: int = Form(-1),
+    settings: str = Form("{}"),  # advanced passthrough JSON (model-specific keys)
+    files: list[UploadFile] = File(default=[]),
+    x_api_key: str | None = Header(default=None),
+):
+    _check_key(x_api_key)
+    if mode not in {"text_to_video", "image_to_video", "video_recreate"}:
+        raise HTTPException(422, f"Unknown mode {mode!r}")
+    if mode != "text_to_video" and not prompt.strip() and not files:
+        raise HTTPException(422, "Provide a prompt and/or a reference file")
+    try:
+        extra = json.loads(settings or "{}")
+        if not isinstance(extra, dict):
+            raise ValueError()
+    except Exception:
+        raise HTTPException(422, "settings must be a JSON object")
+
+    job = db.create_job(
+        mode=mode, prompt=prompt, negative_prompt=negative_prompt, model_type=model_type,
+        resolution=resolution, video_length=video_length,
+        num_inference_steps=num_inference_steps, seed=seed, settings=extra,
+    )
+    upload_dir = db.job_dir(job["id"])
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    saved: list[str] = []
+    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
+    for f in files or []:
+        if not f.filename:
+            continue
+        ext = Path(f.filename).suffix.lower()
+        if ext not in config.ALLOWED_EXTENSIONS:
+            raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
+        dest = upload_dir / _safe_name(f.filename)
+        size = 0
+        with dest.open("wb") as out:
+            while chunk := await f.read(1024 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    dest.unlink(missing_ok=True)
+                    raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
+                out.write(chunk)
+        saved.append(str(dest))
+
+    if mode == "image_to_video" and not any(p.lower().endswith((".png", ".jpg", ".jpeg", ".webp")) for p in saved):
+        raise HTTPException(422, "image_to_video needs an image upload (start frame)")
+    if mode == "video_recreate" and not any(p.lower().endswith((".mp4", ".mov", ".webm", ".mkv", ".avi")) for p in saved):
+        raise HTTPException(422, "video_recreate needs a reference video upload")
+
+    db.update_job(job["id"], inputs=saved)
+    return _public_job(db.get_job(job["id"]))
+
+
+@app.get("/api/jobs")
+def list_jobs(limit: int = 100):
+    # Only expose basenames for outputs/inputs in list view + a playable URL.
+    return {"jobs": [_public_job(j) for j in db.list_jobs(limit=min(limit, 500))]}
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str):
+    job = db.get_job(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    return _public_job(job)
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str, x_api_key: str | None = Header(default=None)):
+    _check_key(x_api_key)
+    job = db.get_job(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    if job["status"] == "queued":
+        db.update_job(job_id, status="cancelled", stage="Cancelled", progress=0)
+    elif job["status"] == "running":
+        request_cancel(job_id)
+        db.update_job(job_id, stage="Cancelling...")
+    return _public_job(db.get_job(job_id))
+
+
+@app.post("/api/jobs/{job_id}/retry", status_code=201)
+def retry_job(job_id: str, x_api_key: str | None = Header(default=None)):
+    _check_key(x_api_key)
+    old = db.get_job(job_id)
+    if not old:
+        raise HTTPException(404, "job not found")
+    # Copy uploads into the new job dir so the retry is self-contained.
+    new = db.create_job(
+        mode=old["mode"], prompt=old["prompt"], negative_prompt=old["negative_prompt"],
+        model_type=old["model_type"], resolution=old["resolution"],
+        video_length=old["video_length"], num_inference_steps=old["num_inference_steps"],
+        seed=old["seed"], settings=old.get("settings") or {},
+    )
+    dest_dir = db.job_dir(new["id"])
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    copied = []
+    for p in old.get("inputs", []):
+        src = Path(p)
+        if src.exists():
+            dst = dest_dir / src.name
+            shutil.copyfile(src, dst)
+            copied.append(str(dst))
+    db.update_job(new["id"], inputs=copied)
+    return _public_job(db.get_job(new["id"]))
+
+
+@app.delete("/api/jobs/{job_id}", status_code=204)
+def delete_job(job_id: str, x_api_key: str | None = Header(default=None)):
+    _check_key(x_api_key)
+    if not db.get_job(job_id):
+        raise HTTPException(404, "job not found")
+    if db.get_job(job_id)["status"] == "running":
+        raise HTTPException(409, "cancel the job first")
+    shutil.rmtree(db.job_dir(job_id), ignore_errors=True)
+    shutil.rmtree(db.job_output_dir(job_id), ignore_errors=True)
+    db.delete_job(job_id)
+    return JSONResponse(status_code=204, content=None)
+
+
+@app.get("/api/jobs/{job_id}/files/{filename}")
+def serve_file(job_id: str, filename: str):
+    """Serve an input/output file (range requests handled by FileResponse)."""
+    name = Path(filename).name  # strips any ../ traversal
+    for base in (db.job_output_dir(job_id), db.job_dir(job_id)):
+        candidate = base / name
+        if candidate.is_file():
+            media = mimetypes.guess_type(name)[0] or "application/octet-stream"
+            return FileResponse(candidate, media_type=media, filename=name)
+    raise HTTPException(404, "file not found")
+
+
+# Serve the static frontend at / (mounted last so /api/* wins)
+if FRONTEND_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")

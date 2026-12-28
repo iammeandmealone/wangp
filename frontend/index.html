@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WanGP Studio — Recreate Videos</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>🎬 WanGP Studio</h1>
+    <p class="sub">Recreate / edit videos with the WanGP pipeline — upload, prompt, generate, download.</p>
+  </div>
+  <div id="health" class="health">checking pipeline…</div>
+</header>
+
+<main>
+  <section class="panel" id="create-panel">
+    <h2>Create a job</h2>
+    <form id="create-form">
+      <label>Mode
+        <select id="mode" name="mode">
+          <option value="text_to_video">Text → Video</option>
+          <option value="image_to_video">Image → Video (start frame)</option>
+          <option value="video_recreate" selected>Video Recreate / Edit (reference video + prompt)</option>
+        </select>
+      </label>
+
+      <label>Prompt — describe the new video / the change you want
+        <textarea id="prompt" name="prompt" rows="3" placeholder="e.g. Same motion and camera, but a rainy neon Tokyo street at night, cinematic…"></textarea>
+      </label>
+      <label>Negative prompt (optional)
+        <input id="negative_prompt" name="negative_prompt" placeholder="blurry, deformed…">
+      </label>
+
+      <div id="dropzone">
+        <p><strong>Drop reference file(s) here</strong> or click to browse<br>
+        <span class="hint">video (.mp4/.mov/.webm) for Recreate · image for Image→Video · audio for reference</span></p>
+        <input id="files" name="files" type="file" multiple accept="video/*,image/*,audio/*">
+        <ul id="file-list"></ul>
+      </div>
+
+      <div class="grid">
+        <label>Model type (WanGP id)
+          <input id="model_type" name="model_type" list="model-list" placeholder="ltx2_22B_distilled">
+          <datalist id="model-list"></datalist>
+          <span class="hint">Copy the exact id from WanGP → Export Settings for your model.</span>
+        </label>
+        <label>Resolution
+          <select id="resolution" name="resolution">
+            <option>832x480</option><option>1280x720</option><option>720x1280</option>
+            <option>1024x1024</option><option>640x360</option>
+          </select>
+        </label>
+        <label>Video length (frames)
+          <input id="video_length" name="video_length" type="number" value="81" min="1" max="2000">
+        </label>
+        <label>Inference steps
+          <input id="num_inference_steps" name="num_inference_steps" type="number" value="30" min="1" max="200">
+        </label>
+        <label>Seed (-1 = random)
+          <input id="seed" name="seed" type="number" value="-1">
+        </label>
+        <label>API key (only if server requires it)
+          <input id="api_key" type="password" placeholder="optional">
+        </label>
+      </div>
+
+      <details>
+        <summary>Advanced — model-specific WanGP settings (JSON passthrough)</summary>
+        <textarea id="settings" rows="4" placeholder='{"image_start": "...", "guidance_scale": 5} — keys depend on the model; these override the fields above.'></textarea>
+      </details>
+
+      <button type="submit" id="submit-btn">▶ Create job</button>
+      <p id="form-error" class="error" role="alert"></p>
+    </form>
+  </section>
+
+  <section class="panel" id="jobs-panel">
+    <div class="row-between"><h2>Jobs</h2><button id="refresh-btn" type="button">↻ Refresh</button></div>
+    <p class="hint">One GPU job runs at a time (queue). Progress updates automatically.</p>
+    <div id="jobs"><p class="empty">No jobs yet — create one on the left.</p></div>
+  </section>
+</main>
+
+<footer>
+  <p>Pipeline: this site → queue → WanGP (<code>python wgp.py --process settings.json</code> or in-process <code>shared.api</code>).
+  Set <code>WANGP_MODE=fake|cli|api</code> + <code>WANGP_ROOT</code> on the server. See README.md.</p>
+</footer>
+<script src="/app.js"></script>
+</body>
+</html>

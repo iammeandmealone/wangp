@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+data/uploads/*
+data/outputs/*
+data/*.db
+data/*.db-wal
+data/*.db-shm
+!data/uploads/.gitkeep
+!data/outputs/.gitkeep
+WanGP/
+
+.venv/
+data/test/
