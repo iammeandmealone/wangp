@@ -71,7 +71,7 @@ CREATE INDEX IF NOT EXISTS idx_oris_messages_session ON oris_messages(session_id
 CREATE INDEX IF NOT EXISTS idx_oris_sessions_updated ON oris_sessions(updated_at);
 """
 
-TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_series", "check_job", "list_jobs", "list_models", "model_info", "validate_settings", "inspect_media", "regenerate_job", "list_templates", "set_default_template", "clear_default_template", "cancel_job", "delete_job"}
+TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_series", "check_job", "list_jobs", "list_models", "model_info", "validate_settings", "inspect_media", "regenerate_job", "list_templates", "list_presets", "set_default_template", "clear_default_template", "cancel_job", "delete_job"}
 MODES = {"text_to_video", "image_to_video", "video_recreate"}  # video-only
 
 TOOL_DEFS = [
@@ -103,6 +103,8 @@ TOOL_DEFS = [
      "params": ["job_id"]},
     {"name": "list_templates", "description": "List Oris's named per-tool templates (model + defaults) and this chat's default template.",
      "params": []},
+    {"name": "list_presets", "description": "List Antwan Studio's custom video model presets (optional mode filter).",
+     "params": ["mode"]},
     {"name": "set_default_template", "description": "Remember a template as this chat's default (like Deepy's configured template); explicit requests still win.",
      "params": ["template"]},
     {"name": "clear_default_template", "description": "Forget this chat's default template.",
@@ -945,6 +947,12 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                     db.delete_job(job["id"])
                     results.append({"tool": tool, "status": "done", "job_id": job["id"],
                                     "summary": f"Deleted job {job['id'][:8]}… and its files."})
+            elif tool == "list_presets":
+                from . import presets as _presets
+                mode = (params.get("mode") or "").strip() or None
+                items = _presets.list_presets(mode)
+                names = ", ".join(p["name"] for p in items)
+                return {"ok": True, "presets": items, "summary": f"Antwan presets ({len(items)}): {names}"}
             elif tool == "list_templates":
                 pref = _default_template(session_id)
                 pub = [{"name": t["name"], "mode": t["mode"], "model_type": t["model_type"],
