@@ -51,25 +51,34 @@ WANGP_COLAB_URL = os.environ.get("WANGP_COLAB_URL", "").strip().rstrip("/")
 WANGP_COLAB_TOKEN = os.environ.get("WANGP_COLAB_TOKEN", "").strip()
 WANGP_COLAB_POLL_SECONDS = float(os.environ.get("WANGP_COLAB_POLL_SECONDS", "2") or 2)
 
-# Oris LLM (backend/app/oris.py) — Oris is Antwan's model: ONE model, ONE
-# API shape, consolidated. Antwan's brain is an OpenAI-compatible chat API
-# standardised on a single model, gpt-4o-mini. Just set a key and that model
-# is used everywhere (planner, /api/health, /api/oris/tools);
-# ORIS_LLM_MODEL / _BASE_URL exist only as overrides for self-hosted
-# OpenAI-compatible endpoints (Ollama/LM Studio). ANTWAN_LLM_* env vars
-# remain as fallbacks from the agent's brief Antwan name (the older
+# Oris LLM infrastructure (backend/app/llm.py) — Oris is Antwan's model:
+# ONE OpenAI-compatible API shape, a two-model chain (a good primary,
+# gpt-4o, with a cheap fast fallback, gpt-4o-mini), then Oris's built-in
+# local planner. Just set a key and the chain activates everywhere
+# (planner, /api/health, the website Credentials panel);
+# ORIS_LLM_MODEL / _FALLBACK_MODEL / _BASE_URL exist only as overrides for
+# self-hosted OpenAI-compatible endpoints (Ollama/LM Studio). ANTWAN_LLM_*
+# env vars remain as fallbacks from the agent's brief Antwan name (the older
 # AGENT_/DEEPY_ ones stay dropped). No key and no explicit model ->
 # ORIS_LLM_MODEL stays "" and Oris uses its built-in offline local planner
-# (no API call at all); any LLM/network/parse failure also falls back to it.
-ORIS_LLM_MODEL_DEFAULT = "gpt-4o-mini"  # the one model Oris standardises on
+# (no API call at all); transient LLM failures are retried with backoff,
+# then the chain falls back model-to-model, and finally to the local planner.
+ORIS_LLM_MODEL_DEFAULT = "gpt-4o"  # good primary model
+ORIS_LLM_FALLBACK_MODEL_DEFAULT = "gpt-4o-mini"  # cheap, fast fallback
 ORIS_LLM_API_KEY = (os.environ.get("ORIS_LLM_API_KEY") or os.environ.get("ANTWAN_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY", "")).strip()
 ORIS_LLM_BASE_URL = (os.environ.get("ORIS_LLM_BASE_URL") or os.environ.get("ANTWAN_LLM_BASE_URL") or "https://api.openai.com/v1").strip()
 ORIS_LLM_MODEL = (os.environ.get("ORIS_LLM_MODEL", "") or os.environ.get("ANTWAN_LLM_MODEL", "")).strip() or (ORIS_LLM_MODEL_DEFAULT if ORIS_LLM_API_KEY else "")
+ORIS_LLM_FALLBACK_MODEL = (os.environ.get("ORIS_LLM_FALLBACK_MODEL", "") or os.environ.get("ANTWAN_LLM_FALLBACK_MODEL", "")).strip() or ORIS_LLM_FALLBACK_MODEL_DEFAULT
+ORIS_LLM_TIMEOUT_SECONDS = int(os.environ.get("ORIS_LLM_TIMEOUT_SECONDS", "20") or 20)
+ORIS_LLM_MAX_RETRIES = int(os.environ.get("ORIS_LLM_MAX_RETRIES", "2") or 2)  # extra attempts per model on transient failures
+ORIS_LLM_RETRY_BACKOFF_SECONDS = float(os.environ.get("ORIS_LLM_RETRY_BACKOFF_SECONDS", "0.5") or 0.5)
 # app-name aliases (config.ANTWAN_LLM_* keeps working for older callers)
 ANTWAN_LLM_MODEL_DEFAULT = ORIS_LLM_MODEL_DEFAULT
+ANTWAN_LLM_FALLBACK_MODEL_DEFAULT = ORIS_LLM_FALLBACK_MODEL_DEFAULT
 ANTWAN_LLM_API_KEY = ORIS_LLM_API_KEY
 ANTWAN_LLM_BASE_URL = ORIS_LLM_BASE_URL
 ANTWAN_LLM_MODEL = ORIS_LLM_MODEL
+ANTWAN_LLM_FALLBACK_MODEL = ORIS_LLM_FALLBACK_MODEL
 
 API_KEY = os.environ.get("WANGP_API_KEY", "").strip()  # if set, mutating routes need X-API-Key
 MAX_UPLOAD_MB = int(os.environ.get("WANGP_MAX_UPLOAD_MB", "512"))

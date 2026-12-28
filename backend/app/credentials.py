@@ -39,7 +39,7 @@ def load_saved() -> dict:
 
 
 def _set_llm(*, api_key: str | None = None, base_url: str | None = None,
-             model: str | None = None) -> None:
+             model: str | None = None, fallback_model: str | None = None) -> None:
     """Set Oris LLM config together with its ANTWAN_LLM_* aliases."""
     if api_key is not None:
         config.ORIS_LLM_API_KEY = api_key
@@ -50,6 +50,9 @@ def _set_llm(*, api_key: str | None = None, base_url: str | None = None,
     if model is not None:
         config.ORIS_LLM_MODEL = model
         config.ANTWAN_LLM_MODEL = model
+    if fallback_model is not None:
+        config.ORIS_LLM_FALLBACK_MODEL = fallback_model
+        config.ANTWAN_LLM_FALLBACK_MODEL = fallback_model
 
 
 def _apply(saved: dict) -> None:
@@ -75,8 +78,11 @@ def _apply(saved: dict) -> None:
         _set_llm(model=model)
     elif config.ORIS_LLM_API_KEY and not config.ORIS_LLM_MODEL:
         # key present (from env or saved) but no explicit model anywhere:
-        # fall back to the one standard model, same rule as config.py.
+        # fall back to the standard good model, same rule as config.py.
         _set_llm(model=config.ORIS_LLM_MODEL_DEFAULT)
+    fallback = str(saved.get("llm_fallback_model") or "").strip()
+    if fallback:
+        _set_llm(fallback_model=fallback)
 
 
 def apply_saved_credentials() -> dict:
@@ -98,6 +104,7 @@ def status() -> dict:
         "llm_key_set": bool(config.ORIS_LLM_API_KEY),
         "llm_base_url": config.ORIS_LLM_BASE_URL,
         "llm_model": config.ORIS_LLM_MODEL or "",
+        "llm_fallback_model": getattr(config, "ORIS_LLM_FALLBACK_MODEL", "") or "",
         "saved": sorted(saved.keys()),
         "storage": "data/credentials.json (server-side, gitignored; secrets are never sent back to the browser)",
     }
@@ -148,6 +155,13 @@ def save_credentials(payload: dict) -> dict:
             saved["llm_model"] = model
         else:
             saved.pop("llm_model", None)
+
+    if "llm_fallback_model" in payload:
+        fallback = str(payload.get("llm_fallback_model") or "").strip()
+        if fallback:
+            saved["llm_fallback_model"] = fallback
+        else:
+            saved.pop("llm_fallback_model", None)
 
     path = credentials_path()
     path.parent.mkdir(parents=True, exist_ok=True)

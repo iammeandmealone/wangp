@@ -49,6 +49,7 @@ export default function App() {
   const [credLlmKey, setCredLlmKey] = useState("");
   const [credLlmBase, setCredLlmBase] = useState("https://api.openai.com/v1");
   const [credLlmModel, setCredLlmModel] = useState("");
+  const [credLlmFallback, setCredLlmFallback] = useState("");
   const [clearColabToken, setClearColabToken] = useState(false);
   const [clearLlmKey, setClearLlmKey] = useState(false);
   const [credSaving, setCredSaving] = useState(false);
@@ -118,6 +119,7 @@ export default function App() {
       setCredColabUrl(s.colab_url || "");
       setCredLlmBase(s.llm_base_url || "https://api.openai.com/v1");
       setCredLlmModel(s.llm_model || "");
+      setCredLlmFallback(s.llm_fallback_model || "");
     } catch { setCredStatus(null); }
   }, []);
 
@@ -188,6 +190,7 @@ export default function App() {
         body: JSON.stringify({
           mode: credMode, colab_url: credColabUrl, colab_token: credColabToken,
           llm_api_key: credLlmKey, llm_base_url: credLlmBase, llm_model: credLlmModel,
+          llm_fallback_model: credLlmFallback,
           clear_colab_token: clearColabToken, clear_llm_key: clearLlmKey,
         }),
       });
@@ -570,7 +573,7 @@ export default function App() {
                 <Checkbox checked={clearColabToken} onChange={(e) => setClearColabToken(e.target.checked)} style={{ marginBottom: 12 }}>
                   Remove the saved Colab token on save
                 </Checkbox>
-                <Form.Item label="Oris LLM API key (optional)" tooltip="Set it and Oris uses gpt-4o-mini via the base URL below; leave unset for the built-in local planner">
+                <Form.Item label="Oris LLM API key (optional)" tooltip="Set it and Oris uses the good primary model below (default gpt-4o, fallback gpt-4o-mini) via the base URL; leave unset for the built-in local planner">
                   <Input.Password value={credLlmKey} onChange={(e) => setCredLlmKey(e.target.value)}
                     placeholder={credStatus?.llm_key_set ? "•••••••• saved — leave blank to keep" : "sk-… (optional)"} />
                 </Form.Item>
@@ -584,8 +587,13 @@ export default function App() {
                     </Form.Item>
                   </Col>
                   <Col span={12}>
-                    <Form.Item label="LLM model">
-                      <Input value={credLlmModel} onChange={(e) => setCredLlmModel(e.target.value)} placeholder="gpt-4o-mini" />
+                    <Form.Item label="LLM model (primary)" tooltip="The good model tried first (default gpt-4o).">
+                      <Input value={credLlmModel} onChange={(e) => setCredLlmModel(e.target.value)} placeholder="gpt-4o" />
+                    </Form.Item>
+                  </Col>
+                  <Col span={12}>
+                    <Form.Item label="LLM fallback model" tooltip="Tried automatically if the primary fails (default gpt-4o-mini); clear both models + key for the local planner.">
+                      <Input value={credLlmFallback} onChange={(e) => setCredLlmFallback(e.target.value)} placeholder="gpt-4o-mini" />
                     </Form.Item>
                   </Col>
                 </Row>
@@ -612,7 +620,9 @@ export default function App() {
               <Text type="secondary" style={{ display: "block", marginTop: 10 }}>
                 Current: mode <Text code>{credStatus?.mode || "…"}</Text> · Oris planner{" "}
                 {credStatus?.llm_key_set
-                  ? <>uses LLM <Text code>{credStatus.llm_model || "gpt-4o-mini"}</Text></>
+                  ? <>uses LLM <Text code>{credStatus.llm_model || "gpt-4o"}</Text>
+                      {credStatus.llm_fallback_model && <> → fallback <Text code>{credStatus.llm_fallback_model}</Text></>}
+                      {" "}(transient errors retried, then local planner)</>
                   : "uses the local planner (no LLM key saved)"}.
               </Text>
             </Card>
@@ -695,7 +705,7 @@ export default function App() {
           <Col id="agent-panel" className="anchor-section" span={24}>
             <Card title={<Space><RobotOutlined /> Oris — the model inside Antwan</Space>}
               extra={<Tag color={agent.planner?.startsWith?.("llm") ? "blue" : "default"}>
-                planner: {agent.planner?.startsWith?.("llm") ? `LLM (${agent.model})` : "local rules (set ORIS_LLM_API_KEY → LLM: gpt-4o-mini)"}
+                planner: {agent.planner?.startsWith?.("llm") ? `LLM (${agent.model})` : "local rules (add a key in Credentials → gpt-4o → gpt-4o-mini → local)"}
               </Tag>}>
               <Paragraph type="secondary">
                 Tell <strong>Oris</strong> (the model inside the Antwan app) what you want in plain words. Oris is our own agent, built in this

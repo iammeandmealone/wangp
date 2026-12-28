@@ -18,7 +18,8 @@ from app.main import app  # noqa: E402
 
 _KEYS = ["WANGP_MODE", "WANGP_COLAB_URL", "WANGP_COLAB_TOKEN",
          "ORIS_LLM_API_KEY", "ANTWAN_LLM_API_KEY", "ORIS_LLM_MODEL", "ANTWAN_LLM_MODEL",
-         "ORIS_LLM_BASE_URL", "ANTWAN_LLM_BASE_URL"]
+         "ORIS_LLM_BASE_URL", "ANTWAN_LLM_BASE_URL",
+         "ORIS_LLM_FALLBACK_MODEL", "ANTWAN_LLM_FALLBACK_MODEL"]
 
 
 @pytest.fixture(autouse=True)
@@ -33,6 +34,8 @@ def _clean_credentials():
     config.ANTWAN_LLM_API_KEY = ""
     config.ORIS_LLM_MODEL = ""
     config.ANTWAN_LLM_MODEL = ""
+    config.ORIS_LLM_FALLBACK_MODEL = "gpt-4o-mini"
+    config.ANTWAN_LLM_FALLBACK_MODEL = "gpt-4o-mini"
     config.ORIS_LLM_BASE_URL = "https://api.openai.com/v1"
     config.ANTWAN_LLM_BASE_URL = config.ORIS_LLM_BASE_URL
     yield
@@ -77,6 +80,21 @@ def test_credentials_roundtrip_without_leaking_secrets():
         st3 = r3.json()
         assert not st3["colab_token_set"] and not st3["llm_key_set"]
         assert config.WANGP_COLAB_TOKEN == "" and config.ORIS_LLM_API_KEY == ""
+
+
+def test_credentials_fallback_model_field():
+    """The LLM chain's fallback model is panel-editable like the primary."""
+    with TestClient(app) as client:
+        r = client.post("/api/credentials", json={
+            "llm_api_key": "sk-x", "llm_model": "good-primary", "llm_fallback_model": "cheap-fallback"})
+        assert r.status_code == 200, r.text
+        st = r.json()
+        assert st["llm_model"] == "good-primary" and st["llm_fallback_model"] == "cheap-fallback"
+        assert config.ORIS_LLM_FALLBACK_MODEL == "cheap-fallback"
+        assert config.ANTWAN_LLM_FALLBACK_MODEL == "cheap-fallback"
+        # clearing the fallback field removes the saved override
+        r2 = client.post("/api/credentials", json={"llm_fallback_model": ""})
+        assert "llm_fallback_model" not in r2.json()["saved"]
 
 
 def test_credentials_validation_and_colab_test_without_url():

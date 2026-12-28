@@ -116,14 +116,15 @@ def test_oris_migrates_antwan_tables_and_preferences(tmp_path, monkeypatch):
 
 
 def test_oris_llm_consolidated_to_one_default_model():
-    """One LLM model (gpt-4o-mini), one env set: a key alone selects it,
-    legacy AGENT_/DEEPY_ env names are ignored, no key -> local planner."""
+    """One env set, one chain (gpt-4o -> gpt-4o-mini -> local): a key alone
+    selects the defaults, legacy AGENT_/DEEPY_ env names are ignored,
+    no key -> local planner."""
     import importlib
     import app.config as cfg
     from app import oris
 
-    keys = ["ORIS_LLM_MODEL", "ORIS_LLM_API_KEY", "ORIS_LLM_BASE_URL",
-            "ANTWAN_LLM_MODEL", "ANTWAN_LLM_API_KEY", "ANTWAN_LLM_BASE_URL", "OPENAI_API_KEY",
+    keys = ["ORIS_LLM_MODEL", "ORIS_LLM_API_KEY", "ORIS_LLM_BASE_URL", "ORIS_LLM_FALLBACK_MODEL",
+            "ANTWAN_LLM_MODEL", "ANTWAN_LLM_API_KEY", "ANTWAN_LLM_BASE_URL", "ANTWAN_LLM_FALLBACK_MODEL", "OPENAI_API_KEY",
             "AGENT_LLM_MODEL", "AGENT_LLM_API_KEY", "DEEPY_LLM_MODEL", "DEEPY_LLM_API_KEY"]
     saved = {k: os.environ.get(k) for k in keys}
 
@@ -148,16 +149,19 @@ def test_oris_llm_consolidated_to_one_default_model():
         os.environ.pop("DEEPY_LLM_API_KEY")
         os.environ["ORIS_LLM_API_KEY"] = "test-key"
         importlib.reload(cfg)
-        assert cfg.ORIS_LLM_MODEL == cfg.ORIS_LLM_MODEL_DEFAULT == "gpt-4o-mini"
-        assert cfg.ANTWAN_LLM_MODEL == "gpt-4o-mini"  # former-name alias stays in sync
+        assert cfg.ORIS_LLM_MODEL == cfg.ORIS_LLM_MODEL_DEFAULT == "gpt-4o"
+        assert cfg.ANTWAN_LLM_MODEL == "gpt-4o"  # former-name alias stays in sync
+        assert cfg.ORIS_LLM_FALLBACK_MODEL == cfg.ORIS_LLM_FALLBACK_MODEL_DEFAULT == "gpt-4o-mini"
         conf = oris.llm_configured()
-        assert conf["configured"] is True and conf["model"] == "gpt-4o-mini"
+        assert conf["configured"] is True and conf["model"] == "gpt-4o"
+        assert conf["fallback_model"] == "gpt-4o-mini"
+        assert conf["model_chain"] == ["gpt-4o", "gpt-4o-mini"]
 
         # former-name ANTWAN_LLM_* env still works as a fallback
         os.environ.pop("ORIS_LLM_API_KEY")
         os.environ["ANTWAN_LLM_API_KEY"] = "test-key"
         importlib.reload(cfg)
-        assert cfg.ORIS_LLM_MODEL == "gpt-4o-mini"
+        assert cfg.ORIS_LLM_MODEL == "gpt-4o"
 
         # explicit override remains for self-hosted OpenAI-compatible endpoints
         os.environ["ORIS_LLM_MODEL"] = "llama3.1"

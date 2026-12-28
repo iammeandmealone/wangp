@@ -207,18 +207,24 @@ Recreate without an attached video returns `needs_input` instead of guessing.
 `/api/antwan/*`, `/api/agent/*` and `/api/deepy/*` remain as aliases of every `/api/oris/*` route,
 and `app.antwan`/`app.agent`/`app.deepy` remain import shims of `app.oris`.
 
-**Give Oris a brain (optional):** consolidated to **one model** — Oris
-standardises on **`gpt-4o-mini`** over any OpenAI-compatible chat API
-(`POST {ORIS_LLM_BASE_URL}/chat/completions`). Set a key and that one model
-is used everywhere (planner, `/api/health`, `/api/oris/tools`); the older
-`AGENT_LLM_*`/`DEEPY_LLM_*` env names were dropped in this consolidation,
-and `ANTWAN_LLM_*` (the agent's former name) still works as a fallback.
+**Give Oris a brain (optional):** the LLM infra (`backend/app/llm.py`) is one
+OpenAI-compatible API shape (`POST {ORIS_LLM_BASE_URL}/chat/completions`) with
+a resilient chain — a good primary model (**`gpt-4o`**) → a cheap fast
+fallback (**`gpt-4o-mini`**) → Oris's built-in local planner. Per model,
+transient failures (network/timeout/429/5xx) are retried with exponential
+backoff and each attempt times out cleanly; hard failures (bad key, unknown
+model) move straight to the next model. Set a key (env or the website
+Credentials panel — same fields) and the chain is used everywhere (planner,
+`/api/health`, `/api/oris/tools`); `ANTWAN_LLM_*` (the agent's former name)
+still works as a fallback for every `ORIS_LLM_*` var.
 
 ```bash
-export ORIS_LLM_API_KEY=sk-...   # or OPENAI_API_KEY — that's all it takes: model defaults to gpt-4o-mini
+export ORIS_LLM_API_KEY=sk-...   # or OPENAI_API_KEY — that's all it takes: chain defaults to gpt-4o -> gpt-4o-mini -> local
 # overrides only for self-hosted OpenAI-compatible endpoints (Ollama/LM Studio):
 # export ORIS_LLM_MODEL=llama3.1
+# export ORIS_LLM_FALLBACK_MODEL=llama3.1:8b
 # export ORIS_LLM_BASE_URL=http://localhost:11434/v1
+# export ORIS_LLM_TIMEOUT_SECONDS=20  ORIS_LLM_MAX_RETRIES=2
 ```
 
 No key (and no explicit `ORIS_LLM_MODEL`) → the built-in local rule planner runs, no API call at all (understands *make/animate/

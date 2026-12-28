@@ -34,12 +34,11 @@ import json
 import re
 import shutil
 import time
-import urllib.request
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, db
+from . import config, db, llm
 from .models_catalog import NAMED_TEMPLATES, detect_model_alias, find_model, find_template, models_for_mode, template_by_alias, template_for
 from .pipeline import build_settings
 
@@ -424,9 +423,7 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
 # Optional LLM planner (OpenAI-compatible: OpenAI, Ollama, LM Studio, ...)
 # --------------------------------------------------------------------------
 def llm_configured() -> dict:
-    model = config.ORIS_LLM_MODEL
-    return {"configured": bool(model), "model": model or None,
-            "base_url": config.ORIS_LLM_BASE_URL}
+    return llm.configured()
 
 
 def _llm_plan(message, attachments, history, context) -> dict | None:
@@ -451,21 +448,18 @@ def _llm_plan(message, attachments, history, context) -> dict | None:
     for h in (history or [])[-6:]:
         convo.append({"role": h["role"], "content": h["content"]})
     convo.append({"role": "user", "content": message})
-    payload = {"model": config.ORIS_LLM_MODEL, "messages": convo, "temperature": 0.3}
-    headers = {"Content-Type": "application/json"}
-    if config.ORIS_LLM_API_KEY:
-        headers["Authorization"] = f"Bearer {config.ORIS_LLM_API_KEY}"
-    req = urllib.request.Request(
-        config.ORIS_LLM_BASE_URL.rstrip("/") + "/chat/completions",
-        data=json.dumps(payload).encode(), headers=headers, method="POST")
+    # Transport lives in app.llm (model chain + retries); we only prompt,
+    # parse, and whitelist-filter the resulting plan here.
+    data, model_used = llm.chat(convo, temperature=0.3)
+    if data is None:
+        return None  # chain exhausted -> local planner (handled by make_plan)
     try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            data = json.loads(resp.read().decode())
         content = data["choices"][0]["message"]["content"]
-        content = re.sub(r"^```(?:json)?|```$", "", content.strip(), flags=re.M).strip()
-        plan = json.loads(content)
     except Exception:
-        return None  # any LLM/parse/network problem -> local planner
+        return None
+    plan = llm.extract_json_object(content)
+    if plan is None:
+        return None
     steps = []
     for st in plan.get("steps") or []:
         if isinstance(st, dict) and st.get("tool") in TOOL_NAMES:
@@ -473,13 +467,14 @@ def _llm_plan(message, attachments, history, context) -> dict | None:
             if params.get("mode", "text_to_video") not in MODES and "mode" in params:
                 params["mode"] = "text_to_video"
             steps.append({"tool": st["tool"], "params": params})
-    return {"reply": str(plan.get("reply") or "On it."), "steps": steps}
+    return {"reply": str(plan.get("reply") or "On it."), "steps": steps}, model_used
 
 
 def make_plan(message, attachments, history=None, context=None) -> tuple[dict, str]:
-    plan = _llm_plan(message, attachments, history or [], context or {})
-    if plan is not None:
-        return plan, f"llm:{config.ORIS_LLM_MODEL}"
+    planned = _llm_plan(message, attachments, history or [], context or {})
+    if planned is not None:
+        plan, model_used = planned
+        return plan, f"llm:{model_used}"
     return local_plan(message, attachments, context or {}), "local"
 
 
