@@ -122,11 +122,11 @@ export default function App() {
   return (
     <Layout className="app-shell">
       <Header className="app-header">
-        <div className="app-header-inner">
+        <div className="header-inner">
           <div className="brand">
             <span className="brand-mark">A</span>
             <div>
-              <div className="brand-title">Antwan</div>
+              <div className="brand-name">Antwan</div>
               <div className="brand-sub">AI video studio</div>
             </div>
           </div>
