@@ -166,3 +166,9 @@ def test_job_cards_offer_copy_settings_json():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
     assert "copyJobSettings" in app and "Job settings copied as JSON" in app
     assert app.count("copyJobSettings(job)") >= 2  # single jobs + series shots
+
+
+def test_settings_json_can_apply_to_form():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "applySettingsJson" in app and "Apply settings JSON to form" in app
+    assert "applyable" in app

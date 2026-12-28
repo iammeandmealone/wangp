@@ -188,9 +188,10 @@ export default function App() {
     if (!t) return null;
     try {
       const v = JSON.parse(t);
-      return (v && typeof v === "object" && !Array.isArray(v))
-        ? { ok: true }
-        : { ok: false, msg: 'Settings must be a JSON object, e.g. {"denoising_strength":0.8}' };
+      if (!(v && typeof v === "object" && !Array.isArray(v)))
+        return { ok: false, msg: 'Settings must be a JSON object, e.g. {"denoising_strength":0.8}' };
+      const formKeys = ["mode", "prompt", "negative_prompt", "model_type", "resolution", "video_length", "num_inference_steps", "seed"];
+      return { ok: true, applyable: formKeys.some((k) => k in v) };
     } catch (e) { return { ok: false, msg: `Invalid JSON: ${e.message}` }; }
   })();
 
@@ -368,6 +369,20 @@ export default function App() {
 
   // Load a past job's settings back into the Create form (regenerate / remix).
   // Files can't be re-attached by the browser — re-attach media if the mode needs it.
+  function applySettingsJson() {
+    let v;
+    try { v = JSON.parse(settingsText); } catch { message.error("Invalid JSON — cannot apply"); return; }
+    if (v && MODE_OPTIONS.some((o) => o.value === v.mode)) setMode(v.mode);
+    if (v?.prompt != null) setPrompt(String(v.prompt));
+    if (v?.negative_prompt != null) setNegativePrompt(String(v.negative_prompt));
+    if (v?.model_type) setModelType(String(v.model_type));
+    if (v?.resolution) setResolution(String(v.resolution));
+    if (v?.video_length != null) setVideoLength(Number(v.video_length));
+    if (v?.num_inference_steps != null) setSteps(Number(v.num_inference_steps));
+    if (v?.seed != null) setSeed(Number(v.seed));
+    message.success("Settings JSON applied to the form");
+  }
+
   async function copyJobSettings(job) {
     const payload = {
       mode: job.mode, prompt: job.prompt, negative_prompt: job.negative_prompt || "",
@@ -831,6 +846,10 @@ export default function App() {
                     {settingsJsonState && (settingsJsonState.ok
                       ? <Text type="success" style={{ display: "block", marginTop: 6, fontSize: 12.5 }}>Valid JSON — merged over the fields above.</Text>
                       : <Text type="danger" style={{ display: "block", marginTop: 6, fontSize: 12.5 }}>{settingsJsonState.msg}</Text>)}
+                    {settingsJsonState?.ok && settingsJsonState.applyable && (
+                      <Button size="small" style={{ marginTop: 6 }} onClick={applySettingsJson}>
+                        Apply settings JSON to form (mode / prompt / model / …)
+                      </Button>)}
                     <Form.Item label="API key (only if the server requires it)" style={{ marginTop: 14, marginBottom: 0 }}>
                       <Input.Password value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="optional" />
                     </Form.Item>
