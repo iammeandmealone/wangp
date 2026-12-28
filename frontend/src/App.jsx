@@ -7,7 +7,7 @@ import {
 import {
   CloudUploadOutlined, DeleteOutlined, DownloadOutlined, FolderOpenOutlined, PaperClipOutlined,
   AppstoreOutlined, ExperimentOutlined, PlusOutlined, ReloadOutlined, RobotOutlined, SendOutlined,
-  SyncOutlined, UserOutlined, VideoCameraOutlined,
+  SettingOutlined, SyncOutlined, UnorderedListOutlined, UserOutlined, VideoCameraOutlined,
 } from "@ant-design/icons";
 import { Bubble, Conversations, Prompts, Sender, ThoughtChain, Welcome } from "@ant-design/x";
 
@@ -54,6 +54,9 @@ export default function App() {
   const [credSaving, setCredSaving] = useState(false);
   const [credTesting, setCredTesting] = useState(false);
   const [credTest, setCredTest] = useState(null);
+
+  // Mobile-app tab bar (rendered <=900px via CSS; see index.css)
+  const [mobileTab, setMobileTab] = useState("create");
   const [apiKey, setApiKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
@@ -377,9 +380,20 @@ export default function App() {
     return null;
   });
 
+  const mobileTabs = [
+    { key: "create", label: "Create", icon: <PlusOutlined />, target: "create-panel" },
+    { key: "jobs", label: "Jobs", icon: <UnorderedListOutlined />, target: "jobs-panel" },
+    { key: "agent", label: "Oris", icon: <RobotOutlined />, target: "agent-panel" },
+    { key: "setup", label: "Setup", icon: <SettingOutlined />, target: "credentials-panel" },
+  ];
+  const goToPanel = (tab) => {
+    setMobileTab(tab.key);
+    document.getElementById(tab.target)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   return (
     <Layout style={{ minHeight: "100vh" }}>
-      <Header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", height: "auto", padding: "12px 24px", lineHeight: 1.4 }}>
+      <Header className="app-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", height: "auto", padding: "12px 24px", lineHeight: 1.4 }}>
         <div>
           <Title level={3} style={{ margin: 0 }}>🎬 Antwan</Title>
           <Text type="secondary">Recreate / edit videos with the WanGP pipeline — upload, prompt, generate, download.</Text>
@@ -397,10 +411,10 @@ export default function App() {
         ) : <Tag>checking pipeline…</Tag>}
       </Header>
 
-      <Content style={{ padding: 24 }}>
+      <Content className="app-content" style={{ padding: 24 }}>
         <Row gutter={[16, 16]} align="top">
           {/* ------- create job ------- */}
-          <Col xs={24} lg={10}>
+          <Col id="create-panel" className="anchor-section" xs={24} lg={10}>
             <Card title="Create a job" extra={<Tag color="orange">Ant Design UI</Tag>}>
               <Form layout="vertical" onFinish={submitJob}>
                 <Form.Item label="Mode">
@@ -519,6 +533,8 @@ export default function App() {
             </Card>
 
             <Card
+              id="credentials-panel"
+              className="anchor-section"
               title="🔐 Credentials — Colab bridge + Oris LLM"
               extra={credStatus ? (
                 <Space wrap>
@@ -603,7 +619,7 @@ export default function App() {
           </Col>
 
           {/* ------- jobs ------- */}
-          <Col xs={24} lg={14}>
+          <Col id="jobs-panel" className="anchor-section" xs={24} lg={14}>
             <Card title="Jobs"
               extra={<Button icon={<ReloadOutlined />} onClick={loadJobs}>Refresh</Button>}>
               <Text type="secondary">One GPU job runs at a time (queue). Progress updates automatically.</Text>
@@ -676,7 +692,7 @@ export default function App() {
           </Col>
 
           {/* ------- Agent ------- */}
-          <Col span={24}>
+          <Col id="agent-panel" className="anchor-section" span={24}>
             <Card title={<Space><RobotOutlined /> Oris — the model inside Antwan</Space>}
               extra={<Tag color={agent.planner?.startsWith?.("llm") ? "blue" : "default"}>
                 planner: {agent.planner?.startsWith?.("llm") ? `LLM (${agent.model})` : "local rules (set ORIS_LLM_API_KEY → LLM: gpt-4o-mini)"}
@@ -844,6 +860,23 @@ export default function App() {
         Pipeline: this site → queue → WanGP (<code>python wgp.py --process settings.json</code>, in-process
         <code> shared.api</code>, or the Colab GPU bridge). Set <code>WANGP_MODE=live|cli|api|colab</code> + <code>WANGP_ROOT</code>/<code>WANGP_COLAB_URL</code> on the server. See README.md.
       </Footer>
+
+      {/* Mobile-app bottom tab bar (<=900px only, see index.css) */}
+      <div className="mobile-tab-spacer" />
+      <nav className="mobile-tabbar" aria-label="App sections">
+        {mobileTabs.map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            className={mobileTab === tab.key ? "active" : ""}
+            aria-current={mobileTab === tab.key ? "true" : undefined}
+            onClick={() => goToPanel(tab)}
+          >
+            {tab.icon}
+            <span>{tab.label}</span>
+          </button>
+        ))}
+      </nav>
     </Layout>
   );
 }

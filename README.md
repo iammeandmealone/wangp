@@ -247,6 +247,11 @@ Frontend development: run the backend above, then `cd frontend && npm run dev`
 **Ant Design** (`antd` — Layout/Form/Upload/Progress/Tag/…) and **Ant Design X**
 (`@ant-design/x` — `Bubble` chat, `Sender`, `ThoughtChain` tool traces,
 `Conversations` sessions, `Prompts` quick actions) for Oris, dark theme.
+On phones it behaves like an app: sticky compact header, a bottom tab bar
+(Create / Jobs / Oris / Setup, ≤900px), touch-sized targets, 16px inputs (no
+iOS focus zoom), safe-area padding — and it's installable (PWA manifest +
+icon in `frontend/public/`, app-shell service worker registered in
+production builds only).
 
 Live mode really renders/transforms video with ffmpeg: prompt→animated mp4,
 still image→zoompan mp4, reference video→keyword-graded mp4 (neon night, B&W,
