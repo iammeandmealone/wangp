@@ -17,6 +17,12 @@ def test_mobile_tabbar_and_panel_anchors():
     for panel in ("create-panel", "jobs-panel", "agent-panel", "credentials-panel"):
         assert f'id="{panel}"' in app
 
+    # Prompting-first Create form: mode-aware media slots, no generic dragger
+    assert "Start image — first frame" in app and "End image — last frame" in app
+    assert "Reference video — motion/camera guide" in app
+    assert "Image prompt — describe the picture" in app
+    assert "Drop reference file(s)" not in app
+
     css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
     assert "@media (max-width: 900px)" in css
     assert "safe-area-inset-bottom" in css

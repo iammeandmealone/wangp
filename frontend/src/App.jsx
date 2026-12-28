@@ -75,7 +75,11 @@ export default function App() {
   const [steps, setSteps] = useState(30);
   const [seed, setSeed] = useState(-1);
   const [settingsText, setSettingsText] = useState("");
-  const [files, setFiles] = useState([]); // File[]
+  // Prompting media slots (assembled into files[] in mode order when submitting)
+  const [startImage, setStartImage] = useState(null); // File | null (i2v start frame / t2v reference)
+  const [endImage, setEndImage] = useState(null);     // File | null (i2v end frame)
+  const [refVideo, setRefVideo] = useState(null);     // File | null (recreate guide video)
+  const [refImages, setRefImages] = useState([]);     // File[] (recreate reference images)
 
   // Agent state
   const [sessions, setSessions] = useState([]);
@@ -168,9 +172,45 @@ export default function App() {
     fd.set("model_type", modelType); fd.set("resolution", resolution);
     fd.set("video_length", String(videoLength)); fd.set("num_inference_steps", String(steps));
     fd.set("seed", String(seed)); fd.set("settings", JSON.stringify(extra));
-    files.forEach((f) => fd.append("files", f));
+    // Media slots -> files[] in the order build_settings() expects per mode:
+    // i2v: [start, end, refs...] · recreate: [guide video, refs...] · else: any refs.
+    const ordered = [];
+    if (mode === "image_to_video") {
+      if (startImage) ordered.push(startImage);
+      if (endImage) ordered.push(endImage);
+      ordered.push(...refImages);
+    } else if (mode === "video_recreate") {
+      if (refVideo) ordered.push(refVideo);
+      ordered.push(...refImages);
+      if (startImage) ordered.push(startImage);
+    } else {
+      if (startImage) ordered.push(startImage);
+      if (refVideo) ordered.push(refVideo);
+      ordered.push(...refImages);
+    }
+    ordered.forEach((f) => fd.append("files", f));
     return fd;
   }
+
+  // Single-file media slot (start/end image, reference video)
+  const mediaSlot = (file, setFile, pickLabel, accept) => (
+    <Upload accept={accept} maxCount={1}
+      beforeUpload={(f) => { setFile(f); return false; }}
+      onRemove={() => setFile(null)}
+      fileList={file ? [{ uid: "1", name: file.name, status: "done" }] : []}>
+      <Button icon={<CloudUploadOutlined />}>{pickLabel}</Button>
+    </Upload>
+  );
+
+  // Multi-file media slot (reference images)
+  const multiSlot = (list, setList, pickLabel, accept) => (
+    <Upload multiple accept={accept}
+      beforeUpload={(f) => { setList((prev) => [...prev, f]); return false; }}
+      onRemove={(file) => setList((prev) => prev.filter((_, i) => String(i) !== file.uid))}
+      fileList={list.map((f, i) => ({ uid: String(i), name: f.name, status: "done" }))}>
+      <Button icon={<CloudUploadOutlined />}>{pickLabel}</Button>
+    </Upload>
+  );
 
   async function submitJob() {
     setFormError("");
@@ -180,7 +220,7 @@ export default function App() {
     try {
       await apiJson("/api/jobs", { method: "POST", body: buildJobFormData(extra), headers: authHeaders() });
       message.success("Job created — watch its progress below.");
-      setPrompt(""); setFiles([]);
+      setPrompt(""); setStartImage(null); setEndImage(null); setRefVideo(null); setRefImages([]);
       loadJobs();
     } catch (e) { setFormError(e.message); }
     finally { setSubmitting(false); }
@@ -487,25 +527,52 @@ export default function App() {
                 <Form.Item label="Mode">
                   <Select value={mode} onChange={setMode} options={MODE_OPTIONS} />
                 </Form.Item>
-                <Form.Item label="Prompt — describe the new video / the change you want">
+                <Form.Item label={
+                  mode === "text_to_image" ? "Image prompt — describe the picture"
+                    : mode === "video_recreate" ? "Prompt — describe the change (motion/camera come from the reference video)"
+                    : mode === "image_to_video" ? "Prompt — describe the motion"
+                    : "Prompt — describe the video"
+                }>
                   <Input.TextArea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
-                    placeholder="e.g. Same motion and camera, but a rainy neon Tokyo street at night, cinematic…" />
+                    placeholder={mode === "text_to_image"
+                      ? "e.g. a lighthouse at sunset, cinematic photo…"
+                      : mode === "video_recreate"
+                        ? "e.g. Same motion and camera, but a rainy neon Tokyo street at night, cinematic…"
+                        : "e.g. A cat walking on the moon, slow cinematic push-in…"} />
                 </Form.Item>
                 <Form.Item label="Negative prompt (optional)">
                   <Input value={negativePrompt} onChange={(e) => setNegativePrompt(e.target.value)} placeholder="blurry, deformed…" />
                 </Form.Item>
 
-                <Form.Item label="Reference file(s)">
-                  <Upload.Dragger
-                    multiple accept="video/*,image/*,audio/*" beforeUpload={() => false}
-                    fileList={files.map((f, i) => ({ uid: String(i), name: f.name, status: "done" }))}
-                    onChange={({ fileList }) => setFiles(fileList.map((x) => x.originFileObj).filter(Boolean))}
-                  >
-                    <p><CloudUploadOutlined style={{ fontSize: 28 }} /></p>
-                    <p>Drop reference file(s) here or click to browse</p>
-                    <Text type="secondary">video for Recreate · image for Image→Video · audio for reference</Text>
-                  </Upload.Dragger>
-                </Form.Item>
+                {mode === "image_to_video" && (
+                  <>
+                    <Form.Item label="Start image — first frame" required>
+                      {mediaSlot(startImage, setStartImage, "Upload start image", "image/*")}
+                    </Form.Item>
+                    <Form.Item label="End image — last frame (optional)">
+                      {mediaSlot(endImage, setEndImage, "Upload end image", "image/*")}
+                    </Form.Item>
+                  </>
+                )}
+                {mode === "video_recreate" && (
+                  <>
+                    <Form.Item label="Reference video — motion/camera guide" required>
+                      {mediaSlot(refVideo, setRefVideo, "Upload reference video", "video/*")}
+                    </Form.Item>
+                    <Form.Item label="Reference images (optional)">
+                      {multiSlot(refImages, setRefImages, "Add reference images", "image/*")}
+                    </Form.Item>
+                  </>
+                )}
+                {mode === "text_to_video" && (
+                  <Form.Item label="Reference image (optional)">
+                    {mediaSlot(startImage, setStartImage, "Upload reference image", "image/*")}
+                  </Form.Item>
+                )}
+                {mode === "text_to_image" && (
+                  <Alert type="info" showIcon style={{ marginBottom: 16 }}
+                    message="Prompt only — text-to-image needs no upload." />
+                )}
 
                 <Row gutter={12}>
                   <Col span={12}>
