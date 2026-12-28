@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { App as AntApp, Button, Layout, Space, Tabs, Tag } from "antd";
 import {
   AppstoreOutlined, PlusOutlined, RobotOutlined,
@@ -17,6 +17,21 @@ export default function App() {
   const { message } = AntApp.useApp();
   const [page, setPage] = useState("create");
   const core = useAntwanCore(message);
+
+  useEffect(() => {
+    const map = { "1": "create", "2": "jobs", "3": "gallery", "4": "oris", "5": "setup" };
+    const onKey = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) return;
+      if (map[e.key]) {
+        e.preventDefault();
+        setPage(map[e.key]);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const handleCreateSubmit = async (formData) => {
     const ok = await core.submitJob(formData);
