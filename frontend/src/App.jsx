@@ -65,8 +65,9 @@ export default function App() {
   const [testJobBusy, setTestJobBusy] = useState(false);
   const [credTest, setCredTest] = useState(null);
 
-  // Mobile-app tab bar (rendered <=900px via CSS; see index.css)
-  const [mobileTab, setMobileTab] = useState("create");
+  // Current page: header nav (desktop) + bottom tab bar (mobile) switch pages.
+  // Page state lives here (not in the panels), so switching keeps form/chat state.
+  const [page, setPage] = useState("create");
   const [apiKey, setApiKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [jobFilter, setJobFilter] = useState("all");
@@ -332,8 +333,7 @@ export default function App() {
       const job = await apiJson("/api/jobs", { method: "POST", body: fd, headers: authHeaders() });
       message.success(`Test job ${String(job.id).slice(0, 8)}… sent via the Colab pipeline — watch it in Jobs.`);
       loadJobs();
-      setMobileTab("jobs");
-      document.getElementById("jobs-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      setPage("jobs");
     } catch (e) { message.error(e.message); }
     finally { setTestJobBusy(false); }
   }
@@ -361,8 +361,7 @@ export default function App() {
     if (job.seed !== undefined && job.seed !== null) setSeed(job.seed);
     setSettingsText(job.settings && Object.keys(job.settings).length ? JSON.stringify(job.settings, null, 2) : "");
     setFormError(""); setWangpResult(null);
-    setMobileTab("create");
-    document.getElementById("create-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setPage("create"); // page effect scrolls to top; the form state is already loaded
     message.success("Settings loaded into Create — attach media again if this mode needs it.");
   }
 
@@ -549,10 +548,8 @@ export default function App() {
     { key: "agent", label: "Oris", icon: <RobotOutlined />, target: "agent-panel" },
     { key: "setup", label: "Setup", icon: <SettingOutlined />, target: "credentials-panel" },
   ];
-  const goToPanel = (tab) => {
-    setMobileTab(tab.key);
-    document.getElementById(tab.target)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
+  const goToPanel = (tab) => setPage(tab.key);
+  useEffect(() => { window.scrollTo({ top: 0, behavior: "smooth" }); }, [page]);
 
   return (
     <Layout style={{ minHeight: "100vh" }}>
@@ -565,8 +562,14 @@ export default function App() {
               <div className="brand-sub">AI video studio · WanGP pipeline</div>
             </div>
           </div>
+          <Segmented className="page-nav" value={page} onChange={setPage} options={[
+            { label: "Create", value: "create", icon: <PlusOutlined /> },
+            { label: "Jobs", value: "jobs", icon: <UnorderedListOutlined /> },
+            { label: "Oris", value: "agent", icon: <RobotOutlined /> },
+            { label: "Setup", value: "setup", icon: <SettingOutlined /> },
+          ]} />
           <Button className="header-ask-btn" icon={<RobotOutlined />}
-            onClick={() => document.getElementById("agent-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+            onClick={() => setPage("agent")}>
             Ask Oris
           </Button>
           {health ? (
@@ -589,9 +592,10 @@ export default function App() {
 
       <Content className="app-content"><div className="page-wrap">
         <Row gutter={[16, 16]} align="top">
-          {/* ------- create job ------- */}
-          <Col id="create-panel" className="anchor-section" xs={24} lg={10}>
-            <Card className="section-card" title="Create a job">
+          {page === "create" && (
+            <>
+              <Col id="create-panel" className="anchor-section" xs={24} lg={12}>
+<Card className="section-card" title="Create a job">
               <Form layout="vertical" onFinish={submitJob}>
                 <Form.Item label="Template — one-tap starter (optional)" tooltip="Same named templates Oris uses in chat. Picking one fills mode, model, resolution, length and steps — change anything after.">
                   <Select value={templateName || undefined} onChange={applyTemplate} allowClear
@@ -716,11 +720,12 @@ export default function App() {
                 )}
               </Form>
             </Card>
-
-            <Card className="section-card"
+              </Col>
+              <Col xs={24} lg={12}>
+<Card className="section-card"
               title={<Space><FolderOpenOutlined /> WanGP checkout</Space>}
               extra={wangpInfo ? <Tag color={wangpInfo.present ? "success" : "error"}>{wangpInfo.present ? "Ready" : "Missing"}</Tag> : <Tag>checking…</Tag>}
-              style={{ marginTop: 16 }}
+              
             >
               {wangpInfo ? (
                 <>
@@ -776,119 +781,11 @@ export default function App() {
                 <Text type="secondary">Checking the downloaded WanGP checkout…</Text>
               )}
             </Card>
-
-            <Card
-              id="credentials-panel"
-              className="section-card anchor-section"
-              title="Credentials"
-              extra={credStatus ? (
-                <Space wrap>
-                  <Tag color={credStatus.colab_token_set ? "blue" : "default"}>colab token {credStatus.colab_token_set ? "saved" : "not set"}</Tag>
-                  <Tag color={credStatus.llm_key_set ? "blue" : "default"}>llm key {credStatus.llm_key_set ? "saved" : "not set"}</Tag>
-                </Space>
-              ) : <Tag>checking…</Tag>}
-              style={{ marginTop: 16 }}
-            >
-              <Paragraph type="secondary" style={{ marginBottom: 10 }}>
-                Saved only on this server (owner-only file; secrets are never sent back to the browser) and applied
-                instantly — no restart. Anyone who can use this site could spend them, so set{" "}
-                <Text code>WANGP_API_KEY</Text> on the server if you share the site.
-              </Paragraph>
-              <ol className="credential-steps">
-                <li>Run the Colab notebook to the end.</li>
-                <li>Copy the URL + token from its READY box and paste them below (mode <Text code>colab</Text>).</li>
-                <li><strong>Save</strong>, then <strong>Test Colab bridge</strong>.</li>
-              </ol>
-              <Form layout="vertical">
-                <Form.Item label="Pipeline mode" tooltip="live = CPU here now · cli/api = downloaded WanGP on a GPU machine · colab = your Colab GPU via the bridge below">
-                  <Select value={credMode} onChange={setCredMode} options={[
-                    { value: "live", label: "live — CPU ffmpeg in this preview (no GPU)" },
-                    { value: "cli", label: "cli — downloaded WanGP on this machine (needs GPU)" },
-                    { value: "api", label: "api — WanGP in-process (needs GPU)" },
-                    { value: "colab", label: "colab — WanGP on your Colab GPU (needs URL + token below)" },
-                  ]} />
-                </Form.Item>
-                <Form.Item label="Colab bridge URL" tooltip="The public tunnel URL printed by colab/WanGP_Colab.ipynb, e.g. https://your-session.trycloudflare.com">
-                  <Input value={credColabUrl} onChange={(e) => setCredColabUrl(e.target.value)}
-                    placeholder="https://your-session.trycloudflare.com" />
-                </Form.Item>
-                <Form.Item label="Colab bridge token" tooltip="The TOKEN value from your notebook (bridges started before the verify cell use it too)">
-                  <Input.Password value={credColabToken} onChange={(e) => setCredColabToken(e.target.value)}
-                    placeholder={credStatus?.colab_token_set ? "•••••••• saved — leave blank to keep" : "paste the TOKEN from your notebook"} />
-                </Form.Item>
-                <Checkbox checked={clearColabToken} onChange={(e) => setClearColabToken(e.target.checked)} style={{ marginBottom: 12 }}>
-                  Remove the saved Colab token on save
-                </Checkbox>
-                <Form.Item label="Oris LLM API key (optional)" tooltip="Set it and Oris uses the good primary model below (default gpt-4o, fallback gpt-4o-mini) via the base URL; leave unset for the built-in local planner">
-                  <Input.Password value={credLlmKey} onChange={(e) => setCredLlmKey(e.target.value)}
-                    placeholder={credStatus?.llm_key_set ? "•••••••• saved — leave blank to keep" : "sk-… (optional)"} />
-                </Form.Item>
-                <Checkbox checked={clearLlmKey} onChange={(e) => setClearLlmKey(e.target.checked)} style={{ marginBottom: 12 }}>
-                  Remove the saved LLM key on save
-                </Checkbox>
-                <Row gutter={12}>
-                  <Col span={12}>
-                    <Form.Item label="LLM base URL (OpenAI-compatible)">
-                      <Input value={credLlmBase} onChange={(e) => setCredLlmBase(e.target.value)} placeholder="https://api.openai.com/v1" />
-                    </Form.Item>
-                  </Col>
-                  <Col span={12}>
-                    <Form.Item label="LLM model (primary)" tooltip="The good model tried first (default gpt-4o).">
-                      <Input value={credLlmModel} onChange={(e) => setCredLlmModel(e.target.value)} placeholder="gpt-4o" />
-                    </Form.Item>
-                  </Col>
-                  <Col span={12}>
-                    <Form.Item label="LLM fallback model" tooltip="Tried automatically if the primary fails (default gpt-4o-mini); clear both models + key for the local planner.">
-                      <Input value={credLlmFallback} onChange={(e) => setCredLlmFallback(e.target.value)} placeholder="gpt-4o-mini" />
-                    </Form.Item>
-                  </Col>
-                </Row>
-              </Form>
-              <Space wrap>
-                <Button type="primary" icon={<SendOutlined />} loading={credSaving} onClick={saveCredentials}>
-                  Save credentials
-                </Button>
-                <Button icon={<SyncOutlined />} loading={credTesting} onClick={testColab} disabled={!credStatus?.colab_url_set}>
-                  Test Colab bridge
-                </Button>
-                <Button icon={<CopyOutlined />} onClick={copyColabUrl} disabled={!credStatus?.colab_url_set}>
-                  Copy URL
-                </Button>
-                <Button icon={<PlayCircleOutlined />} loading={testJobBusy} onClick={sendTestJob}
-                  disabled={!(credStatus?.colab_url_set && credStatus?.mode === "colab")}>
-                  Send tiny test job via Colab
-                </Button>
-              </Space>
-              {!(credStatus?.colab_url_set && credStatus?.mode === "colab") && (
-                <Text type="secondary" style={{ display: "block", marginTop: 8 }}>
-                  Tip: after a passing bridge test, click <strong>Save credentials</strong> — then
-                  “Send tiny test job” proves the full pipeline (settings → files → GPU → output) end-to-end.
-                </Text>
-              )}
-              {credTest && (
-                <Alert
-                  type={credTest.ok && credTest.wan_found ? "success" : credTest.ok ? "warning" : "error"}
-                  showIcon
-                  style={{ marginTop: 12 }}
-                  message={credTest.ok
-                    ? (credTest.wan_found ? "Colab bridge reachable and WanGP found on the runtime — ready to generate." : "Bridge reachable, but WanGP was NOT found on the Colab runtime — finish the notebook clone/install cell, then re-test.")
-                    : "Colab bridge test failed."}
-                  description={credTest.error || `gpu=${credTest.gpu || "unknown"}${credTest.cuda ? " (CUDA)" : ""} · wan_root=${credTest.wan_root || "—"} · auth_required=${credTest.auth_required} · jobs=${credTest.jobs ?? "—"}`}
-                />
-              )}
-              <Text type="secondary" style={{ display: "block", marginTop: 10 }}>
-                Current: mode <Text code>{credStatus?.mode || "…"}</Text> · Oris planner{" "}
-                {credStatus?.llm_key_set
-                  ? <>uses LLM <Text code>{credStatus.llm_model || "gpt-4o"}</Text>
-                      {credStatus.llm_fallback_model && <> → fallback <Text code>{credStatus.llm_fallback_model}</Text></>}
-                      {" "}(transient errors retried, then local planner)</>
-                  : "uses the local planner (no LLM key saved)"}.
-              </Text>
-            </Card>
-          </Col>
-
-          {/* ------- jobs ------- */}
-          <Col id="jobs-panel" className="anchor-section" xs={24} lg={14}>
+              </Col>
+            </>
+          )}
+          {page === "jobs" && (
+<Col id="jobs-panel" className="anchor-section" xs={24} span={24}>
             <Card className="section-card" title={<Space>Jobs<Tag>{jobs.length}</Tag>{runningCount > 0 && <Tag color="processing">{runningCount} running</Tag>}</Space>}
               extra={<Button size="small" icon={<ReloadOutlined />} onClick={loadJobs}>Refresh</Button>}>
               <Text className="card-sub">One job runs at a time — progress updates automatically.</Text>
@@ -977,9 +874,9 @@ export default function App() {
               )}
             </Card>
           </Col>
-
-          {/* ------- Agent ------- */}
-          <Col id="agent-panel" className="anchor-section" span={24}>
+          )}
+          {page === "agent" && (
+<Col id="agent-panel" className="anchor-section" span={24}>
             <Card className="section-card" title={<Space><RobotOutlined /> Oris</Space>}
               extra={<Tag color={agent.planner?.startsWith?.("llm") ? "processing" : "default"}>
                 {agent.planner?.startsWith?.("llm") ? `LLM · ${agent.model}` : "Local planner"}
@@ -1137,6 +1034,119 @@ export default function App() {
               </Row>
             </Card>
           </Col>
+          )}
+          {page === "setup" && (
+            <Col span={24}><div className="setup-wrap">
+<Card
+              id="credentials-panel"
+              className="section-card anchor-section"
+              title="Credentials"
+              extra={credStatus ? (
+                <Space wrap>
+                  <Tag color={credStatus.colab_token_set ? "blue" : "default"}>colab token {credStatus.colab_token_set ? "saved" : "not set"}</Tag>
+                  <Tag color={credStatus.llm_key_set ? "blue" : "default"}>llm key {credStatus.llm_key_set ? "saved" : "not set"}</Tag>
+                </Space>
+              ) : <Tag>checking…</Tag>}
+              
+            >
+              <Paragraph type="secondary" style={{ marginBottom: 10 }}>
+                Saved only on this server (owner-only file; secrets are never sent back to the browser) and applied
+                instantly — no restart. Anyone who can use this site could spend them, so set{" "}
+                <Text code>WANGP_API_KEY</Text> on the server if you share the site.
+              </Paragraph>
+              <ol className="credential-steps">
+                <li>Run the Colab notebook to the end.</li>
+                <li>Copy the URL + token from its READY box and paste them below (mode <Text code>colab</Text>).</li>
+                <li><strong>Save</strong>, then <strong>Test Colab bridge</strong>.</li>
+              </ol>
+              <Form layout="vertical">
+                <Form.Item label="Pipeline mode" tooltip="live = CPU here now · cli/api = downloaded WanGP on a GPU machine · colab = your Colab GPU via the bridge below">
+                  <Select value={credMode} onChange={setCredMode} options={[
+                    { value: "live", label: "live — CPU ffmpeg in this preview (no GPU)" },
+                    { value: "cli", label: "cli — downloaded WanGP on this machine (needs GPU)" },
+                    { value: "api", label: "api — WanGP in-process (needs GPU)" },
+                    { value: "colab", label: "colab — WanGP on your Colab GPU (needs URL + token below)" },
+                  ]} />
+                </Form.Item>
+                <Form.Item label="Colab bridge URL" tooltip="The public tunnel URL printed by colab/WanGP_Colab.ipynb, e.g. https://your-session.trycloudflare.com">
+                  <Input value={credColabUrl} onChange={(e) => setCredColabUrl(e.target.value)}
+                    placeholder="https://your-session.trycloudflare.com" />
+                </Form.Item>
+                <Form.Item label="Colab bridge token" tooltip="The TOKEN value from your notebook (bridges started before the verify cell use it too)">
+                  <Input.Password value={credColabToken} onChange={(e) => setCredColabToken(e.target.value)}
+                    placeholder={credStatus?.colab_token_set ? "•••••••• saved — leave blank to keep" : "paste the TOKEN from your notebook"} />
+                </Form.Item>
+                <Checkbox checked={clearColabToken} onChange={(e) => setClearColabToken(e.target.checked)} style={{ marginBottom: 12 }}>
+                  Remove the saved Colab token on save
+                </Checkbox>
+                <Form.Item label="Oris LLM API key (optional)" tooltip="Set it and Oris uses the good primary model below (default gpt-4o, fallback gpt-4o-mini) via the base URL; leave unset for the built-in local planner">
+                  <Input.Password value={credLlmKey} onChange={(e) => setCredLlmKey(e.target.value)}
+                    placeholder={credStatus?.llm_key_set ? "•••••••• saved — leave blank to keep" : "sk-… (optional)"} />
+                </Form.Item>
+                <Checkbox checked={clearLlmKey} onChange={(e) => setClearLlmKey(e.target.checked)} style={{ marginBottom: 12 }}>
+                  Remove the saved LLM key on save
+                </Checkbox>
+                <Row gutter={12}>
+                  <Col span={12}>
+                    <Form.Item label="LLM base URL (OpenAI-compatible)">
+                      <Input value={credLlmBase} onChange={(e) => setCredLlmBase(e.target.value)} placeholder="https://api.openai.com/v1" />
+                    </Form.Item>
+                  </Col>
+                  <Col span={12}>
+                    <Form.Item label="LLM model (primary)" tooltip="The good model tried first (default gpt-4o).">
+                      <Input value={credLlmModel} onChange={(e) => setCredLlmModel(e.target.value)} placeholder="gpt-4o" />
+                    </Form.Item>
+                  </Col>
+                  <Col span={12}>
+                    <Form.Item label="LLM fallback model" tooltip="Tried automatically if the primary fails (default gpt-4o-mini); clear both models + key for the local planner.">
+                      <Input value={credLlmFallback} onChange={(e) => setCredLlmFallback(e.target.value)} placeholder="gpt-4o-mini" />
+                    </Form.Item>
+                  </Col>
+                </Row>
+              </Form>
+              <Space wrap>
+                <Button type="primary" icon={<SendOutlined />} loading={credSaving} onClick={saveCredentials}>
+                  Save credentials
+                </Button>
+                <Button icon={<SyncOutlined />} loading={credTesting} onClick={testColab} disabled={!credStatus?.colab_url_set}>
+                  Test Colab bridge
+                </Button>
+                <Button icon={<CopyOutlined />} onClick={copyColabUrl} disabled={!credStatus?.colab_url_set}>
+                  Copy URL
+                </Button>
+                <Button icon={<PlayCircleOutlined />} loading={testJobBusy} onClick={sendTestJob}
+                  disabled={!(credStatus?.colab_url_set && credStatus?.mode === "colab")}>
+                  Send tiny test job via Colab
+                </Button>
+              </Space>
+              {!(credStatus?.colab_url_set && credStatus?.mode === "colab") && (
+                <Text type="secondary" style={{ display: "block", marginTop: 8 }}>
+                  Tip: after a passing bridge test, click <strong>Save credentials</strong> — then
+                  “Send tiny test job” proves the full pipeline (settings → files → GPU → output) end-to-end.
+                </Text>
+              )}
+              {credTest && (
+                <Alert
+                  type={credTest.ok && credTest.wan_found ? "success" : credTest.ok ? "warning" : "error"}
+                  showIcon
+                  style={{ marginTop: 12 }}
+                  message={credTest.ok
+                    ? (credTest.wan_found ? "Colab bridge reachable and WanGP found on the runtime — ready to generate." : "Bridge reachable, but WanGP was NOT found on the Colab runtime — finish the notebook clone/install cell, then re-test.")
+                    : "Colab bridge test failed."}
+                  description={credTest.error || `gpu=${credTest.gpu || "unknown"}${credTest.cuda ? " (CUDA)" : ""} · wan_root=${credTest.wan_root || "—"} · auth_required=${credTest.auth_required} · jobs=${credTest.jobs ?? "—"}`}
+                />
+              )}
+              <Text type="secondary" style={{ display: "block", marginTop: 10 }}>
+                Current: mode <Text code>{credStatus?.mode || "…"}</Text> · Oris planner{" "}
+                {credStatus?.llm_key_set
+                  ? <>uses LLM <Text code>{credStatus.llm_model || "gpt-4o"}</Text>
+                      {credStatus.llm_fallback_model && <> → fallback <Text code>{credStatus.llm_fallback_model}</Text></>}
+                      {" "}(transient errors retried, then local planner)</>
+                  : "uses the local planner (no LLM key saved)"}.
+              </Text>
+            </Card>
+            </div></Col>
+          )}
         </Row>
         </div></Content>
 
@@ -1152,8 +1162,8 @@ export default function App() {
           <button
             key={tab.key}
             type="button"
-            className={mobileTab === tab.key ? "active" : ""}
-            aria-current={mobileTab === tab.key ? "true" : undefined}
+            className={page === tab.key ? "active" : ""}
+            aria-current={page === tab.key ? "true" : undefined}
             onClick={() => goToPanel(tab)}
           >
             {tab.icon}

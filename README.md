@@ -264,10 +264,14 @@ the UI itself: a pipeline-mode switch + save in the WanGP card (same state as
 Credentials — applies to new jobs instantly), **Validate in WanGP** (real
 dry-run against the downloaded checkout) beside the Create submit button with
 the result inline, and an **Ask Oris** shortcut in the header.
-On phones it behaves like an app: sticky compact header, a bottom tab bar
-(Create / Jobs / Oris / Setup, ≤900px), touch-sized targets, 16px inputs (no
-iOS focus zoom), safe-area padding. (A responsive web app — no PWA/install
-machinery.) The Create form is prompting-first: mode is a tappable segmented
+The app is **paged, not one long scroll**: a header nav on desktop and a
+bottom tab bar on phones (≤900px) switch between four focused pages —
+**Create** (prompt form + WanGP checkout/pipeline), **Jobs** (queue,
+filter/search, playback, downloads), **Oris** (chat + series), **Setup**
+(credentials). Page state lives in App state, so switching pages keeps form
+and chat contents. On phones it also behaves like an app: sticky compact
+header, touch-sized targets, 16px inputs (no iOS focus zoom), safe-area
+padding. (A responsive web app — no PWA/install machinery.) The Create form is prompting-first: mode is a tappable segmented
 control with a one-line plain-English explainer, the prompt label adapts to
 the mode, dedicated slots exist for the i2v start/end images and the recreate
 reference video/images (assembled into `files[]` in the order WanGP expects),
