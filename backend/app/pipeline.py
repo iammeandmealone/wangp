@@ -516,6 +516,8 @@ class LivePipeline:
         proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE if stdin_writer else subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)  # binary: stdin may be raw frames
+        started = time.monotonic()
+        timeout = float(config.WANGP_TIMEOUT_SECONDS or 0)  # same bound as cli/colab/api
         tail: deque[str] = deque(maxlen=25)
         state = {"duration": None, "pct": 5}
 
@@ -540,6 +542,19 @@ class LivePipeline:
                     state["pct"] = min(pct, 97)
                     progress_cb(state["pct"], "Processing (ffmpeg)…")
 
+        def _tail_text() -> str:
+            return " | ".join(list(tail)[-6:])[:800]
+
+        def _kill_and_reap() -> None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+
         th = threading.Thread(target=reader, daemon=True)
         th.start()
         try:
@@ -550,15 +565,29 @@ class LivePipeline:
                 if is_cancelled():
                     proc.terminate()
                     raise Cancelled()
+                if timeout and time.monotonic() - started > timeout:
+                    _kill_and_reap()
+                    raise PipelineError(f"ffmpeg timed out after {int(timeout)}s: {_tail_text()}")
                 time.sleep(0.15)
         except Cancelled:
+            # Close stdin FIRST: with the pipe open a rawvideo ffmpeg waits
+            # forever for more frames, so terminate+wait would stall 10s.
             try:
+                if proc.stdin:
+                    proc.stdin.close()
+            except Exception:
+                pass
+            try:
+                proc.terminate()
                 proc.wait(timeout=10)
             except Exception:
                 proc.kill()
             raise
+        except TimeoutError:
+            _kill_and_reap()
+            raise PipelineError(f"ffmpeg timed out after {int(timeout)}s: {_tail_text()}")
         except BrokenPipeError:
-            pass
+            pass  # ffmpeg died while we were writing; exit code reported below
         finally:
             try:
                 if proc.stdin:
@@ -566,8 +595,13 @@ class LivePipeline:
             except Exception:
                 pass
         th.join(timeout=5)
+        if proc.poll() is None:  # broken-pipe path never polled: reap to get the real code
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                _kill_and_reap()
         if proc.returncode != 0:
-            raise PipelineError(f"ffmpeg failed (exit {proc.returncode}): {' | '.join(list(tail)[-3:])[:600]}")
+            raise PipelineError(f"ffmpeg failed (exit {proc.returncode}): {_tail_text()}")
         return proc.returncode
 
     # -- frame rendering (text->video / text->image) -------------------------
@@ -618,10 +652,15 @@ class LivePipeline:
                "-r", str(self.FPS), "-i", "-", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                "-preset", "veryfast", "-crf", "20", str(dest)]
 
+        write_started = time.monotonic()
+        write_timeout = float(config.WANGP_TIMEOUT_SECONDS or 0)
+
         def writer(stdin):
             for i in range(frames):
                 if is_cancelled():
                     raise Cancelled()
+                if write_timeout and time.monotonic() - write_started > write_timeout:
+                    raise TimeoutError()  # converted to PipelineError by _run_ffmpeg
                 frame = self._render_frame(job.get("prompt", ""), seed_value, i / self.FPS, w, h)
                 stdin.write(frame.tobytes())
                 progress_cb(min(90, 8 + int(i / frames * 80)), f"Rendering frame {i + 1}/{frames}…")
