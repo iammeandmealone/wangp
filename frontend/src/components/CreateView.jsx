@@ -64,6 +64,7 @@ export default function CreateView({
   formError,
   wangpResult,
   reuseJob,
+  onAskOris,
 }) {
   const [mode, setMode] = useState("text_to_video");
   const [prompt, setPrompt] = useState("");
@@ -344,6 +345,15 @@ export default function CreateView({
             <Button size="large" icon={<ExperimentOutlined />} loading={validating} onClick={handleValidate}>
               Validate
             </Button>
+            {onAskOris && (
+              <Button
+                size="large"
+                disabled={!prompt.trim()}
+                onClick={() => onAskOris(`Refine this ${mode} video prompt to be more cinematic and specific: "${prompt.trim()}"`)}
+              >
+                Refine with Oris
+              </Button>
+            )}
           </div>
         </Form>
 

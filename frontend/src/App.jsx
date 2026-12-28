@@ -170,6 +170,7 @@ export default function App() {
               formError={core.formError}
               wangpResult={core.wangpResult}
               reuseJob={reuseJob}
+              onAskOris={(text) => { setCopilotOpen(true); core.sendToOris(text, "general"); }}
             />
           )}
           {page === "jobs" && (
