@@ -118,8 +118,8 @@ FastAPI backend (backend/app/)
    ├── db.py          SQLite job store (queue, progress, inputs/outputs)
    ├── queue_worker.py  single FIFO worker — one GPU job at a time
    ├── pipeline.py    Live (ffmpeg) | Cli (wgp.py --process) | Api (shared.api) | Colab (bridge) adapters
-   └── oris.py        🤖 Oris (our own agent; Deepy as reference): sessions, model/template tools, planner → jobs above
-   models_catalog.py  verified WanGP model ids shared by API + Oris
+   └── antwan.py        🤖 Antwan (our own agent; Deepy as reference): sessions, model/template tools, planner → jobs above
+   models_catalog.py  verified WanGP model ids shared by API + Antwan
    │
    ▼  data/uploads/<job>/…   data/outputs/<job>/…
 WanGP checkout (WANGP_ROOT) — only needed for cli/api modes
@@ -147,20 +147,20 @@ optional `X-API-Key` auth, and a health banner showing which pipeline is live.
 Status flow: `queued → running → succeeded | failed | cancelled`.
 A crash mid-run re-queues `running` jobs on startup.
 
-## 🤖 Oris — our own agent (built with Deepy as reference)
+## 🤖 Antwan — our own agent (built with Deepy as reference)
 
 The official WanGP **Deepy** is a conversational agent *inside* WanGP (saved
 sessions/workspaces, tool templates, shared queue/gallery; **Zero** = fast single
 asset, **Prime** = multi-step projects with a local Qwen/remote LLM, plus Python
 sandbox, web search, scheduler, plugins). **We did not build Deepy** — this repo
-has **Oris**, our own independent agent (`backend/app/oris.py`, chat panel
+has **Antwan**, our own independent agent (`backend/app/antwan.py`, chat panel
 at the bottom of the site) that works *on the WanGP models* with the same loop
 Deepy uses — discover a model → check it → generate → inspect — through this
 site's queue + pipeline adapters (live/cli/api/colab), MIT-licensed:
 
 ```
 your message (+ 📎 attach a video/image)
-  → Oris plans steps (LLM if configured, else built-in local rules — offline)
+  → Antwan plans steps (LLM if configured, else built-in local rules — offline)
   → executes whitelisted tools, shows the full trace
   → generation goes into the normal Jobs queue; ask "check latest job" in chat
 ```
@@ -185,8 +185,8 @@ step counts, live caps — warnings ride along on the queued job), an
 **`regenerate_job`** for a fresh-seed take — review, refine, compare, in chat.
 **Deepy-style media references** work without re-uploading: “recreate the
 **previous video** as neon”, “animate the last image”, “recreate job `<id>`”,
-and “use the **frame at 2 seconds** from the last video” (Oris extracts that
-frame and uses it as the start image). And Oris can **remember a default
+and “use the **frame at 2 seconds** from the last video” (Antwan extracts that
+frame and uses it as the start image). And Antwan can **remember a default
 template per chat** (“always use VACE Edit for recreates” → `set_default_template`;
 “forget my default template” clears it) — explicit model/template requests
 still win, exactly like Deepy's configured templates. Default templates map mode→model
@@ -195,30 +195,31 @@ still win, exactly like Deepy's configured templates. Default templates map mode
 model/resolution/length/steps/seed act as agent defaults, like templates.
 Recreate without an attached video returns `needs_input` instead of guessing.
 
-| Oris endpoint | Description |
+| Antwan endpoint | Description |
 |---|---|
-| `GET /api/oris/tools` | Agent identity + workflow, tool defs, named templates, active planner |
-| `GET/POST /api/oris/sessions`, `GET/DELETE /api/oris/sessions/{id}` | Saved sessions (persisted in SQLite; pre-Oris `deepy_*` tables auto-migrate) |
-| `POST /api/oris/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}` |
-| `POST /api/oris/sessions/{id}/series` (multipart) | Simple Series UI: `topic`, `shot_count`, `mode`, … → one queued job per shot (`series_id`, `shot_index`) |
+| `GET /api/antwan/tools` | Agent identity + workflow, tool defs, named templates, active planner |
+| `GET/POST /api/antwan/sessions`, `GET/DELETE /api/antwan/sessions/{id}` | Saved sessions (persisted in SQLite; pre-Antwan `deepy_*` tables auto-migrate) |
+| `POST /api/antwan/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}` |
+| `POST /api/antwan/sessions/{id}/series` (multipart) | Simple Series UI: `topic`, `shot_count`, `mode`, … → one queued job per shot (`series_id`, `shot_index`) |
 
-`/api/agent/*` and `/api/deepy/*` remain as aliases of every `/api/oris/*` route,
-and `app.agent`/`app.deepy` remain import shims of `app.oris`.
+`/api/oris/*`, `/api/agent/*` and `/api/deepy/*` remain as aliases of every `/api/antwan/*` route,
+and `app.oris`/`app.agent`/`app.deepy` remain import shims of `app.antwan`.
 
-**Give Oris a brain (optional):** consolidated to **one model** — Oris
+**Give Antwan a brain (optional):** consolidated to **one model** — Antwan
 standardises on **`gpt-4o-mini`** over any OpenAI-compatible chat API
-(`POST {ORIS_LLM_BASE_URL}/chat/completions`). Set a key and that one model
-is used everywhere (planner, `/api/health`, `/api/oris/tools`); the older
-`AGENT_LLM_*`/`DEEPY_LLM_*` env names were dropped in this consolidation.
+(`POST {ANTWAN_LLM_BASE_URL}/chat/completions`). Set a key and that one model
+is used everywhere (planner, `/api/health`, `/api/antwan/tools`); the older
+`AGENT_LLM_*`/`DEEPY_LLM_*` env names were dropped in this consolidation,
+and `ORIS_LLM_*` (the agent's former name) still works as a fallback.
 
 ```bash
-export ORIS_LLM_API_KEY=sk-...   # or OPENAI_API_KEY — that's all it takes: model defaults to gpt-4o-mini
+export ANTWAN_LLM_API_KEY=sk-...   # or OPENAI_API_KEY — that's all it takes: model defaults to gpt-4o-mini
 # overrides only for self-hosted OpenAI-compatible endpoints (Ollama/LM Studio):
-# export ORIS_LLM_MODEL=llama3.1
-# export ORIS_LLM_BASE_URL=http://localhost:11434/v1
+# export ANTWAN_LLM_MODEL=llama3.1
+# export ANTWAN_LLM_BASE_URL=http://localhost:11434/v1
 ```
 
-No key (and no explicit `ORIS_LLM_MODEL`) → the built-in local rule planner runs, no API call at all (understands *make/animate/
+No key (and no explicit `ANTWAN_LLM_MODEL`) → the built-in local rule planner runs, no API call at all (understands *make/animate/
 recreate/plan/check…*, “5 seconds”, “vertical”, shot counts). Any LLM/network/
 parse failure falls back to it automatically. `/api/health` reports `oris.planner` (`agent`/`deepy` keys are aliases).
 Not yet (deliberate v1 scope): Python sandbox, web search, scheduler, memory,
@@ -243,7 +244,7 @@ Frontend development: run the backend above, then `cd frontend && npm run dev`
 (Vite on :5173, hot reload, proxies `/api` → `:8000`). The UI is built with
 **Ant Design** (`antd` — Layout/Form/Upload/Progress/Tag/…) and **Ant Design X**
 (`@ant-design/x` — `Bubble` chat, `Sender`, `ThoughtChain` tool traces,
-`Conversations` sessions, `Prompts` quick actions) for Oris, dark theme.
+`Conversations` sessions, `Prompts` quick actions) for Antwan, dark theme.
 
 Live mode really renders/transforms video with ffmpeg: prompt→animated mp4,
 still image→zoompan mp4, reference video→keyword-graded mp4 (neon night, B&W,
@@ -320,22 +321,22 @@ docker compose up --build        # demo mode on :8000
 
 ---
 
-## 🎬 Single or Series — the simple Oris UI
+## 🎬 Single or Series — the simple Antwan UI
 
-Oris's panel starts with one switch:
+Antwan's panel starts with one switch:
 
 - **🎬 Single video** — chat as before: *“Make a video of…”*, attach a clip for
   recreate, *“Check latest job”*.
 - **🎞️ Series (multi-shot)** — a tiny builder: topic → number of shots (2–8) →
   optional consistency style (“same character, same cinematic style”) → optional
-  reference attachment → **Generate series**. Oris plans the shots and queues
+  reference attachment → **Generate series**. Antwan plans the shots and queues
   **one job per shot, in order**, on the normal serial queue. In Jobs they appear
   grouped as **🎞️ Series — {topic}** with Shot 1…N players/downloads and a done count.
   The main form's Mode/Model/Resolution/Length/Steps act as the series template
   (Recreate series needs the attached reference video).
 
 Series also works purely by chat — *“Make a series of 4 videos about a robot
-learning to surf”* → Oris tool `generate_series`. API: `POST /api/oris/sessions/{id}/series`
+learning to surf”* → Antwan tool `generate_series`. API: `POST /api/antwan/sessions/{id}/series`
 (multipart: `topic`, `shot_count`, `mode`, `model_type`, `style_prompt`, `resolution`,
 `video_length`, `num_inference_steps`, `seed`, `files[]`) → `{series_id, shots:[{shot,prompt,job_id}]}`,
 recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`/`shot_count`.
@@ -350,8 +351,8 @@ recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`
   WanGP itself, white-labeling, embedding in a paid product, or paid API/SaaS/hosted
   access without a separate commercial license.** Model weights/third-party code
   keep their own licenses. (Summary only — read upstream `LICENSE.txt`.)
-- **This repo (our site + Oris, `backend/app/oris.py`):** **MIT** — see
-  `LICENSE`. Our Oris code is ours (behaviour modelled on Deepy's docs, no upstream code copied); driving a real WanGP install (`WANGP_MODE=cli|api`)
+- **This repo (our site + Antwan, `backend/app/antwan.py`):** **MIT** — see
+  `LICENSE`. Our Antwan code is ours (behaviour modelled on Deepy's docs, no upstream code copied); driving a real WanGP install (`WANGP_MODE=cli|api`)
   means WanGP + the chosen models stay under their own licenses above.
 
 ## Going further (not included, by design)
@@ -372,8 +373,8 @@ recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`
 ## Files
 
 ```
-backend/app/{main,config,db,pipeline,queue_worker,oris,models_catalog}.py  API, config, SQLite, pipeline adapters, GPU queue, Oris agent, model catalog  (+ agent.py/deepy.py shims)
-frontend/src/{main,App}.jsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Oris chat (Vite → dist/)
+backend/app/{main,config,db,pipeline,queue_worker,antwan,models_catalog}.py  API, config, SQLite, pipeline adapters, GPU queue, Antwan agent, model catalog  (+ oris.py/agent.py/deepy.py shims)
+frontend/src/{main,App}.jsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Antwan chat (Vite → dist/)
 tests/{test_api,test_oris,test_live_pipeline,test_colab_pipeline}.py  end-to-end tests (real live ffmpeg pipeline + real Colab bridge over HTTP)
 colab/                                             WanGP_Colab.ipynb + wangp_colab_bridge.py (runs inside a Colab GPU runtime)
 Dockerfile, docker-compose.yml, .env.example

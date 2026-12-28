@@ -46,20 +46,25 @@ WANGP_COLAB_URL = os.environ.get("WANGP_COLAB_URL", "").strip().rstrip("/")
 WANGP_COLAB_TOKEN = os.environ.get("WANGP_COLAB_TOKEN", "").strip()
 WANGP_COLAB_POLL_SECONDS = float(os.environ.get("WANGP_COLAB_POLL_SECONDS", "2") or 2)
 
-# Oris LLM (backend/app/oris.py): ONE model, ONE API shape — consolidated.
-# Oris's brain is an OpenAI-compatible chat API standardised on a single
+# Antwan LLM (backend/app/antwan.py): ONE model, ONE API shape — consolidated.
+# Antwan's brain is an OpenAI-compatible chat API standardised on a single
 # model, gpt-4o-mini. Just set a key and that model is used everywhere
-# (planner, /api/health, /api/oris/tools); ORIS_LLM_MODEL / _BASE_URL exist
-# only as overrides for self-hosted OpenAI-compatible endpoints
-# (Ollama/LM Studio). The old AGENT_LLM_*/DEEPY_LLM_* env fallbacks were
-# removed in this consolidation — use ORIS_LLM_* (routes /api/agent/* and
-# /api/deepy/* aliases are unaffected). No key and no explicit model ->
-# ORIS_LLM_MODEL stays "" and Oris uses its built-in offline local planner
-# (no API call at all); any LLM/network/parse failure also falls back to it.
-ORIS_LLM_MODEL_DEFAULT = "gpt-4o-mini"  # the one model Oris standardises on
-ORIS_LLM_API_KEY = (os.environ.get("ORIS_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY", "")).strip()
-ORIS_LLM_BASE_URL = (os.environ.get("ORIS_LLM_BASE_URL") or "https://api.openai.com/v1").strip()
-ORIS_LLM_MODEL = os.environ.get("ORIS_LLM_MODEL", "").strip() or (ORIS_LLM_MODEL_DEFAULT if ORIS_LLM_API_KEY else "")
+# (planner, /api/health, /api/antwan/tools); ANTWAN_LLM_MODEL / _BASE_URL
+# exist only as overrides for self-hosted OpenAI-compatible endpoints
+# (Ollama/LM Studio). ORIS_LLM_* env vars remain as fallbacks from the
+# agent's former name (the older AGENT_/DEEPY_ ones stay dropped). No key
+# and no explicit model -> ANTWAN_LLM_MODEL stays "" and Antwan uses its
+# built-in offline local planner (no API call at all); any LLM/network/
+# parse failure also falls back to it.
+ANTWAN_LLM_MODEL_DEFAULT = "gpt-4o-mini"  # the one model Antwan standardises on
+ANTWAN_LLM_API_KEY = (os.environ.get("ANTWAN_LLM_API_KEY") or os.environ.get("ORIS_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY", "")).strip()
+ANTWAN_LLM_BASE_URL = (os.environ.get("ANTWAN_LLM_BASE_URL") or os.environ.get("ORIS_LLM_BASE_URL") or "https://api.openai.com/v1").strip()
+ANTWAN_LLM_MODEL = (os.environ.get("ANTWAN_LLM_MODEL", "") or os.environ.get("ORIS_LLM_MODEL", "")).strip() or (ANTWAN_LLM_MODEL_DEFAULT if ANTWAN_LLM_API_KEY else "")
+# former-name aliases (config.ORIS_LLM_* keeps working for older callers)
+ORIS_LLM_MODEL_DEFAULT = ANTWAN_LLM_MODEL_DEFAULT
+ORIS_LLM_API_KEY = ANTWAN_LLM_API_KEY
+ORIS_LLM_BASE_URL = ANTWAN_LLM_BASE_URL
+ORIS_LLM_MODEL = ANTWAN_LLM_MODEL
 
 API_KEY = os.environ.get("WANGP_API_KEY", "").strip()  # if set, mutating routes need X-API-Key
 MAX_UPLOAD_MB = int(os.environ.get("WANGP_MAX_UPLOAD_MB", "512"))

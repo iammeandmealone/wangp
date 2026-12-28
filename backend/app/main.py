@@ -17,9 +17,10 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, oris
+from . import antwan, config, db
 
-agent = oris  # compat alias (pre-Oris name; app.agent/app.deepy shims too)
+oris = antwan  # compat alias (former name; app.oris/app.agent/app.deepy shims too)
+agent = antwan  # compat alias
 from .models_catalog import DEFAULT_MODELS
 from .queue_worker import request_cancel, start_worker, stop_worker
 
@@ -55,7 +56,7 @@ def health():
         "reference": "built with official Deepy (docs/DEEPY.md) as reference — our own implementation",
         "workflow": oris.WORKFLOW,
         **oris.llm_configured(),
-        "planner": f"llm:{config.ORIS_LLM_MODEL}" if config.ORIS_LLM_MODEL else "local",
+        "planner": f"llm:{config.ANTWAN_LLM_MODEL}" if config.ANTWAN_LLM_MODEL else "local",
         "tools": [t["name"] for t in oris.TOOL_DEFS],
     }
     return {
@@ -64,7 +65,8 @@ def health():
         "wangp_root": str(config.WANGP_ROOT),
         "wangp_found": (config.WANGP_ROOT / "wgp.py").exists(),
         "auth_required": bool(config.API_KEY),
-        "oris": oris_info,
+        "antwan": oris_info,
+        "oris": oris_info,  # backward-compat alias (former name)
         "agent": oris_info,  # backward-compat alias (pre-Oris clients)
         "deepy": oris_info,  # backward-compat alias (pre-rename clients/tests)
     }
@@ -229,8 +231,9 @@ def serve_file(job_id: str, filename: str):
 
 
 # --------------------------------------------------------------------------
-# Oris — our own agent (backend/app/oris.py), built with official Deepy as reference
+# Antwan — our own agent (backend/app/antwan.py), built with official Deepy as reference
 # --------------------------------------------------------------------------
+@app.get("/api/antwan/tools")
 @app.get("/api/oris/tools")
 @app.get("/api/agent/tools")
 @app.get("/api/deepy/tools")  # alias
@@ -240,9 +243,10 @@ def agent_tools():
                        "workflow": oris.WORKFLOW},
             "tools": oris.TOOL_DEFS, "templates": oris.TEMPLATES,
             "named_templates": oris.NAMED_TEMPLATES,
-            "planner": f"llm:{config.ORIS_LLM_MODEL}" if config.ORIS_LLM_MODEL else "local"}
+            "planner": f"llm:{config.ANTWAN_LLM_MODEL}" if config.ANTWAN_LLM_MODEL else "local"}
 
 
+@app.get("/api/antwan/sessions")
 @app.get("/api/oris/sessions")
 @app.get("/api/agent/sessions")
 @app.get("/api/deepy/sessions")  # alias
@@ -250,6 +254,7 @@ def agent_list_sessions():
     return {"sessions": agent.list_sessions()}
 
 
+@app.post("/api/antwan/sessions", status_code=201)
 @app.post("/api/oris/sessions", status_code=201)
 @app.post("/api/agent/sessions", status_code=201)
 @app.post("/api/deepy/sessions", status_code=201)  # alias
@@ -258,6 +263,7 @@ def agent_create_session(payload: dict | None = None, x_api_key: str | None = He
     return agent.create_session(title=(payload or {}).get("title", ""))
 
 
+@app.get("/api/antwan/sessions/{session_id}")
 @app.get("/api/oris/sessions/{session_id}")
 @app.get("/api/agent/sessions/{session_id}")
 @app.get("/api/deepy/sessions/{session_id}")  # alias
@@ -268,6 +274,7 @@ def agent_get_session(session_id: str):
     return session
 
 
+@app.delete("/api/antwan/sessions/{session_id}", status_code=204)
 @app.delete("/api/oris/sessions/{session_id}", status_code=204)
 @app.delete("/api/agent/sessions/{session_id}", status_code=204)
 @app.delete("/api/deepy/sessions/{session_id}", status_code=204)  # alias
@@ -279,6 +286,7 @@ def agent_delete_session(session_id: str, x_api_key: str | None = Header(default
     return JSONResponse(status_code=204, content=None)
 
 
+@app.post("/api/antwan/sessions/{session_id}/messages")
 @app.post("/api/oris/sessions/{session_id}/messages")
 @app.post("/api/agent/sessions/{session_id}/messages")
 @app.post("/api/deepy/sessions/{session_id}/messages")  # alias
@@ -327,6 +335,7 @@ async def agent_send_message(
         raise HTTPException(404, "session not found")
 
 
+@app.post("/api/antwan/sessions/{session_id}/series", status_code=201)
 @app.post("/api/oris/sessions/{session_id}/series", status_code=201)
 @app.post("/api/agent/sessions/{session_id}/series", status_code=201)
 @app.post("/api/deepy/sessions/{session_id}/series", status_code=201)  # alias
