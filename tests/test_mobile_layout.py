@@ -79,3 +79,10 @@ def test_agent_chat_streams_via_sse_with_fallback():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
     assert "messages/stream" in app and "getReader" in app
     assert "liveTurn" in app and "thoughtItems" in app
+
+
+def test_empty_states_have_actions_and_i2v_example():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "Create your first video" in app and "Make something" in app
+    assert "Clear filter &amp; search" in app
+    assert "She turns and smiles at the camera" in app  # i2v motion example

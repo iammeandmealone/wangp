@@ -674,9 +674,11 @@ export default function App() {
                   <Input.TextArea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
                     placeholder={mode === "text_to_image"
                       ? "e.g. a lighthouse at sunset, cinematic photo…"
-                      : mode === "video_recreate"
-                        ? "e.g. Same motion and camera, but a rainy neon Tokyo street at night, cinematic…"
-                        : "e.g. A cat walking on the moon, slow cinematic push-in…"} />
+                      : mode === "image_to_video"
+                        ? "e.g. She turns and smiles at the camera, slow push-in, hair blowing in the wind…"
+                        : mode === "video_recreate"
+                          ? "e.g. Same motion and camera, but a rainy neon Tokyo street at night, cinematic…"
+                          : "e.g. A cat walking on the moon, slow cinematic push-in…"} />
                 </Form.Item>
                 <Form.Item label="Negative prompt (optional)">
                   <Input value={negativePrompt} onChange={(e) => setNegativePrompt(e.target.value)} placeholder="blurry, deformed…" />
@@ -864,9 +866,13 @@ export default function App() {
                   onChange={(e) => setJobSearch(e.target.value)} style={{ width: 220 }} />
               </Space>
               {jobs.length === 0 ? (
-                <Empty className="empty-state" description="No jobs yet — create one in the Create panel." />
+                <Empty className="empty-state" description="No jobs yet — your creations will appear here.">
+                  <Button type="primary" onClick={() => setPage("create")}>Create your first video</Button>
+                </Empty>
               ) : displaySingleJobs.length === 0 && displaySeriesGroups.length === 0 ? (
-                <Empty className="empty-state" description="No jobs match this filter." />
+                <Empty className="empty-state" description="No jobs match this filter or search.">
+                  <Button onClick={() => { setJobFilter("all"); setJobSearch(""); }}>Clear filter &amp; search</Button>
+                </Empty>
               ) : (
                 <>
                   {displaySeriesGroups.map((shots) => (
@@ -946,7 +952,9 @@ export default function App() {
                   <Col span={24}>
                     <Card className="section-card" title="Gallery" extra={<Tag>{galleryItems.length} outputs</Tag>}>
                       {galleryItems.length === 0 ? (
-                        <Empty className="empty-state" description="No outputs yet — finished jobs will appear here." />
+                        <Empty className="empty-state" description="No outputs yet — finished jobs will appear here.">
+                          <Button type="primary" onClick={() => setPage("create")}>Make something</Button>
+                        </Empty>
                       ) : (
                         <Row gutter={[12, 12]}>
                           {galleryItems.map(({ job, name }) => {
