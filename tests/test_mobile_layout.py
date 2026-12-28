@@ -293,3 +293,10 @@ def test_job_drawer_outputs_can_be_reused_in_create():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
     assert "setJobDetail(null); useGalleryItemInCreate(j, name)" in app
     assert '"Use as guide"' in app
+
+
+def test_setup_ollama_preset():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "Use Ollama preset (local, no key)" in app
+    assert "127.0.0.1:11434/v1" in app
+    assert "ollama pull llama3.1" in app

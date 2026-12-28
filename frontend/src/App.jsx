@@ -1635,6 +1635,17 @@ export default function App() {
                     </Form.Item>
                   </Col>
                 </Row>
+                <div style={{ marginBottom: 12 }}>
+                  <Space wrap>
+                    <Button onClick={() => {
+                      setCredLlmBase("http://127.0.0.1:11434/v1");
+                      setCredLlmModel("llama3.1");
+                      setCredLlmFallback("");
+                      message.success("Ollama preset filled — run `ollama pull llama3.1` on the backend machine, then Save credentials");
+                    }}>Use Ollama preset (local, no key)</Button>
+                    <Text type="secondary">Ollama speaks the same OpenAI-compatible API — no OpenAI key needed.</Text>
+                  </Space>
+                </div>
               </Form>
               <Space wrap>
                 <Button type="primary" icon={<SendOutlined />} loading={credSaving} onClick={saveCredentials}>
@@ -1679,11 +1690,11 @@ export default function App() {
               )}
               <Text type="secondary" style={{ display: "block", marginTop: 10 }}>
                 Current: mode <Text code>{credStatus?.mode || "…"}</Text> · Oris planner{" "}
-                {credStatus?.llm_key_set
+                {(credStatus?.llm_model || credStatus?.llm_key_set)
                   ? <>uses LLM <Text code>{credStatus.llm_model || "gpt-4o"}</Text>
                       {credStatus.llm_fallback_model && <> → fallback <Text code>{credStatus.llm_fallback_model}</Text></>}
                       {" "}(transient errors retried, then local planner)</>
-                  : "uses the local planner (no LLM key saved)"}.
+                  : "uses the local planner (no LLM model saved)"}.
               </Text>
             </Card>
             </div></Col>

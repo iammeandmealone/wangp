@@ -164,3 +164,18 @@ def test_extract_json_object_variants():
     assert llm.extract_json_object("[1, 2, 3]") is None
     assert llm.extract_json_object("no json here") is None
     assert llm.extract_json_object(None) is None
+
+
+def test_ollama_style_no_key_local_model_chain():
+    # Ollama-style setup: OpenAI-compatible base URL, a local model name,
+    # and NO api key anywhere — Oris must still use the LLM chain.
+    config.ORIS_LLM_API_KEY = ""
+    config.ANTWAN_LLM_API_KEY = ""
+    _set_chain("llama3.1", "")
+    _Stub.behaviors = {"llama3.1": [_ok(PLAN_JSON)]}
+    assert llm.configured()["configured"] is True
+    assert llm.configured()["model"] == "llama3.1"
+    plan, planner = oris.make_plan("make a video of a cat on the moon", [])
+    assert planner == "llm:llama3.1"
+    assert plan["steps"][0]["tool"] == "generate_video"
+    assert _Stub.counts == {"llama3.1": 1}
