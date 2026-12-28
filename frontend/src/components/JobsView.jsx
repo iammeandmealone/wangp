@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from "react";
 import {
   Button, Card, Col, Empty, Input, Popconfirm, Progress, Row,
-  Select, Space, Tag, Typography,
+  Select, Space, Tag, Typography, message,
 } from "antd";
 import {
-  DeleteOutlined, DownloadOutlined, ReloadOutlined, StopOutlined,
+  CopyOutlined, DeleteOutlined, DownloadOutlined, ReloadOutlined, StopOutlined,
 } from "@ant-design/icons";
 
 const { Text, Paragraph } = Typography;
@@ -138,6 +138,15 @@ export default function JobsView({
                   <Space wrap size="small" style={{ marginTop: 10 }}>
                     {onReuse && (
                       <Button size="small" onClick={() => onReuse(job)}>Reuse</Button>
+                    )}
+                    {job.prompt && (
+                      <Button
+                        size="small"
+                        icon={<CopyOutlined />}
+                        onClick={() => navigator.clipboard?.writeText(job.prompt).then(() => message.success("Prompt copied"))}
+                      >
+                        Copy
+                      </Button>
                     )}
                     {(job.status === "queued" || job.status === "running") && (
                       <Button size="small" icon={<StopOutlined />} onClick={() => onCancel?.(job.id)}>
