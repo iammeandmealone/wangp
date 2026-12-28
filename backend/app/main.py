@@ -265,9 +265,10 @@ async def create_job(
 
 
 @app.get("/api/jobs")
-def list_jobs(limit: int = 100):
+def list_jobs(limit: int = 100, x_instance_id: str | None = Header(default=None)):
+    inst = "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-") or None
     # Only expose basenames for outputs/inputs in list view + a playable URL.
-    return {"jobs": [_public_job(j) for j in db.list_jobs(limit=max(1, min(limit, 500)))]}
+    return {"jobs": [_public_job(j) for j in db.list_jobs(limit=max(1, min(limit, 500)), instance_id=inst)]}
 
 
 @app.get("/api/jobs/{job_id}")
