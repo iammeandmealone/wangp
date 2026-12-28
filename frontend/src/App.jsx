@@ -1093,11 +1093,12 @@ export default function App() {
                 whole series. Attach media, or refer to a past result (“the previous video”, “the frame at 2 seconds”).
               </Paragraph>
               <Space wrap style={{ marginBottom: 12 }}>
-                <Tag color="blue">Discover model / template</Tag>
-                <Tag color="geekblue">Validate (preflight)</Tag>
-                <Tag color="purple">Generate</Tag>
-                <Tag color="cyan">Inspect result</Tag>
-                <Tag color="magenta">Regenerate / refine here</Tag>
+                <Text type="secondary">Try:</Text>
+                <Tag color="blue" style={{ cursor: "pointer" }} onClick={() => setAgentInput("What templates do you have?")}>Discover model / template</Tag>
+                <Tag color="geekblue" style={{ cursor: "pointer" }} onClick={() => setAgentInput("Validate settings for a neon street video")}>Validate (preflight)</Tag>
+                <Tag color="purple" style={{ cursor: "pointer" }} onClick={() => setAgentInput("Make a video of a cat walking on the moon, 5 seconds")}>Generate</Tag>
+                <Tag color="cyan" style={{ cursor: "pointer" }} onClick={() => setAgentInput("Inspect the latest result")}>Inspect result</Tag>
+                <Tag color="magenta" style={{ cursor: "pointer" }} onClick={() => setAgentInput("Regenerate it with a new seed")}>Regenerate / refine here</Tag>
               </Space>
 
               {/* Simple UI: one video, or a whole series */}
@@ -1149,9 +1150,9 @@ export default function App() {
                     </Space>
                   )}
                   <Paragraph type="secondary" style={{ margin: "10px 0 0" }}>
-                    Uses the Mode / Model / Resolution / Length / Steps from the form on the left as the series template
-                    (Recreate mode needs an attached reference video). Shots queue one-by-one and appear grouped
-                    under <b>Jobs → Series</b>. Or just chat: <i>“Make a series of 4 videos about…”</i>
+                    Series template (from Create): <b>{MODE_OPTIONS.find((o) => o.value === mode)?.label || mode}</b> · {modelType || "default model"} · {resolution} · {videoLength} frames · {steps} steps
+                    {mode === "video_recreate" && " — Recreate needs an attached reference video above."}
+                    {" "}Shots queue one-by-one and appear grouped under <b>Jobs → Series</b>. Or just chat: <i>“Make a series of 4 videos about…”</i>
                   </Paragraph>
                   {seriesError && <Alert type="error" message={seriesError} showIcon style={{ marginTop: 10 }} />}
                 </Card>

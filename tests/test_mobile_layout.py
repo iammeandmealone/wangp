@@ -139,3 +139,11 @@ def test_gallery_masonry_and_job_pipeline_strip():
     assert "gallery-grid" in app and "gallery-tile" in app and "columns: 4 240px" in css
     assert "pipelineSteps" in app and '"Generating", "Finishing"' in app
     assert "<Steps size=" in app
+
+
+def test_oris_tags_clickable_and_series_template_live():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert 'setAgentInput("What templates do you have?")' in app
+    assert 'setAgentInput("Regenerate it with a new seed")' in app
+    assert "Series template (from Create)" in app
+    assert "form on the left" not in app
