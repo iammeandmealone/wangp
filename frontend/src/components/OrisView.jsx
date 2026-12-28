@@ -1,8 +1,10 @@
 import React, { useState } from "react";
 import {
-  Alert, Button, Col, Empty, Input, Row, Segmented, Space, Typography,
+  Alert, Button, Col, Empty, Input, Row, Segmented, Space, Tag, Typography, Upload,
 } from "antd";
-import { DeleteOutlined, PlusOutlined, SendOutlined, StopOutlined } from "@ant-design/icons";
+import {
+  DeleteOutlined, PaperClipOutlined, PlusOutlined, SendOutlined, StopOutlined,
+} from "@ant-design/icons";
 
 const { Text } = Typography;
 
@@ -29,12 +31,14 @@ export default function OrisView({
 }) {
   const [input, setInput] = useState("");
   const [profile, setProfile] = useState("general");
+  const [files, setFiles] = useState([]);
 
   const handleSend = () => {
     const text = input.trim();
     if (!text) return;
-    onSend?.(text, profile);
+    onSend?.(text, profile, files);
     setInput("");
+    setFiles([]);
   };
 
   return (
@@ -103,6 +107,19 @@ export default function OrisView({
           </div>
 
           <div className="wv-chat-composer">
+            {files.length > 0 && (
+              <Space wrap size="small" style={{ marginBottom: 8 }}>
+                {files.map((f, i) => (
+                  <Tag
+                    key={`${f.name}-${i}`}
+                    closable
+                    onClose={() => setFiles((prev) => prev.filter((_, idx) => idx !== i))}
+                  >
+                    {f.name}
+                  </Tag>
+                ))}
+              </Space>
+            )}
             <Space style={{ marginBottom: 8 }}>
               <Segmented
                 size="small"
@@ -116,6 +133,17 @@ export default function OrisView({
               />
             </Space>
             <Space.Compact style={{ width: "100%" }}>
+              <Upload
+                multiple
+                accept="video/*,image/*,audio/*"
+                showUploadList={false}
+                beforeUpload={(file) => {
+                  setFiles((prev) => [...prev, file]);
+                  return false;
+                }}
+              >
+                <Button size="large" icon={<PaperClipOutlined />} aria-label="Attach media" />
+              </Upload>
               <Input
                 size="large"
                 value={input}

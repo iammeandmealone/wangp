@@ -187,7 +187,7 @@ export function useAntwanCore(message) {
     }
   }, [loadSessions, sessionId]);
 
-  const sendToOris = useCallback(async (text, profile) => {
+  const sendToOris = useCallback(async (text, profile, files = []) => {
     setAgentError("");
     let sid = sessionId;
     if (!sid) {
@@ -215,6 +215,9 @@ export function useAntwanCore(message) {
       fd.append("message", text);
       fd.append("session_id", sid);
       fd.append("agent_profile", profile || "general");
+      for (const f of files || []) {
+        fd.append("files", f);
+      }
 
       const res = await fetch("/api/oris/chat/stream", {
         method: "POST",
