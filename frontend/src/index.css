@@ -171,9 +171,11 @@ pre.tool-detail {
 }
 
 .jobs-toolbar { margin-bottom: 4px; }
-.page-nav { margin: 0 auto; }
 .setup-wrap { max-width: 920px; margin: 0 auto; }
-@media (max-width: 900px) { .page-nav { display: none; } }
+.page-tabs .ant-tabs-nav { margin-bottom: 20px; }
+.page-tabs .ant-tabs-tab { font-size: 15px; font-weight: 600; padding: 10px 6px; }
+.page-tabs .ant-tabs-ink-bar { height: 3px; border-radius: 3px; }
+@media (max-width: 900px) { .page-tabs .ant-tabs-nav { display: none; } }
 /* ---------- footer ---------- */
 .app-footer {
   background: transparent !important;

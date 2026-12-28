@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert, App as AntApp, AutoComplete, Button, Card, Checkbox, Col, Collapse,
   Descriptions, Empty, Form, Input, InputNumber, Layout, Popconfirm, Progress,
-  Row, Segmented, Select, Space, Tag, Typography, Upload,
+  Row, Segmented, Select, Space, Tag, Tabs, Typography, Upload,
 } from "antd";
 import {
   CloudUploadOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, FileImageOutlined, FolderOpenOutlined, PaperClipOutlined, PictureOutlined,
@@ -65,7 +65,7 @@ export default function App() {
   const [testJobBusy, setTestJobBusy] = useState(false);
   const [credTest, setCredTest] = useState(null);
 
-  // Current page: header nav (desktop) + bottom tab bar (mobile) switch pages.
+  // Current tab: AntD Tabs bar (desktop) + bottom tab bar (mobile) switch pages.
   // Page state lives here (not in the panels), so switching keeps form/chat state.
   const [page, setPage] = useState("create");
   const [apiKey, setApiKey] = useState("");
@@ -562,12 +562,6 @@ export default function App() {
               <div className="brand-sub">AI video studio · WanGP pipeline</div>
             </div>
           </div>
-          <Segmented className="page-nav" value={page} onChange={setPage} options={[
-            { label: "Create", value: "create", icon: <PlusOutlined /> },
-            { label: "Jobs", value: "jobs", icon: <UnorderedListOutlined /> },
-            { label: "Oris", value: "agent", icon: <RobotOutlined /> },
-            { label: "Setup", value: "setup", icon: <SettingOutlined /> },
-          ]} />
           <Button className="header-ask-btn" icon={<RobotOutlined />}
             onClick={() => setPage("agent")}>
             Ask Oris
@@ -591,9 +585,17 @@ export default function App() {
       </Header>
 
       <Content className="app-content"><div className="page-wrap">
-        <Row gutter={[16, 16]} align="top">
-          {page === "create" && (
-            <>
+        <Tabs
+            className="page-tabs"
+            activeKey={page}
+            onChange={setPage}
+            destroyInactiveTabPane={false}
+            size="large"
+            items={[
+              {
+                key: "create", icon: <PlusOutlined />, label: "Create",
+                children: (<Row gutter={[16, 16]} align="top">
+<>
               <Col id="create-panel" className="anchor-section" xs={24} lg={12}>
 <Card className="section-card" title="Create a job">
               <Form layout="vertical" onFinish={submitJob}>
@@ -783,8 +785,12 @@ export default function App() {
             </Card>
               </Col>
             </>
-          )}
-          {page === "jobs" && (
+        </Row>),
+              },
+              {
+                key: "jobs", icon: <UnorderedListOutlined />,
+                label: `Jobs${jobs.length ? ` · ${jobs.length}` : ""}`,
+                children: (<Row gutter={[16, 16]} align="top">
 <Col id="jobs-panel" className="anchor-section" xs={24} span={24}>
             <Card className="section-card" title={<Space>Jobs<Tag>{jobs.length}</Tag>{runningCount > 0 && <Tag color="processing">{runningCount} running</Tag>}</Space>}
               extra={<Button size="small" icon={<ReloadOutlined />} onClick={loadJobs}>Refresh</Button>}>
@@ -874,8 +880,11 @@ export default function App() {
               )}
             </Card>
           </Col>
-          )}
-          {page === "agent" && (
+        </Row>),
+              },
+              {
+                key: "agent", icon: <RobotOutlined />, label: "Oris",
+                children: (<Row gutter={[16, 16]} align="top">
 <Col id="agent-panel" className="anchor-section" span={24}>
             <Card className="section-card" title={<Space><RobotOutlined /> Oris</Space>}
               extra={<Tag color={agent.planner?.startsWith?.("llm") ? "processing" : "default"}>
@@ -1034,9 +1043,12 @@ export default function App() {
               </Row>
             </Card>
           </Col>
-          )}
-          {page === "setup" && (
-            <Col span={24}><div className="setup-wrap">
+        </Row>),
+              },
+              {
+                key: "setup", icon: <SettingOutlined />, label: "Setup",
+                children: (<Row gutter={[16, 16]} align="top">
+<Col span={24}><div className="setup-wrap">
 <Card
               id="credentials-panel"
               className="section-card anchor-section"
@@ -1146,8 +1158,10 @@ export default function App() {
               </Text>
             </Card>
             </div></Col>
-          )}
-        </Row>
+        </Row>),
+              },
+            ]}
+          />
         </div></Content>
 
       <Footer className="app-footer">

@@ -12,7 +12,7 @@ def test_mobile_tabbar_and_panel_anchors():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
     assert "mobile-tabbar" in app
     # Paged app: header nav (desktop) + bottom tab bar (mobile) switch pages
-    assert "page-nav" in app and 'page === "create"' in app and 'page === "setup"' in app
+    assert "<Tabs" in app and "page-tabs" in app and 'key: "jobs"' in app and 'key: "setup"' in app
     # Easy Colab connect: one-tap URL copy + one-click end-to-end test job
     assert "copyColabUrl" in app and "Copy URL" in app
     assert "sendTestJob" in app and "Send tiny test job via Colab" in app
@@ -46,7 +46,7 @@ def test_mobile_tabbar_and_panel_anchors():
     assert "@media (max-width: 900px)" in css
     assert "safe-area-inset-bottom" in css
     assert ".mobile-tabbar" in css
-    assert ".section-card" in css and ".page-wrap" in css and ".job-card" in css
+    assert ".section-card" in css and ".page-wrap" in css and ".job-card" in css and ".page-tabs" in css
     # Overrides must out-specify antd's generated styles (no order-dependent ties)
     assert ".app-header.ant-layout-header" in css and ".ant-segmented.mode-segmented" in css
     main = (ROOT / "frontend/src/main.jsx").read_text(encoding="utf-8")
