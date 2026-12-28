@@ -1,0 +1,25 @@
+services:
+  wangp-studio:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      # live (default) = real CPU ffmpeg processing. For WanGP AI models:
+      #   WANGP_MODE: cli   (or api / colab with WANGP_COLAB_URL+TOKEN)
+      #   WANGP_ROOT: /opt/WanGP
+      WANGP_MODE: ${WANGP_MODE:-live}
+      WANGP_ROOT: ${WANGP_ROOT:-/opt/WanGP}
+      WANGP_PYTHON: python3
+      DATA_DIR: /app/data
+    volumes:
+      - ./data:/app/data
+      # Uncomment on the GPU machine after cloning WanGP (see README):
+      # - /path/to/WanGP:/opt/WanGP:ro
+    # Uncomment to give the container the GPU (Linux + nvidia-container-toolkit):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]

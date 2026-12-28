@@ -1,0 +1,146 @@
+"""SQLite job store (stdlib only, no ORM needed for a single-GPU queue)."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import config
+
+_lock = threading.Lock()
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY,
+    mode TEXT NOT NULL,
+    prompt TEXT NOT NULL DEFAULT '',
+    negative_prompt TEXT NOT NULL DEFAULT '',
+    model_type TEXT NOT NULL DEFAULT '',
+    resolution TEXT NOT NULL DEFAULT '832x480',
+    video_length INTEGER NOT NULL DEFAULT 81,
+    num_inference_steps INTEGER NOT NULL DEFAULT 30,
+    seed INTEGER NOT NULL DEFAULT -1,
+    status TEXT NOT NULL DEFAULT 'queued',   -- queued|running|succeeded|failed|cancelled
+    progress INTEGER NOT NULL DEFAULT 0,
+    stage TEXT NOT NULL DEFAULT '',
+    inputs_json TEXT NOT NULL DEFAULT '[]',
+    outputs_json TEXT NOT NULL DEFAULT '[]',
+    settings_json TEXT NOT NULL DEFAULT '{}',
+    series_id TEXT NOT NULL DEFAULT '',
+    series_title TEXT NOT NULL DEFAULT '',
+    shot_index INTEGER NOT NULL DEFAULT 0,
+    shot_count INTEGER NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def connect() -> sqlite3.Connection:
+    config.ensure_dirs()
+    conn = sqlite3.connect(config.DB_PATH, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.executescript(SCHEMA)
+    # migrate pre-series databases
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
+    for col, ddl in {
+        "series_id": "TEXT NOT NULL DEFAULT ''",
+        "series_title": "TEXT NOT NULL DEFAULT ''",
+        "shot_index": "INTEGER NOT NULL DEFAULT 0",
+        "shot_count": "INTEGER NOT NULL DEFAULT 0",
+    }.items():
+        if col not in cols:
+            conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {ddl}")
+    return conn
+
+
+def _row_to_job(row: sqlite3.Row) -> dict:
+    job = dict(row)
+    for key in ("inputs_json", "outputs_json", "settings_json"):
+        raw = job.pop(key)
+        try:
+            job[key[:-5]] = json.loads(raw)
+        except Exception:
+            job[key[:-5]] = [] if key.endswith("json") and "inputs" in key else {}
+    return job
+
+
+def create_job(**kw) -> dict:
+    job_id = uuid.uuid4().hex
+    now = _now()
+    values = dict(
+        id=job_id, mode="text_to_video", prompt="", negative_prompt="",
+        model_type="", resolution="832x480", video_length=81,
+        num_inference_steps=30, seed=-1, status="queued", progress=0, stage="Queued",
+        inputs=[], outputs=[], settings={}, series_id="", series_title="",
+        shot_index=0, shot_count=0, error="", created_at=now, updated_at=now,
+    )
+    values.update(kw)
+    values["inputs_json"] = json.dumps(values.pop("inputs"))
+    values["outputs_json"] = json.dumps(values.pop("outputs"))
+    values["settings_json"] = json.dumps(values.pop("settings"))
+    cols = ", ".join(values)
+    placeholders = ", ".join("?" for _ in values)
+    with _lock, connect() as conn:
+        conn.execute(f"INSERT INTO jobs ({cols}) VALUES ({placeholders})", tuple(values.values()))
+    return get_job(job_id)
+
+
+def get_job(job_id: str) -> dict | None:
+    with _lock, connect() as conn:
+        row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+    return _row_to_job(row) if row else None
+
+
+def list_jobs(limit: int = 100) -> list[dict]:
+    with _lock, connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,)
+        ).fetchall()
+    return [_row_to_job(r) for r in rows]
+
+
+def update_job(job_id: str, **kw) -> None:
+    if not kw:
+        return
+    if "inputs" in kw:
+        kw["inputs_json"] = json.dumps(kw.pop("inputs"))
+    if "outputs" in kw:
+        kw["outputs_json"] = json.dumps(kw.pop("outputs"))
+    if "settings" in kw:
+        kw["settings_json"] = json.dumps(kw.pop("settings"))
+    kw["updated_at"] = _now()
+    assignments = ", ".join(f"{k}=?" for k in kw)
+    with _lock, connect() as conn:
+        conn.execute(f"UPDATE jobs SET {assignments} WHERE id=?", (*kw.values(), job_id))
+
+
+def next_queued_job() -> dict | None:
+    with _lock, connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM jobs WHERE status='queued' ORDER BY created_at ASC LIMIT 1"
+        ).fetchone()
+    return _row_to_job(row) if row else None
+
+
+def delete_job(job_id: str) -> bool:
+    with _lock, connect() as conn:
+        cur = conn.execute("DELETE FROM jobs WHERE id=?", (job_id,))
+    return cur.rowcount > 0
+
+
+def job_dir(job_id: str) -> Path:
+    return config.UPLOAD_DIR / job_id
+
+
+def job_output_dir(job_id: str) -> Path:
+    return config.OUTPUT_DIR / job_id

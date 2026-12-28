@@ -1,0 +1,281 @@
+"""WanGP Colab bridge — run this INSIDE a Google Colab GPU runtime.
+
+It receives jobs from the WanGP Studio website (WANGP_MODE=colab), runs
+WanGP's headless CLI (`wgp.py --process settings.json`) on the Colab GPU
+one job at a time, and serves progress + finished outputs back over HTTP:
+
+    POST /bridge/jobs                    multipart(settings JSON, files[]) -> {job_id}
+    GET  /bridge/jobs/{id}               -> {status, progress, stage, error, outputs[]}
+    POST /bridge/jobs/{id}/cancel
+    GET  /bridge/jobs/{id}/outputs/{n}   -> file download
+    GET  /bridge/health
+
+Auth: if BRIDGE_TOKEN is set, every request needs header `X-Bridge-Token: <token>`
+(the website sends it from WANGP_COLAB_TOKEN). Always set a token if the
+bridge is reachable at a public URL.
+
+Usage in Colab (see WanGP_Colab.ipynb in this folder for the notebook):
+    BRIDGE_TOKEN=choose-a-secret python wangp_colab_bridge.py \
+        --wan-root /content/WanGP --port 8001
+then expose port 8001 with a tunnel (cloudflared/ngrok) and put the public
+URL + token into the website's WANGP_COLAB_URL / WANGP_COLAB_TOKEN.
+
+Requires: fastapi, uvicorn, python-multipart (preinstalled in Colab images
+or pip-install them). There is deliberately no simulate/fake mode — this
+bridge only runs real WanGP (`--wan-root` must point at a WanGP checkout).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+
+VIDEO_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".gif"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+AUDIO_EXTS = {".wav", ".mp3", ".flac", ".ogg"}
+OUTPUT_EXTS = VIDEO_EXTS | IMAGE_EXTS | AUDIO_EXTS
+PROGRESS_RE = re.compile(r"\[(\d+)\s*/\s*(\d+)\]")
+SETTINGS_PATH_KEYS = ("image_start", "image_end", "video_guide", "video_guide2",
+                      "video_guide3", "video_source", "image_refs")
+
+
+def _safe_name(name: str) -> str:
+    name = Path(name).name
+    return re.sub(r"[^A-Za-z0-9._-]", "_", name) or "file"
+
+
+def _rewrite_settings_paths(settings: dict, in_dir: Path) -> dict:
+    """Settings from the website carry input *basenames* (its server paths do
+    not exist here). Point any media key at the uploaded copy when present."""
+    def fix(value):
+        if not isinstance(value, str) or not value:
+            return value
+        if Path(value).exists():
+            return value
+        cand = in_dir / Path(value).name
+        return str(cand) if cand.exists() else value
+
+    for key in SETTINGS_PATH_KEYS:
+        if key in settings:
+            v = settings[key]
+            settings[key] = [fix(x) for x in v] if isinstance(v, list) else fix(v)
+    return settings
+
+
+def create_app(wan_root: str | None = None, data_dir: str | None = None,
+               token: str | None = None) -> FastAPI:
+    wan_root = Path(wan_root or os.environ.get("WANGP_ROOT") or "/content/WanGP"
+                    if Path("/content/WanGP").exists() else
+                    wan_root or os.environ.get("WANGP_ROOT") or "./WanGP")
+    data_dir = Path(data_dir or os.environ.get("BRIDGE_DATA_DIR") or "./bridge_data")
+    data_dir.mkdir(parents=True, exist_ok=True)
+    token = (token if token is not None else os.environ.get("BRIDGE_TOKEN", "")).strip()
+
+    app = FastAPI(title="WanGP Colab Bridge")
+    jobs: dict[str, dict] = {}
+    lock = threading.Lock()
+    work_q: "queue.Queue[str]" = queue.Queue()
+    worker_state = {"thread": None}
+
+    # ------------------------------------------------------------------ util
+    def check_auth(request: Request) -> None:
+        if token and request.headers.get("x-bridge-token", "") != token:
+            raise HTTPException(status_code=401, detail="Missing/invalid X-Bridge-Token")
+
+    def public(rec: dict) -> dict:
+        return {"job_id": rec["id"], "status": rec["status"], "progress": rec["progress"],
+                "stage": rec["stage"], "error": rec["error"], "outputs": list(rec["outputs"])}
+
+    def set_state(rec: dict, **kw) -> None:
+        with lock:
+            rec.update(kw)
+
+    # ------------------------------------------------------------------ runners
+    def run_wangp(rec: dict) -> None:
+        wgp = wan_root / "wgp.py"
+        if not wgp.exists():
+            raise RuntimeError(f"WanGP not found at {wgp} — clone WanGP there or pass --wan-root")
+        cmd = [sys.executable, str(wgp), "--process", str(rec["settings_path"]),
+               "--output-dir", str(rec["out_dir"]), "--verbose", "1"]
+        set_state(rec, status="running", progress=3, stage="Running WanGP on Colab GPU…")
+        proc = subprocess.Popen(cmd, cwd=str(wan_root), stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, bufsize=1)
+        with lock:
+            rec["proc"] = proc
+        tail: list[str] = []
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            if rec["cancel"].is_set():
+                proc.terminate()
+                raise InterruptedError("cancelled")
+            tail.append(line.rstrip())
+            tail[:] = tail[-5:]
+            m = PROGRESS_RE.search(line)
+            if m and int(m.group(2)) > 0:
+                pct = max(3, min(97, int(int(m.group(1)) / int(m.group(2)) * 100)))
+                set_state(rec, progress=pct, stage=line.strip()[:160])
+        code = proc.wait()
+        with lock:
+            rec["proc"] = None
+        if rec["cancel"].is_set():
+            raise InterruptedError("cancelled")
+        if code != 0:
+            raise RuntimeError(f"WanGP exited with code {code}: {' | '.join(tail)}")
+        outputs = [p.name for p in sorted(rec["out_dir"].iterdir())
+                   if p.is_file() and p.suffix.lower() in OUTPUT_EXTS]
+        if not outputs:
+            raise RuntimeError("WanGP finished but produced no output files")
+        set_state(rec, outputs=outputs)
+
+    def worker_loop() -> None:
+        while True:
+            job_id = work_q.get()
+            with lock:
+                rec = jobs.get(job_id)
+            if rec is None:
+                continue
+            try:
+                run_wangp(rec)
+                set_state(rec, status="succeeded", progress=100, stage="Done")
+            except InterruptedError:
+                set_state(rec, status="cancelled", stage="Cancelled")
+            except Exception as e:  # noqa: BLE001 - report to the submitter
+                set_state(rec, status="failed", stage="Failed", error=str(e)[:1000])
+            finally:
+                work_q.task_done()
+
+    def ensure_worker() -> None:
+        t = worker_state["thread"]
+        if t is None or not t.is_alive():
+            t = threading.Thread(target=worker_loop, daemon=True, name="bridge-worker")
+            t.start()
+            worker_state["thread"] = t
+
+    # ------------------------------------------------------------------ routes
+    @app.get("/bridge/health")
+    def health(request: Request):
+        # Public on purpose: the website preflights with this to distinguish
+        # "bridge down" vs "bridge up but WanGP missing" vs "token wrong"
+        # (job endpoints still require the token). No secrets exposed; the
+        # GPU name/cuda flag just help the owner confirm a good runtime.
+        gpu, cuda = None, False
+        try:
+            import torch
+            cuda = bool(torch.cuda.is_available())
+            if cuda:
+                gpu = torch.cuda.get_device_name(0)
+        except Exception:
+            pass
+        return {"ok": True, "wan_found": (wan_root / "wgp.py").exists(),
+                "wan_root": str(wan_root), "auth_required": bool(token),
+                "gpu": gpu, "cuda": cuda,
+                "jobs": len(jobs), "queue_depth": work_q.qsize()}
+
+    @app.post("/bridge/jobs", status_code=201)
+    async def submit(request: Request, settings: str = Form(...),
+                     files: list[UploadFile] = File(default=[])):
+        check_auth(request)
+        try:
+            settings_dict = json.loads(settings)
+            if not isinstance(settings_dict, dict):
+                raise ValueError()
+        except Exception:
+            raise HTTPException(status_code=422, detail="settings must be a JSON object")
+        job_id = uuid.uuid4().hex
+        job_dir = data_dir / "jobs" / job_id
+        in_dir, out_dir = job_dir / "in", job_dir / "out"
+        in_dir.mkdir(parents=True, exist_ok=True)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for f in files or []:
+            if not f.filename:
+                continue
+            dest = in_dir / _safe_name(f.filename)
+            n = 1
+            while dest.exists():
+                dest = in_dir / f"{dest.stem}_{n}{dest.suffix}"
+                n += 1
+            dest.write_bytes(await f.read())
+        settings_dict = _rewrite_settings_paths(settings_dict, in_dir)
+        settings_path = job_dir / "settings.json"
+        settings_path.write_text(json.dumps(settings_dict, indent=2), encoding="utf-8")
+        rec = {"id": job_id, "status": "queued", "progress": 0, "stage": "Queued on Colab GPU",
+               "error": "", "outputs": [], "in_dir": in_dir, "out_dir": out_dir,
+               "settings_path": settings_path, "settings": settings_dict,
+               "cancel": threading.Event(), "proc": None}
+        with lock:
+            jobs[job_id] = rec
+        ensure_worker()
+        work_q.put(job_id)
+        return {"job_id": job_id}
+
+    @app.get("/bridge/jobs/{job_id}")
+    def status(request: Request, job_id: str):
+        check_auth(request)
+        with lock:
+            rec = jobs.get(job_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="job not found")
+        return public(rec)
+
+    @app.post("/bridge/jobs/{job_id}/cancel")
+    def cancel(request: Request, job_id: str):
+        check_auth(request)
+        with lock:
+            rec = jobs.get(job_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="job not found")
+        rec["cancel"].set()
+        with lock:
+            proc = rec.get("proc")
+        if proc is not None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        return public(rec)
+
+    @app.get("/bridge/jobs/{job_id}/outputs/{name}")
+    def download(request: Request, job_id: str, name: str):
+        check_auth(request)
+        with lock:
+            rec = jobs.get(job_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="job not found")
+        safe = Path(name).name
+        candidate = rec["out_dir"] / safe
+        if safe != name or not candidate.is_file():
+            raise HTTPException(status_code=404, detail="output not found")
+        return FileResponse(candidate, filename=safe)
+
+    return app
+
+
+app = create_app()
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="WanGP Colab bridge (run inside a Colab GPU runtime)")
+    ap.add_argument("--wan-root", default=None, help="WanGP checkout (default /content/WanGP or ./WanGP)")
+    ap.add_argument("--data-dir", default=None)
+    ap.add_argument("--port", type=int, default=8001)
+    ap.add_argument("--host", default="0.0.0.0")
+    args = ap.parse_args()
+    import uvicorn
+    uvicorn.run(create_app(wan_root=args.wan_root, data_dir=args.data_dir),
+                host=args.host, port=args.port)
+
+
+if __name__ == "__main__":
+    main()

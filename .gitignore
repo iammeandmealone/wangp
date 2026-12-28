@@ -1,0 +1,25 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+data/uploads/*
+data/outputs/*
+data/oris_uploads/*
+data/deepy_uploads/*
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/credentials.json
+!data/uploads/.gitkeep
+!data/outputs/.gitkeep
+WanGP/
+
+.venv/
+data/test/
+bridge_data/
+
+frontend/node_modules/
+frontend/dist/
+
+# Real WanGP checkout used only for local settings validation (never shipped)
+WanGP/

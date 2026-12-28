@@ -1,0 +1,166 @@
+"""LLM infrastructure tests against a local OpenAI-compatible stub server.
+
+Covers the chain in app/llm.py: good primary -> cheap fallback -> local
+planner, retries with backoff on transient failures, no retries on hard
+failures, robust JSON extraction, and zero network calls when unconfigured.
+No real API is contacted (the stub is a throwaway localhost HTTP server).
+
+Run: python -m pytest tests/test_llm.py -q
+"""
+import json
+import os
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+os.environ.setdefault("WANGP_MODE", "live")
+os.environ.setdefault("DATA_DIR", str(Path(__file__).resolve().parents[1] / "data" / "test"))
+
+from app import config, llm, oris  # noqa: E402
+
+PLAN_JSON = json.dumps({
+    "reply": "Making it.",
+    "steps": [
+        {"tool": "generate_video", "params": {"prompt": "a cat on the moon"}},
+        {"tool": "shell", "params": {"command": "rm -rf /"}},  # must be filtered out
+    ],
+})
+
+
+class _Stub:
+    counts: dict = {}
+    behaviors: dict = {}
+
+
+def _reset():
+    _Stub.counts = {}
+    _Stub.behaviors = {}
+
+
+def _ok(content: str):
+    return (200, json.dumps({"choices": [{"message": {"content": content}}]}))
+
+
+class _Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):  # silence
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            payload = json.loads(self.rfile.read(length) or b"{}")
+        except Exception:
+            payload = {}
+        model = payload.get("model", "")
+        _Stub.counts[model] = _Stub.counts.get(model, 0) + 1
+        seq = _Stub.behaviors.get(model) or [(500, '{"error":"no behavior set"}')]
+        status, body = seq.pop(0) if len(seq) > 1 else seq[0]
+        data = body.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+@pytest.fixture(scope="module")
+def stub_base_url():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}/v1"
+    server.shutdown()
+
+
+_KEYS = ["ORIS_LLM_MODEL", "ANTWAN_LLM_MODEL", "ORIS_LLM_FALLBACK_MODEL", "ANTWAN_LLM_FALLBACK_MODEL",
+         "ORIS_LLM_API_KEY", "ANTWAN_LLM_API_KEY", "ORIS_LLM_BASE_URL", "ANTWAN_LLM_BASE_URL",
+         "ORIS_LLM_TIMEOUT_SECONDS", "ORIS_LLM_MAX_RETRIES", "ORIS_LLM_RETRY_BACKOFF_SECONDS"]
+
+
+@pytest.fixture(autouse=True)
+def _llm_config(stub_base_url):
+    original = {k: getattr(config, k) for k in _KEYS}
+    _reset()
+    config.ORIS_LLM_API_KEY = "sk-test"
+    config.ANTWAN_LLM_API_KEY = "sk-test"
+    config.ORIS_LLM_BASE_URL = stub_base_url
+    config.ORIS_LLM_TIMEOUT_SECONDS = 10
+    config.ORIS_LLM_MAX_RETRIES = 2
+    config.ORIS_LLM_RETRY_BACKOFF_SECONDS = 0
+    yield
+    for k, v in original.items():
+        setattr(config, k, v)
+
+
+def _set_chain(primary: str, fallback: str):
+    config.ORIS_LLM_MODEL = primary
+    config.ANTWAN_LLM_MODEL = primary
+    config.ORIS_LLM_FALLBACK_MODEL = fallback
+    config.ANTWAN_LLM_FALLBACK_MODEL = fallback
+
+
+def test_chain_falls_back_on_hard_failure_and_parses_fenced_plan():
+    _set_chain("bad-model", "fallback-model")
+    _Stub.behaviors = {
+        "bad-model": [(404, '{"error":"model not found"}')],
+        "fallback-model": [_ok("```json\n" + PLAN_JSON + "\n```")],
+    }
+    plan, planner = oris.make_plan("make a video of a cat on the moon", [])
+    assert planner == "llm:fallback-model"
+    assert plan["reply"] == "Making it."
+    # whitelisted tools only: the stub's "shell" step is filtered out by Oris
+    assert [s["tool"] for s in plan["steps"]] == ["generate_video"]
+    # 404 is not retried; fallback tried exactly once
+    assert _Stub.counts == {"bad-model": 1, "fallback-model": 1}
+
+
+def test_transient_failure_is_retried_on_same_model():
+    _set_chain("flaky-model", "")
+    _Stub.behaviors = {
+        "flaky-model": [(503, '{"error":"busy"}'), _ok("Here you go: " + PLAN_JSON + " — enjoy!")],
+    }
+    plan, planner = oris.make_plan("make a video of a cat on the moon", [])
+    assert planner == "llm:flaky-model"
+    assert plan["steps"][0]["tool"] == "generate_video"
+    assert _Stub.counts == {"flaky-model": 2}
+
+
+def test_chain_exhausted_falls_back_to_local_planner():
+    _set_chain("down-model", "down2-model")
+    _Stub.behaviors = {
+        "down-model": [(500, '{"error":"boom"}')],
+        "down2-model": [(500, '{"error":"boom"}')],
+    }
+    _plan, planner = oris.make_plan("make a video of a cat", [])
+    assert planner == "local"
+    # 1 initial + 2 retries per model, then the chain gives up
+    assert _Stub.counts == {"down-model": 3, "down2-model": 3}
+
+
+def test_no_model_configured_means_local_planner_and_no_network():
+    _set_chain("", "gpt-4o-mini")
+    assert llm.model_chain() == []
+    _plan, planner = oris.make_plan("make a video of a cat", [])
+    assert planner == "local"
+    assert _Stub.counts == {}
+
+
+def test_model_chain_dedupes_and_orders():
+    _set_chain("gpt-4o", "gpt-4o-mini")
+    assert llm.model_chain() == ["gpt-4o", "gpt-4o-mini"]
+    _set_chain("gpt-4o", "gpt-4o")
+    assert llm.model_chain() == ["gpt-4o"]
+    conf = llm.configured()
+    assert conf["configured"] is True and conf["model"] == "gpt-4o" and conf["fallback_model"] is None
+
+
+def test_extract_json_object_variants():
+    assert llm.extract_json_object('{"a": 1}') == {"a": 1}
+    assert llm.extract_json_object('```json\n{"a": 1}\n```') == {"a": 1}
+    assert llm.extract_json_object('prose {"a": 1} trailing') == {"a": 1}
+    assert llm.extract_json_object("[1, 2, 3]") is None
+    assert llm.extract_json_object("no json here") is None
+    assert llm.extract_json_object(None) is None

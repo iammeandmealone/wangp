@@ -1,0 +1,972 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Alert, App as AntApp, AutoComplete, Badge, Button, Card, Checkbox, Col, Collapse,
+  Descriptions, Empty, Form, Input, InputNumber, Layout, Popconfirm, Progress,
+  Row, Segmented, Select, Space, Tag, Typography, Upload,
+} from "antd";
+import {
+  CloudUploadOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, FolderOpenOutlined, PaperClipOutlined,
+  AppstoreOutlined, ExperimentOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, RobotOutlined, SendOutlined,
+  SettingOutlined, SyncOutlined, UnorderedListOutlined, UserOutlined, VideoCameraOutlined,
+} from "@ant-design/icons";
+import { Bubble, Conversations, Prompts, Sender, ThoughtChain, Welcome } from "@ant-design/x";
+
+const { Header, Content, Footer } = Layout;
+const { Title, Text, Paragraph } = Typography;
+
+const MODE_OPTIONS = [
+  { value: "text_to_video", label: "Text → Video" },
+  { value: "image_to_video", label: "Image → Video (start frame)" },
+  { value: "video_recreate", label: "Video Recreate / Edit (reference video + prompt)" },
+  { value: "text_to_image", label: "Text → Image" },
+];
+const STATUS_COLORS = {
+  queued: "default", running: "processing", succeeded: "success",
+  failed: "error", cancelled: "warning",
+};
+
+async function apiJson(url, options = {}) {
+  const res = await fetch(url, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
+  return data;
+}
+
+export default function App() {
+  const { message } = AntApp.useApp();
+  const [health, setHealth] = useState(null);
+  const [wangpInfo, setWangpInfo] = useState(null);
+  const [models, setModels] = useState([]);
+  const [templates, setTemplates] = useState([]);
+  const [templateName, setTemplateName] = useState("");
+  const [jobs, setJobs] = useState([]);
+  const [wangpValidating, setWangpValidating] = useState(false);
+  const [wangpResult, setWangpResult] = useState(null);
+
+  // Credentials panel: Colab bridge + Oris LLM creds, saved server-side only
+  const [credStatus, setCredStatus] = useState(null);
+  const [credMode, setCredMode] = useState("live");
+  const [credColabUrl, setCredColabUrl] = useState("");
+  const [credColabToken, setCredColabToken] = useState("");
+  const [credLlmKey, setCredLlmKey] = useState("");
+  const [credLlmBase, setCredLlmBase] = useState("https://api.openai.com/v1");
+  const [credLlmModel, setCredLlmModel] = useState("");
+  const [credLlmFallback, setCredLlmFallback] = useState("");
+  const [clearColabToken, setClearColabToken] = useState(false);
+  const [clearLlmKey, setClearLlmKey] = useState(false);
+  const [credSaving, setCredSaving] = useState(false);
+  const [credTesting, setCredTesting] = useState(false);
+  const [testJobBusy, setTestJobBusy] = useState(false);
+  const [credTest, setCredTest] = useState(null);
+
+  // Mobile-app tab bar (rendered <=900px via CSS; see index.css)
+  const [mobileTab, setMobileTab] = useState("create");
+  const [apiKey, setApiKey] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  // create-job form state (also used as Agent "template" defaults)
+  const [mode, setMode] = useState("video_recreate");
+  const [prompt, setPrompt] = useState("");
+  const [negativePrompt, setNegativePrompt] = useState("");
+  const [modelType, setModelType] = useState("");
+  const [resolution, setResolution] = useState("832x480");
+  const [videoLength, setVideoLength] = useState(81);
+  const [steps, setSteps] = useState(30);
+  const [seed, setSeed] = useState(-1);
+  const [settingsText, setSettingsText] = useState("");
+  const [files, setFiles] = useState([]); // File[]
+
+  // Agent state
+  const [sessions, setSessions] = useState([]);
+  const [sessionId, setSessionId] = useState(null);
+  const [agentMessages, setAgentMessages] = useState([]);
+  const [agentInput, setAgentInput] = useState("");
+  const [agentFiles, setAgentFiles] = useState([]);
+  const [agentSending, setAgentSending] = useState(false);
+  const [agentError, setAgentError] = useState("");
+
+  // Simple UI: Single video vs Series (multi-shot) — Agent panel switch
+  const [agentMode, setAgentMode] = useState("single"); // "single" | "series"
+  const [seriesTopic, setSeriesTopic] = useState("");
+  const [seriesShots, setSeriesShots] = useState(4);
+  const [seriesStyle, setSeriesStyle] = useState("");
+  const [seriesFiles, setSeriesFiles] = useState([]);
+  const [seriesBusy, setSeriesBusy] = useState(false);
+  const [seriesError, setSeriesError] = useState("");
+  const chatEndRef = useRef(null);
+
+  const authHeaders = useCallback(() => {
+    const h = {};
+    if (apiKey.trim()) h["X-API-Key"] = apiKey.trim();
+    return h;
+  }, [apiKey]);
+
+  const loadHealth = useCallback(async () => {
+    try { setHealth(await apiJson("/api/health")); } catch { setHealth(null); }
+  }, []);
+
+  const loadModels = useCallback(async () => {
+    try { setModels((await apiJson("/api/models")).models || []); } catch { setModels([]); }
+  }, []);
+
+  const loadTemplates = useCallback(async () => {
+    try { setTemplates((await apiJson("/api/oris/templates")).templates || []); } catch { setTemplates([]); }
+  }, []);
+
+  const loadWangp = useCallback(async () => {
+    try { setWangpInfo(await apiJson("/api/wangp")); } catch { setWangpInfo(null); }
+  }, []);
+
+  const loadCredentials = useCallback(async () => {
+    try {
+      const s = await apiJson("/api/credentials");
+      setCredStatus(s);
+      setCredMode(s.mode || "live");
+      setCredColabUrl(s.colab_url || "");
+      setCredLlmBase(s.llm_base_url || "https://api.openai.com/v1");
+      setCredLlmModel(s.llm_model || "");
+      setCredLlmFallback(s.llm_fallback_model || "");
+    } catch { setCredStatus(null); }
+  }, []);
+
+  const loadJobs = useCallback(async () => {
+    try { setJobs((await apiJson("/api/jobs")).jobs || []); } catch { /* keep old list */ }
+  }, []);
+
+  useEffect(() => {
+    loadHealth(); loadModels(); loadJobs(); loadWangp(); loadCredentials(); loadTemplates();
+    const t = setInterval(loadJobs, 2000);
+    return () => clearInterval(t);
+  }, [loadHealth, loadModels, loadJobs, loadWangp, loadCredentials, loadTemplates]);
+
+  function applyTemplate(name) {
+    setTemplateName(name || "");
+    const t = templates.find((x) => x.name === name);
+    if (!t) return;
+    setMode(t.mode);
+    setModelType(t.model_type || "");
+    const d = t.defaults || {};
+    if (d.resolution) setResolution(d.resolution);
+    if (d.video_length) setVideoLength(d.video_length);
+    if (d.num_inference_steps) setSteps(d.num_inference_steps);
+    if (d.seed !== undefined) setSeed(d.seed);
+    message.success(`Template applied: ${t.name} (${t.model_type}) — adjust anything below.`);
+  }
+
+  // ---------------- create job / validate (shared form handling) ----------------
+  // Both actions submit the same form fields; parse + pack them in one place.
+  function parseFormSettings() {
+    if (!settingsText.trim()) return {};
+    try { return JSON.parse(settingsText); }
+    catch { setFormError("Advanced settings is not valid JSON."); return null; }
+  }
+
+  function buildJobFormData(extra) {
+    const fd = new FormData();
+    fd.set("mode", mode); fd.set("prompt", prompt); fd.set("negative_prompt", negativePrompt);
+    fd.set("model_type", modelType); fd.set("resolution", resolution);
+    fd.set("video_length", String(videoLength)); fd.set("num_inference_steps", String(steps));
+    fd.set("seed", String(seed)); fd.set("settings", JSON.stringify(extra));
+    files.forEach((f) => fd.append("files", f));
+    return fd;
+  }
+
+  async function submitJob() {
+    setFormError("");
+    const extra = parseFormSettings();
+    if (extra === null) return;
+    setSubmitting(true);
+    try {
+      await apiJson("/api/jobs", { method: "POST", body: buildJobFormData(extra), headers: authHeaders() });
+      message.success("Job created — watch its progress below.");
+      setPrompt(""); setFiles([]);
+      loadJobs();
+    } catch (e) { setFormError(e.message); }
+    finally { setSubmitting(false); }
+  }
+
+  async function validateWithWangp() {
+    setFormError("");
+    const extra = parseFormSettings();
+    if (extra === null) return;
+    setWangpValidating(true);
+    setWangpResult(null);
+    try {
+      const res = await apiJson("/api/wangp/validate", { method: "POST", body: buildJobFormData(extra), headers: authHeaders() });
+      setWangpResult(res);
+      if (res.valid) message.success("Real WanGP accepted these settings ([OK] dry-run).");
+      else message.warning("WanGP dry-run did not pass — see the details below.");
+    } catch (e) {
+      setWangpResult({ ok: false, valid: false, output: [e.message, e.detail].filter(Boolean).join("\n") });
+    } finally { setWangpValidating(false); }
+  }
+
+  async function saveCredentials() {
+    setCredSaving(true);
+    try {
+      const s = await apiJson("/api/credentials", {
+        method: "POST",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: credMode, colab_url: credColabUrl, colab_token: credColabToken,
+          llm_api_key: credLlmKey, llm_base_url: credLlmBase, llm_model: credLlmModel,
+          llm_fallback_model: credLlmFallback,
+          clear_colab_token: clearColabToken, clear_llm_key: clearLlmKey,
+        }),
+      });
+      setCredStatus(s);
+      setCredColabToken(""); setCredLlmKey("");
+      setClearColabToken(false); setClearLlmKey(false);
+      message.success("Credentials saved on this server and applied — no restart needed.");
+      loadHealth(); loadWangp(); loadCredentials();
+    } catch (e) { message.error(e.message); }
+    finally { setCredSaving(false); }
+  }
+
+  async function testColab() {
+    setCredTesting(true);
+    setCredTest(null);
+    try {
+      const res = await apiJson("/api/credentials/test-colab", { method: "POST", headers: authHeaders() });
+      setCredTest(res);
+      if (res.ok && res.wan_found) {
+        setCredMode("colab");
+        message.success("Colab bridge ready — mode set to colab, now click Save credentials.");
+      }
+    } catch (e) { setCredTest({ ok: false, error: e.message }); }
+    finally { setCredTesting(false); }
+  }
+
+  async function copyColabUrl() {
+    const url = credStatus?.colab_url || credColabUrl;
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      message.success("Colab URL copied — paste it anywhere you need it.");
+    } catch {
+      message.warning("Browser blocked one-tap copy — long-press the URL field to copy it manually.");
+    }
+  }
+
+  async function sendTestJob() {
+    setTestJobBusy(true);
+    try {
+      const fd = new FormData();
+      fd.set("mode", "text_to_video");
+      fd.set("prompt", "Connection test from Antwan: a small red circle drifting across a plain background");
+      fd.set("negative_prompt", "");
+      fd.set("model_type", modelType || "ltx2_25_22B_distilled");
+      fd.set("resolution", "640x360");
+      fd.set("video_length", "17");
+      fd.set("num_inference_steps", "8");
+      fd.set("seed", "-1");
+      fd.set("settings", "{}");
+      const job = await apiJson("/api/jobs", { method: "POST", body: fd, headers: authHeaders() });
+      message.success(`Test job ${String(job.id).slice(0, 8)}… sent via the Colab pipeline — watch it in Jobs.`);
+      loadJobs();
+      setMobileTab("jobs");
+      document.getElementById("jobs-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (e) { message.error(e.message); }
+    finally { setTestJobBusy(false); }
+  }
+
+  async function jobAction(job, action) {
+    try {
+      if (action === "delete") {
+        const res = await fetch(`/api/jobs/${job.id}`, { method: "DELETE", headers: authHeaders() });
+        if (!res.ok && res.status !== 204) throw new Error(`Delete failed (${res.status})`);
+      } else {
+        await apiJson(`/api/jobs/${job.id}/${action}`, { method: "POST", headers: authHeaders() });
+      }
+      loadJobs();
+    } catch (e) { message.error(e.message); }
+  }
+
+  // ---------------- Agent ----------------
+  const loadSessions = useCallback(async (selectFirst = false) => {
+    try {
+      const { sessions: list } = await apiJson("/api/oris/sessions");
+      setSessions(list || []);
+      if (selectFirst || !sessionId) {
+        const first = (list || [])[0];
+        if (first) setSessionId(first.id);
+      }
+    } catch { /* ignore */ }
+  }, [sessionId]);
+
+  const loadMessages = useCallback(async (sid) => {
+    if (!sid) { setAgentMessages([]); return; }
+    try { setAgentMessages((await apiJson(`/api/oris/sessions/${sid}`)).messages || []); }
+    catch { setAgentMessages([]); }
+  }, []);
+
+  useEffect(() => { loadSessions(true); }, []); // once on mount
+  useEffect(() => { loadMessages(sessionId); }, [sessionId, loadMessages]);
+  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [agentMessages]);
+
+  async function newSession() {
+    try {
+      const s = await apiJson("/api/oris/sessions", {
+        method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}",
+      });
+      setSessionId(s.id);
+      setSessions((prev) => [{...s, message_count: 0}, ...prev]);
+    } catch (e) { setAgentError(e.message); }
+  }
+
+  async function deleteSession() {
+    if (!sessionId) return;
+    try {
+      await fetch(`/api/oris/sessions/${sessionId}`, { method: "DELETE", headers: authHeaders() });
+      setSessionId(null); setAgentMessages([]);
+      await loadSessions(true);
+    } catch (e) { setAgentError(e.message); }
+  }
+
+  async function sendToAgent(text) {
+    const value = (text ?? agentInput).trim();
+    if (!value && agentFiles.length === 0) return;
+    setAgentError(""); setAgentSending(true);
+    try {
+      let sid = sessionId;
+      if (!sid) {
+        const s = await apiJson("/api/oris/sessions", {
+          method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}",
+        });
+        sid = s.id; setSessionId(sid);
+      }
+      const fd = new FormData();
+      fd.set("message", value);
+      fd.set("context", JSON.stringify({
+        model_type: modelType || undefined, resolution,
+        // only send non-defaults so model templates keep their own steps/length/seed
+        ...(videoLength !== 81 ? { video_length: videoLength } : {}),
+        ...(steps !== 30 ? { num_inference_steps: steps } : {}),
+        ...(seed !== -1 ? { seed } : {}),
+      }));
+      agentFiles.forEach((f) => fd.append("files", f));
+      await apiJson(`/api/oris/sessions/${sid}/messages`, { method: "POST", body: fd, headers: authHeaders() });
+      setAgentInput(""); setAgentFiles([]);
+      await loadMessages(sid); await loadSessions(); loadJobs();
+    } catch (e) { setAgentError(e.message); }
+    finally { setAgentSending(false); }
+  }
+
+  async function generateSeries() {
+    setSeriesError("");
+    if (!seriesTopic.trim()) { setSeriesError("Describe your series first (e.g. “a robot learning to surf”)."); return; }
+    setSeriesBusy(true);
+    try {
+      let sid = sessionId;
+      if (!sid) {
+        const s = await apiJson("/api/oris/sessions", {
+          method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}",
+        });
+        sid = s.id; setSessionId(sid);
+      }
+      const fd = new FormData();
+      fd.set("topic", seriesTopic.trim());
+      fd.set("shot_count", String(seriesShots));
+      fd.set("mode", mode); // reuse the main form's mode/model as the series template
+      fd.set("model_type", modelType);
+      fd.set("style_prompt", seriesStyle);
+      fd.set("resolution", resolution);
+      fd.set("video_length", String(videoLength));
+      fd.set("num_inference_steps", String(steps));
+      fd.set("seed", String(seed));
+      seriesFiles.forEach((f) => fd.append("files", f));
+      const result = await apiJson(`/api/oris/sessions/${sid}/series`, { method: "POST", body: fd, headers: authHeaders() });
+      message.success(`🎞️ Series queued: ${result.shots.length} shots (see Jobs)`);
+      setSeriesFiles([]);
+      await loadMessages(sid); await loadSessions(); loadJobs();
+    } catch (e) { setSeriesError(e.message); }
+    finally { setSeriesBusy(false); }
+  }
+
+  const agent = health?.oris || health?.antwan || health?.agent || {};  // Oris, the model inside Antwan (former-name aliases kept)
+
+  const bubbleItems = agentMessages.map((m) => ({
+    key: m.id,
+    role: m.role,
+    content: (
+      <div>
+        <div style={{ whiteSpace: "pre-wrap" }}>{m.content}</div>
+        {m.attachments?.length > 0 && <div><Text type="secondary">📎 {m.attachments.join(", ")}</Text></div>}
+        {m.role === "assistant" && m.steps?.length > 0 && (
+          <ThoughtChain
+            style={{ marginTop: 8 }}
+            items={m.steps.map((s, i) => ({
+              key: String(i),
+              title: `${s.tool} — ${s.status}`,
+              description: s.job_id ? `job ${s.job_id.slice(0, 8)}…` : undefined,
+              content: (
+                <pre className="tool-detail">
+                  {s.shots?.length && s.shots[0].job_id
+                    ? s.shots.map((sh) => `Shot ${sh.shot}: ${sh.prompt}  [job ${String(sh.job_id).slice(0, 8)}…]`).join("\n")
+                    : s.shots ? JSON.stringify(s.shots, null, 1)
+                    : s.tool === "list_templates" ? (s.summary || "")
+                    : s.preflight ? JSON.stringify(s.preflight, null, 1)
+                    : s.live && Object.keys(s.live).length ? JSON.stringify(s.live, null, 1)
+                    : s.settings ? JSON.stringify(s.settings, null, 1)
+                    : s.summary || ""}
+                </pre>
+              ),
+            }))}
+          />
+        )}
+      </div>
+    ),
+  }));
+
+  // Group series jobs (shared series_id) into ordered shot lists for display
+  const seriesGroups = [];
+  {
+    const byId = new Map();
+    for (const j of jobs) {
+      if (!j.series_id) continue;
+      if (!byId.has(j.series_id)) byId.set(j.series_id, []);
+      byId.get(j.series_id).push(j);
+    }
+    for (const shots of byId.values()) {
+      shots.sort((a, b) => a.shot_index - b.shot_index);
+      seriesGroups.push(shots);
+    }
+  }
+  const singleJobs = jobs.filter((j) => !j.series_id);
+
+  const jobMedia = (job) => (job.output_names || []).map((name) => {
+    const url = `/api/jobs/${job.id}/files/${encodeURIComponent(name)}`;
+    if (/\.(mp4|webm|mov)$/i.test(name)) return <video key={name} className="job-media" controls preload="metadata" src={url} />;
+    if (/\.(gif|png|jpe?g|webp)$/i.test(name)) return <img key={name} className="job-media" alt="result" src={url} />;
+    return null;
+  });
+
+  const mobileTabs = [
+    { key: "create", label: "Create", icon: <PlusOutlined />, target: "create-panel" },
+    { key: "jobs", label: "Jobs", icon: <UnorderedListOutlined />, target: "jobs-panel" },
+    { key: "agent", label: "Oris", icon: <RobotOutlined />, target: "agent-panel" },
+    { key: "setup", label: "Setup", icon: <SettingOutlined />, target: "credentials-panel" },
+  ];
+  const goToPanel = (tab) => {
+    setMobileTab(tab.key);
+    document.getElementById(tab.target)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  return (
+    <Layout style={{ minHeight: "100vh" }}>
+      <Header className="app-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", height: "auto", padding: "12px 24px", lineHeight: 1.4 }}>
+        <div>
+          <Title level={3} style={{ margin: 0 }}>🎬 Antwan</Title>
+          <Text type="secondary">Recreate / edit videos with the WanGP pipeline — upload, prompt, generate, download.</Text>
+        </div>
+        {health ? (
+          <Space wrap>
+            <Badge status="success" />
+            <Tag color="success">
+              {health.mode === "live" ? "🔴 LIVE pipeline — real video processing right now (CPU/ffmpeg; cli/api/colab = AI models)"
+                : health.mode === "colab" ? "☁️ Colab GPU pipeline — jobs run on your Colab runtime via the bridge (AI models; keep the notebook running)"
+                : `WanGP pipeline: ${health.mode}${health.wangp_found ? "" : " (WanGP not found!)"}`}
+            </Tag>
+            {health.wangp_found && <Tag color="geekblue">⬇️ WanGP downloaded</Tag>}
+          </Space>
+        ) : <Tag>checking pipeline…</Tag>}
+      </Header>
+
+      <Content className="app-content" style={{ padding: 24 }}>
+        <Row gutter={[16, 16]} align="top">
+          {/* ------- create job ------- */}
+          <Col id="create-panel" className="anchor-section" xs={24} lg={10}>
+            <Card title="Create a job" extra={<Tag color="orange">Ant Design UI</Tag>}>
+              <Form layout="vertical" onFinish={submitJob}>
+                <Form.Item label="Template — one-tap starter (optional)" tooltip="Same named templates Oris uses in chat. Picking one fills mode, model, resolution, length and steps — change anything after.">
+                  <Select value={templateName || undefined} onChange={applyTemplate} allowClear
+                    placeholder="Choose a template…"
+                    options={templates.map((t) => ({ value: t.name, label: `${t.name} — ${t.model_type}` }))} />
+                </Form.Item>
+                <Form.Item label="Mode">
+                  <Select value={mode} onChange={setMode} options={MODE_OPTIONS} />
+                </Form.Item>
+                <Form.Item label="Prompt — describe the new video / the change you want">
+                  <Input.TextArea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
+                    placeholder="e.g. Same motion and camera, but a rainy neon Tokyo street at night, cinematic…" />
+                </Form.Item>
+                <Form.Item label="Negative prompt (optional)">
+                  <Input value={negativePrompt} onChange={(e) => setNegativePrompt(e.target.value)} placeholder="blurry, deformed…" />
+                </Form.Item>
+
+                <Form.Item label="Reference file(s)">
+                  <Upload.Dragger
+                    multiple accept="video/*,image/*,audio/*" beforeUpload={() => false}
+                    fileList={files.map((f, i) => ({ uid: String(i), name: f.name, status: "done" }))}
+                    onChange={({ fileList }) => setFiles(fileList.map((x) => x.originFileObj).filter(Boolean))}
+                  >
+                    <p><CloudUploadOutlined style={{ fontSize: 28 }} /></p>
+                    <p>Drop reference file(s) here or click to browse</p>
+                    <Text type="secondary">video for Recreate · image for Image→Video · audio for reference</Text>
+                  </Upload.Dragger>
+                </Form.Item>
+
+                <Row gutter={12}>
+                  <Col span={12}>
+                    <Form.Item label="Model type (WanGP id)" tooltip="Official ids from WanGP docs/MODELS.md — type freely or pick.">
+                      <AutoComplete value={modelType} onChange={setModelType} allowClear
+                        placeholder="bernini / vace_14B / t2v_2_2 …"
+                        options={models.filter((m) => m.model_type).map((m) => ({ value: m.model_type, label: `${m.model_type} — ${m.name}` }))} />
+                    </Form.Item>
+                  </Col>
+                  <Col span={12}>
+                    <Form.Item label="Resolution">
+                      <Select value={resolution} onChange={setResolution} options={[
+                        "832x480", "1280x720", "720x1280", "1024x1024", "640x360",
+                      ].map((v) => ({ value: v, label: v }))} />
+                    </Form.Item>
+                  </Col>
+                  <Col span={8}>
+                    <Form.Item label="Video length (frames)"><InputNumber min={1} max={2000} value={videoLength} onChange={setVideoLength} style={{ width: "100%" }} /></Form.Item>
+                  </Col>
+                  <Col span={8}>
+                    <Form.Item label="Inference steps"><InputNumber min={1} max={200} value={steps} onChange={setSteps} style={{ width: "100%" }} /></Form.Item>
+                  </Col>
+                  <Col span={8}>
+                    <Form.Item label="Seed (-1 = random)"><InputNumber value={seed} onChange={setSeed} style={{ width: "100%" }} /></Form.Item>
+                  </Col>
+                </Row>
+
+                <Form.Item label="API key (only if server requires it)">
+                  <Input.Password value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="optional" />
+                </Form.Item>
+
+                <Collapse items={[{
+                  key: "adv", label: "Advanced — model-specific WanGP settings (JSON passthrough)",
+                  children: <Input.TextArea rows={4} value={settingsText} onChange={(e) => setSettingsText(e.target.value)}
+                    placeholder='Official keys (docs/SETTINGS.md), e.g. {"video_prompt_type":"V","denoising_strength":0.8} — these override the fields above.' />,
+                }]} style={{ marginBottom: 16 }} />
+
+                {formError && <Alert type="error" message={formError} showIcon style={{ marginBottom: 12 }} />}
+                <Button type="primary" htmlType="submit" block size="large" loading={submitting} icon={<SendOutlined />}>
+                  Create job
+                </Button>
+              </Form>
+            </Card>
+
+            <Card
+              title={<Space><FolderOpenOutlined /> Downloaded WanGP checkout</Space>}
+              extra={wangpInfo ? <Tag color={wangpInfo.present ? "geekblue" : "error"}>{wangpInfo.present ? "present" : "missing"}</Tag> : <Tag>checking…</Tag>}
+              style={{ marginTop: 16 }}
+            >
+              {wangpInfo ? (
+                <>
+                  <Paragraph type="secondary" style={{ marginBottom: 8 }}>
+                    WanGP is downloaded in this workspace and the website works against it — for{" "}
+                    <Text code>cli</Text>/<Text code>api</Text> generation and for the real dry-run validation below.
+                    Current generation mode: <Text code>{wangpInfo.mode}</Text>. Full AI generation still needs a GPU
+                    + model weights (Colab, or set <Text code>WANGP_MODE=cli|api</Text> on a GPU machine);
+                    <Text code> live</Text> here is real CPU ffmpeg processing.
+                  </Paragraph>
+                  <Descriptions size="small" column={1} items={[
+                    { key: "status", label: "Status", children: wangpInfo.present ? "Downloaded — wgp.py found" : `Missing — clone WanGP to ${wangpInfo.root} or set WANGP_ROOT` },
+                    { key: "root", label: "Checkout", children: <Text code>{wangpInfo.root}</Text> },
+                    { key: "commit", label: "Commit", children: wangpInfo.commit || "—" },
+                    { key: "python", label: "Dry-run Python", children: <Text code>{wangpInfo.python}</Text> },
+                    { key: "contents", label: "Contents", children: Object.entries(wangpInfo.counts || {}).map(([k, v]) => `${k}: ${v}`).join(" · ") },
+                    { key: "docs", label: "Docs/deps", children: `requirements.txt ${wangpInfo.has_requirements ? "✓" : "✗"} · docs/MODELS.md ${wangpInfo.has_models_doc ? "✓" : "✗"} · docs/SETTINGS.md ${wangpInfo.has_settings_doc ? "✓" : "✗"}` },
+                  ]} />
+                  <Button type="default" block icon={<ExperimentOutlined />} loading={wangpValidating}
+                    onClick={validateWithWangp} style={{ marginTop: 12 }}>
+                    Validate current form in real WanGP (dry-run)
+                  </Button>
+                  {wangpResult && (
+                    <>
+                      <Alert
+                        type={wangpResult.valid ? "success" : "error"}
+                        showIcon
+                        style={{ marginTop: 12 }}
+                        message={wangpResult.valid
+                          ? "Real WanGP dry-run: [OK] — these settings are accepted by the downloaded WanGP."
+                          : "Real WanGP dry-run did not pass — see the output below."}
+                      />
+                      {wangpResult.output && (
+                        <pre className="tool-detail" style={{ maxHeight: 240, overflow: "auto", marginTop: 8 }}>
+                          {wangpResult.output}
+                        </pre>
+                      )}
+                    </>
+                  )}
+                </>
+              ) : (
+                <Text type="secondary">Checking the downloaded WanGP checkout…</Text>
+              )}
+            </Card>
+
+            <Card
+              id="credentials-panel"
+              className="anchor-section"
+              title="🔐 Credentials — Colab bridge + Oris LLM"
+              extra={credStatus ? (
+                <Space wrap>
+                  <Tag color={credStatus.colab_token_set ? "blue" : "default"}>colab token {credStatus.colab_token_set ? "saved" : "not set"}</Tag>
+                  <Tag color={credStatus.llm_key_set ? "blue" : "default"}>llm key {credStatus.llm_key_set ? "saved" : "not set"}</Tag>
+                </Space>
+              ) : <Tag>checking…</Tag>}
+              style={{ marginTop: 16 }}
+            >
+              <Paragraph type="secondary" style={{ marginBottom: 12 }}>
+                The space for the credentials only you can supply. They are saved <strong>only on this server</strong>{" "}
+                (<Text code>data/credentials.json</Text>, owner-only; secrets are never sent back to the browser) and
+                applied immediately — no restart. Anyone who can use this site could spend them, so if you share the
+                site set <Text code>WANGP_API_KEY</Text> on the server. Env vars still work as defaults; saved values override them.{" "}
+                <strong>Easy Colab connect:</strong> run the Colab notebook to the end → copy the URL + token from its
+                final READY box → paste here with mode <Text code>colab</Text> → Save → Test (a passing test sets the
+                mode for you; you just Save).
+              </Paragraph>
+              <Form layout="vertical">
+                <Form.Item label="Pipeline mode" tooltip="live = CPU here now · cli/api = downloaded WanGP on a GPU machine · colab = your Colab GPU via the bridge below">
+                  <Select value={credMode} onChange={setCredMode} options={[
+                    { value: "live", label: "live — CPU ffmpeg in this preview (no GPU)" },
+                    { value: "cli", label: "cli — downloaded WanGP on this machine (needs GPU)" },
+                    { value: "api", label: "api — WanGP in-process (needs GPU)" },
+                    { value: "colab", label: "colab — WanGP on your Colab GPU (needs URL + token below)" },
+                  ]} />
+                </Form.Item>
+                <Form.Item label="Colab bridge URL" tooltip="The public tunnel URL printed by colab/WanGP_Colab.ipynb, e.g. https://your-session.trycloudflare.com">
+                  <Input value={credColabUrl} onChange={(e) => setCredColabUrl(e.target.value)}
+                    placeholder="https://your-session.trycloudflare.com" />
+                </Form.Item>
+                <Form.Item label="Colab bridge token" tooltip="The TOKEN value from your notebook (bridges started before the verify cell use it too)">
+                  <Input.Password value={credColabToken} onChange={(e) => setCredColabToken(e.target.value)}
+                    placeholder={credStatus?.colab_token_set ? "•••••••• saved — leave blank to keep" : "paste the TOKEN from your notebook"} />
+                </Form.Item>
+                <Checkbox checked={clearColabToken} onChange={(e) => setClearColabToken(e.target.checked)} style={{ marginBottom: 12 }}>
+                  Remove the saved Colab token on save
+                </Checkbox>
+                <Form.Item label="Oris LLM API key (optional)" tooltip="Set it and Oris uses the good primary model below (default gpt-4o, fallback gpt-4o-mini) via the base URL; leave unset for the built-in local planner">
+                  <Input.Password value={credLlmKey} onChange={(e) => setCredLlmKey(e.target.value)}
+                    placeholder={credStatus?.llm_key_set ? "•••••••• saved — leave blank to keep" : "sk-… (optional)"} />
+                </Form.Item>
+                <Checkbox checked={clearLlmKey} onChange={(e) => setClearLlmKey(e.target.checked)} style={{ marginBottom: 12 }}>
+                  Remove the saved LLM key on save
+                </Checkbox>
+                <Row gutter={12}>
+                  <Col span={12}>
+                    <Form.Item label="LLM base URL (OpenAI-compatible)">
+                      <Input value={credLlmBase} onChange={(e) => setCredLlmBase(e.target.value)} placeholder="https://api.openai.com/v1" />
+                    </Form.Item>
+                  </Col>
+                  <Col span={12}>
+                    <Form.Item label="LLM model (primary)" tooltip="The good model tried first (default gpt-4o).">
+                      <Input value={credLlmModel} onChange={(e) => setCredLlmModel(e.target.value)} placeholder="gpt-4o" />
+                    </Form.Item>
+                  </Col>
+                  <Col span={12}>
+                    <Form.Item label="LLM fallback model" tooltip="Tried automatically if the primary fails (default gpt-4o-mini); clear both models + key for the local planner.">
+                      <Input value={credLlmFallback} onChange={(e) => setCredLlmFallback(e.target.value)} placeholder="gpt-4o-mini" />
+                    </Form.Item>
+                  </Col>
+                </Row>
+              </Form>
+              <Space wrap>
+                <Button type="primary" icon={<SendOutlined />} loading={credSaving} onClick={saveCredentials}>
+                  Save credentials
+                </Button>
+                <Button icon={<SyncOutlined />} loading={credTesting} onClick={testColab} disabled={!credStatus?.colab_url_set}>
+                  Test Colab bridge
+                </Button>
+                <Button icon={<CopyOutlined />} onClick={copyColabUrl} disabled={!credStatus?.colab_url_set}>
+                  Copy URL
+                </Button>
+                <Button icon={<PlayCircleOutlined />} loading={testJobBusy} onClick={sendTestJob}
+                  disabled={!(credStatus?.colab_url_set && credStatus?.mode === "colab")}>
+                  Send tiny test job via Colab
+                </Button>
+              </Space>
+              {!(credStatus?.colab_url_set && credStatus?.mode === "colab") && (
+                <Text type="secondary" style={{ display: "block", marginTop: 8 }}>
+                  Tip: after a passing bridge test, click <strong>Save credentials</strong> — then
+                  “Send tiny test job” proves the full pipeline (settings → files → GPU → output) end-to-end.
+                </Text>
+              )}
+              {credTest && (
+                <Alert
+                  type={credTest.ok && credTest.wan_found ? "success" : credTest.ok ? "warning" : "error"}
+                  showIcon
+                  style={{ marginTop: 12 }}
+                  message={credTest.ok
+                    ? (credTest.wan_found ? "Colab bridge reachable and WanGP found on the runtime — ready to generate." : "Bridge reachable, but WanGP was NOT found on the Colab runtime — finish the notebook clone/install cell, then re-test.")
+                    : "Colab bridge test failed."}
+                  description={credTest.error || `gpu=${credTest.gpu || "unknown"}${credTest.cuda ? " (CUDA)" : ""} · wan_root=${credTest.wan_root || "—"} · auth_required=${credTest.auth_required} · jobs=${credTest.jobs ?? "—"}`}
+                />
+              )}
+              <Text type="secondary" style={{ display: "block", marginTop: 10 }}>
+                Current: mode <Text code>{credStatus?.mode || "…"}</Text> · Oris planner{" "}
+                {credStatus?.llm_key_set
+                  ? <>uses LLM <Text code>{credStatus.llm_model || "gpt-4o"}</Text>
+                      {credStatus.llm_fallback_model && <> → fallback <Text code>{credStatus.llm_fallback_model}</Text></>}
+                      {" "}(transient errors retried, then local planner)</>
+                  : "uses the local planner (no LLM key saved)"}.
+              </Text>
+            </Card>
+          </Col>
+
+          {/* ------- jobs ------- */}
+          <Col id="jobs-panel" className="anchor-section" xs={24} lg={14}>
+            <Card title="Jobs"
+              extra={<Button icon={<ReloadOutlined />} onClick={loadJobs}>Refresh</Button>}>
+              <Text type="secondary">One GPU job runs at a time (queue). Progress updates automatically.</Text>
+              {jobs.length === 0 ? (
+                <Empty description="No jobs yet — create one on the left." style={{ marginTop: 24 }} />
+              ) : (
+                <>
+                  {seriesGroups.map((shots) => (
+                    <Card key={shots[0].series_id} size="small" style={{ marginTop: 12 }}
+                      title={<Space>🎞️ <span>Series — {shots[0].series_title || "untitled"}</span>
+                        <Tag color="purple">{shots.filter((j) => j.status === "succeeded").length}/{shots.length} done</Tag></Space>}>
+                      <Row gutter={[12, 12]}>
+                        {shots.map((job) => (
+                          <Col key={job.id} xs={24} md={12}>
+                            <Card size="small" title={<Space><Tag>Shot {job.shot_index + 1}</Tag><Tag color={STATUS_COLORS[job.status]}>{job.status}</Tag></Space>}>
+                              <Paragraph ellipsis={{ rows: 2 }} style={{ marginBottom: 4 }}>{job.prompt}</Paragraph>
+                              {["running", "queued"].includes(job.status) && <Progress percent={job.progress} status="active" />}
+                              {job.error && <Alert type="error" message={job.error} showIcon />}
+                              {jobMedia(job)}
+                              <Space wrap style={{ marginTop: 8 }}>
+                                {(job.output_names || []).map((name) => (
+                                  <Button key={name} size="small" icon={<DownloadOutlined />}
+                                    href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name}</Button>
+                                ))}
+                              </Space>
+                            </Card>
+                          </Col>
+                        ))}
+                      </Row>
+                    </Card>
+                  ))}
+                  {singleJobs.map((job) => (
+                <Card key={job.id} size="small" style={{ marginTop: 12 }}
+                  title={<Space><span>{job.mode}</span><Tag color={STATUS_COLORS[job.status]}>{job.status}{["running", "queued"].includes(job.status) ? ` · ${job.progress}%` : ""}</Tag></Space>}>
+                  <Paragraph style={{ marginBottom: 4 }}>{job.prompt || "(no prompt)"}</Paragraph>
+                  <Descriptions size="small" column={1} items={[
+                    { key: "meta", label: "Details", children: `${job.model_type || "model: —"} · ${job.resolution} · ${job.video_length}f · ${job.num_inference_steps} steps · seed ${job.seed}` },
+                    { key: "stage", label: "Stage", children: `${job.stage || ""} · ${new Date(job.created_at).toLocaleString()}${job.input_names?.length ? ` · input: ${job.input_names.join(", ")}` : ""}` },
+                  ]} />
+                  {["running", "queued"].includes(job.status) && <Progress percent={job.progress} status="active" style={{ marginTop: 8 }} />}
+                  {job.error && <Alert type="error" message={job.error} showIcon style={{ marginTop: 8 }} />}
+                  {(job.output_names || []).map((name) => {
+                    const url = `/api/jobs/${job.id}/files/${encodeURIComponent(name)}`;
+                    if (/\.(mp4|webm|mov)$/i.test(name)) return <video key={name} className="job-media" controls preload="metadata" src={url} />;
+                    if (/\.(gif|png|jpe?g|webp)$/i.test(name)) return <img key={name} className="job-media" alt="result" src={url} />;
+                    return null;
+                  })}
+                  <Space wrap style={{ marginTop: 10 }}>
+                    {(job.output_names || []).map((name) => (
+                      <Button key={name} size="small" icon={<DownloadOutlined />}
+                        href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name}</Button>
+                    ))}
+                    {["running", "queued"].includes(job.status) && (
+                      <Button size="small" danger onClick={() => jobAction(job, "cancel")}>Cancel</Button>
+                    )}
+                    {["failed", "cancelled", "succeeded"].includes(job.status) && (
+                      <Button size="small" onClick={() => jobAction(job, "retry")}>Retry</Button>
+                    )}
+                    {job.status !== "running" && job.status !== "queued" && (
+                      <Popconfirm title="Delete this job and its files?" onConfirm={() => jobAction(job, "delete")}>
+                        <Button size="small" danger icon={<DeleteOutlined />}>Delete</Button>
+                      </Popconfirm>
+                    )}
+                  </Space>
+                </Card>
+                  ))}
+                </>
+              )}
+            </Card>
+          </Col>
+
+          {/* ------- Agent ------- */}
+          <Col id="agent-panel" className="anchor-section" span={24}>
+            <Card title={<Space><RobotOutlined /> Oris — the model inside Antwan</Space>}
+              extra={<Tag color={agent.planner?.startsWith?.("llm") ? "blue" : "default"}>
+                planner: {agent.planner?.startsWith?.("llm") ? `LLM (${agent.model})` : "local rules (add a key in Credentials → gpt-4o → gpt-4o-mini → local)"}
+              </Tag>}>
+              <Paragraph type="secondary">
+                Tell <strong>Oris</strong> (the model inside the Antwan app) what you want in plain words. Oris is our own agent, built in this
+                repo (MIT) with official <em>Deepy</em> as the reference — it follows Deepy’s everyday loop on the
+                WanGP models (it is not WanGP’s built-in Deepy). Attach a video/image, or just refer to a past
+                result (“the previous video”, “the frame at 2 seconds”). Tools: {(agent.tools || []).join(", ")}
+              </Paragraph>
+              <Space wrap style={{ marginBottom: 12 }}>
+                <Tag color="blue">🔎 Discover model/template</Tag>
+                <Tag color="geekblue">✅ Validate (preflight)</Tag>
+                <Tag color="purple">🎬 Generate</Tag>
+                <Tag color="cyan">🔍 Inspect result</Tag>
+                <Tag color="magenta">♻️ Regenerate / refine here</Tag>
+              </Space>
+
+              {/* Simple UI: one video, or a whole series */}
+              <Segmented
+                size="large" value={agentMode} onChange={setAgentMode}
+                options={[
+                  { label: "🎬 Single video", value: "single", icon: <VideoCameraOutlined /> },
+                  { label: "🎞️ Series (multi-shot)", value: "series", icon: <AppstoreOutlined /> },
+                ]}
+                style={{ marginBottom: 16 }}
+              />
+              {agentMode === "series" && (
+                <Card size="small" title="🎞️ Make a series — same simple flow, one job per shot, in order"
+                  style={{ marginBottom: 16, borderColor: "#6b4e12" }}>
+                  <Row gutter={12} align="bottom">
+                    <Col xs={24} lg={10}>
+                      <Text strong>Series topic</Text>
+                      <Input value={seriesTopic} onChange={(e) => setSeriesTopic(e.target.value)}
+                        placeholder="e.g. a robot learning to surf" style={{ marginTop: 6 }} />
+                    </Col>
+                    <Col xs={12} lg={3}>
+                      <Text strong>Shots</Text>
+                      <div style={{ marginTop: 6 }}>
+                        <Segmented value={seriesShots} onChange={setSeriesShots}
+                          options={[2, 3, 4, 5, 6, 8].map((n) => ({ label: String(n), value: n }))} />
+                      </div>
+                    </Col>
+                    <Col xs={12} lg={5}>
+                      <Text strong>Keep consistent (style)</Text>
+                      <Input value={seriesStyle} onChange={(e) => setSeriesStyle(e.target.value)}
+                        placeholder="same character, same cinematic style" style={{ marginTop: 6 }} />
+                    </Col>
+                    <Col xs={24} lg={6}>
+                      <Space wrap>
+                        <Upload multiple accept="video/*,image/*,audio/*" showUploadList={false}
+                          beforeUpload={(file) => { setSeriesFiles((prev) => [...prev, file]); return false; }}>
+                          <Button icon={<PaperClipOutlined />}>Attach reference (optional)</Button>
+                        </Upload>
+                        <Button type="primary" icon={<AppstoreOutlined />} loading={seriesBusy} onClick={generateSeries}>
+                          Generate series
+                        </Button>
+                      </Space>
+                    </Col>
+                  </Row>
+                  {seriesFiles.length > 0 && (
+                    <Space wrap style={{ marginTop: 8 }}>
+                      {seriesFiles.map((f, i) => (
+                        <Tag key={f.name + i} closable onClose={() => setSeriesFiles(seriesFiles.filter((_, x) => x !== i))}>📎 {f.name}</Tag>
+                      ))}
+                    </Space>
+                  )}
+                  <Paragraph type="secondary" style={{ margin: "10px 0 0" }}>
+                    Uses the Mode / Model / Resolution / Length / Steps from the form on the left as the series template
+                    (Recreate mode needs an attached reference video). Shots queue one-by-one and appear grouped
+                    under <b>Jobs → 🎞️ Series</b>. Or just chat: <i>“Make a series of 4 videos about…”</i>
+                  </Paragraph>
+                  {seriesError && <Alert type="error" message={seriesError} showIcon style={{ marginTop: 10 }} />}
+                </Card>
+              )}
+
+              <Row gutter={16} align="top">
+                <Col xs={24} lg={6}>
+                  <Space style={{ marginBottom: 8 }}>
+                    <Button icon={<PlusOutlined />} onClick={newSession}>New chat</Button>
+                    <Popconfirm title="Delete this chat?" onConfirm={deleteSession} disabled={!sessionId}>
+                      <Button danger icon={<DeleteOutlined />} disabled={!sessionId}>Delete</Button>
+                    </Popconfirm>
+                  </Space>
+                  {sessions.length > 0 ? (
+                    <Conversations
+                      items={sessions.map((s) => ({ key: s.id, label: s.title || "Untitled chat" }))}
+                      activeKey={sessionId || undefined}
+                      onActiveChange={(key) => setSessionId(key)}
+                    />
+                  ) : <Empty description="No chats yet" />}
+                </Col>
+
+                <Col xs={24} lg={18}>
+                  {agentError && <Alert type="error" message={agentError} showIcon style={{ marginBottom: 8 }} />}
+                  {agentMessages.length === 0 ? (
+                    <Welcome icon={<RobotOutlined style={{ fontSize: 32 }} />}
+                      title="Hi, I'm Oris — Antwan's model" description="Describe a video to make or recreate — or pick a quick action:" />
+                  ) : (
+                    <div className="agent-chat-box">
+                      <Bubble.List
+                        role={{
+                          user: { placement: "end", avatar: <UserOutlined /> },
+                          assistant: { placement: "start", avatar: <RobotOutlined /> },
+                        }}
+                        items={bubbleItems}
+                      />
+                    </div>
+                  )}
+                  <Prompts style={{ margin: "12px 0" }}
+                    items={[
+                      { key: "make", icon: <SendOutlined />, label: "Make a video", description: "🎬 cat on the moon, 5 seconds" },
+                      { key: "plan", icon: <SyncOutlined />, label: "Plan 3 shots", description: "📋 storyboard for a coffee ad" },
+                      { key: "recreate", icon: <ReloadOutlined />, label: "Recreate attached video", description: "♻️ same motion, neon night" },
+                      { key: "check", icon: <RobotOutlined />, label: "Check latest job", description: "🔍 status report" },
+                      { key: "templates", icon: <ExperimentOutlined />, label: "Show templates", description: "🧩 model templates + this chat's default" },
+                      { key: "series", icon: <AppstoreOutlined />, label: "Make a series", description: "🎞️ 4 videos, one robot surfer" },
+                    ]}
+                    onItemClick={(info) => {
+                      const q = {
+                        make: "Make a video of a cat walking on the moon, 5 seconds",
+                        plan: "Plan a 3-shot storyboard for an ad about a coffee brand",
+                        recreate: "Recreate the previous video: same motion and camera, but rainy neon street at night",
+                        templates: "What templates do you have?",
+                        check: "Check latest job",
+                        series: "Make a series of 4 videos about a robot learning to surf",
+                      }[info?.data?.key];
+                      if (q) { setAgentInput(q); if (info?.data?.key === "series") setAgentMode("series"); }
+                    }} />
+
+                  {agentFiles.length > 0 && (
+                    <Space wrap style={{ marginBottom: 8 }}>
+                      {agentFiles.map((f, i) => (
+                        <Tag key={f.name + i} closable onClose={() => setAgentFiles(agentFiles.filter((_, x) => x !== i))}>
+                          📎 {f.name}
+                        </Tag>
+                      ))}
+                    </Space>
+                  )}
+                  <Sender
+                    value={agentInput}
+                    onChange={setAgentInput}
+                    onSubmit={(text) => sendToAgent(text)}
+                    loading={agentSending}
+                    placeholder="e.g. Recreate the previous video as neon… / Make a vertical 5-second video of a surfer… (📎 attach media, or refer to a past result)"
+                    prefix={
+                      <Upload multiple accept="video/*,image/*,audio/*" showUploadList={false}
+                        beforeUpload={(file) => { setAgentFiles((prev) => [...prev, file]); return false; }}>
+                        <Button type="text" icon={<PaperClipOutlined />} aria-label="Attach reference file" />
+                      </Upload>
+                    }
+                  />
+                  <div ref={chatEndRef} />
+                  <Text type="secondary">
+                    Oris uses named model templates (Video Generator, Video Generator with Ref., VACE Edit…) — explicit requests win, and “always use VACE Edit for recreates” makes it this chat’s default. Try: “What templates do you have?”, “Recreate the previous video as neon”, “Use the frame at 2 seconds from the last video and animate it”, “Inspect the latest result”, “Regenerate it with a new seed”.
+                  </Text>
+                </Col>
+              </Row>
+            </Card>
+          </Col>
+        </Row>
+      </Content>
+
+      <Footer style={{ textAlign: "center" }}>
+        Pipeline: this site → queue → WanGP (<code>python wgp.py --process settings.json</code>, in-process
+        <code> shared.api</code>, or the Colab GPU bridge). Set <code>WANGP_MODE=live|cli|api|colab</code> + <code>WANGP_ROOT</code>/<code>WANGP_COLAB_URL</code> on the server. See README.md.
+      </Footer>
+
+      {/* Mobile-app bottom tab bar (<=900px only, see index.css) */}
+      <div className="mobile-tab-spacer" />
+      <nav className="mobile-tabbar" aria-label="App sections">
+        {mobileTabs.map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            className={mobileTab === tab.key ? "active" : ""}
+            aria-current={mobileTab === tab.key ? "true" : undefined}
+            onClick={() => goToPanel(tab)}
+          >
+            {tab.icon}
+            <span>{tab.label}</span>
+          </button>
+        ))}
+      </nav>
+    </Layout>
+  );
+}

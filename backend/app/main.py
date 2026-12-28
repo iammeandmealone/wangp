@@ -1,0 +1,513 @@
+"""Antwan backend (WanGP Studio): upload -> queue -> WanGP pipeline -> result.
+
+Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000   (from backend/)
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import mimetypes
+import re
+import shutil
+import uuid
+from pathlib import Path
+
+from contextlib import asynccontextmanager
+
+from fastapi import Body, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import config, credentials, db, oris
+
+# Website-entered credentials (data/credentials.json) override env defaults.
+credentials.apply_saved_credentials()
+
+antwan = oris  # compat alias (app name; app.antwan/app.agent/app.deepy shims too)
+agent = oris  # compat alias
+from .models_catalog import DEFAULT_MODELS
+from .pipeline import PipelineError, validate_settings_with_wangp, wangp_checkout_info
+from .queue_worker import request_cancel, start_worker, stop_worker
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_DIST_DIR = _REPO_ROOT / "frontend" / "dist"
+# Production: serve the built Ant Design (Vite) bundle if present;
+# otherwise fall back to the frontend/ source dir (dev via `npm run dev`).
+FRONTEND_DIR = _DIST_DIR if (_DIST_DIR / "index.html").exists() else (_REPO_ROOT / "frontend")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    config.ensure_dirs()
+    start_worker()
+    try:
+        yield
+    finally:
+        stop_worker()
+
+
+app = FastAPI(title="Antwan", version="1.0.0", lifespan=lifespan)
+
+
+def _check_key(x_api_key: str | None) -> None:
+    if config.API_KEY and x_api_key != config.API_KEY:
+        raise HTTPException(status_code=401, detail="Missing/invalid X-API-Key")
+
+
+# --- shared job-form handling (create job + WanGP dry-run validate) -------- #
+JOB_MODES = {"text_to_video", "image_to_video", "video_recreate", "text_to_image"}
+_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
+_VIDEO_SUFFIXES = (".mp4", ".mov", ".webm", ".mkv", ".avi")
+
+
+def _validated_extra_settings(mode: str, prompt: str, files, settings_raw: str) -> dict:
+    """Validate the shared job-form fields; return the parsed settings dict."""
+    if mode not in JOB_MODES:
+        raise HTTPException(422, f"Unknown mode {mode!r}")
+    if mode != "text_to_video" and not prompt.strip() and not files:
+        raise HTTPException(422, "Provide a prompt and/or a reference file")
+    try:
+        extra = json.loads(settings_raw or "{}")
+        if not isinstance(extra, dict):
+            raise ValueError()
+    except Exception:
+        raise HTTPException(422, "settings must be a JSON object")
+    return extra
+
+
+async def _save_form_uploads(files, dest_dir: Path) -> list[Path]:
+    """Save multipart uploads into dest_dir (safe names, size/type checked)."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    saved: list[Path] = []
+    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
+    for f in files or []:
+        if not f.filename:
+            continue
+        ext = Path(f.filename).suffix.lower()
+        if ext not in config.ALLOWED_EXTENSIONS:
+            raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
+        dest = dest_dir / _safe_name(f.filename)
+        size = 0
+        with dest.open("wb") as out:
+            while chunk := await f.read(1024 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    dest.unlink(missing_ok=True)
+                    raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
+                out.write(chunk)
+        saved.append(dest)
+    return saved
+
+
+def _require_mode_files(mode: str, saved: list[Path]) -> None:
+    """Modes that cannot run without an uploaded start frame / reference video."""
+    if mode == "image_to_video" and not any(p.name.lower().endswith(_IMAGE_SUFFIXES) for p in saved):
+        raise HTTPException(422, "image_to_video needs an image upload (start frame)")
+    if mode == "video_recreate" and not any(p.name.lower().endswith(_VIDEO_SUFFIXES) for p in saved):
+        raise HTTPException(422, "video_recreate needs a reference video upload")
+
+
+@app.get("/api/health")
+def health():
+    oris_info = {
+        "name": oris.AGENT_NAME,
+        "reference": "built with official Deepy (docs/DEEPY.md) as reference — our own implementation",
+        "workflow": oris.WORKFLOW,
+        **oris.llm_configured(),
+        "planner": f"llm:{config.ORIS_LLM_MODEL}" if config.ORIS_LLM_MODEL else "local",
+        "tools": [t["name"] for t in oris.TOOL_DEFS],
+    }
+    return {
+        "ok": True,
+        "mode": config.WANGP_MODE,
+        "wangp_root": str(config.WANGP_ROOT),
+        "wangp_found": (config.WANGP_ROOT / "wgp.py").exists(),
+        "auth_required": bool(config.API_KEY),
+        "app": {"name": "Antwan", "model": "Oris"},
+        "model": oris_info,
+        "oris": oris_info,
+        "antwan": oris_info,  # alias (app name; the agent was briefly called Antwan)
+        "agent": oris_info,  # backward-compat alias (pre-Oris clients)
+        "deepy": oris_info,  # backward-compat alias (pre-rename clients/tests)
+    }
+
+
+@app.get("/api/models")
+def models():
+    return {"models": DEFAULT_MODELS, "note": "model_type is free text — copy it from WanGP Export Settings"}
+
+
+@app.get("/api/wangp")
+def wangp_info():
+    """Status of the downloaded WanGP checkout this website works against."""
+    return wangp_checkout_info()
+
+
+@app.post("/api/wangp/validate")
+async def wangp_validate(
+    prompt: str = Form(""),
+    negative_prompt: str = Form(""),
+    mode: str = Form("text_to_video"),
+    model_type: str = Form(""),
+    resolution: str = Form("832x480"),
+    video_length: int = Form(81),
+    num_inference_steps: int = Form(30),
+    seed: int = Form(-1),
+    settings: str = Form("{}"),
+    files: list[UploadFile] = File(default=[]),
+    x_api_key: str | None = Header(default=None),
+):
+    """Build WanGP settings from these fields/files and dry-run them through
+    the REAL downloaded WanGP (`wgp.py --process … --dry-run --offline`).
+
+    Validation only: no job is queued and no generation/downloads happen.
+    """
+    _check_key(x_api_key)
+    extra = _validated_extra_settings(mode, prompt, files, settings)
+
+    work = config.OUTPUT_DIR / "wangp_validation_uploads" / uuid.uuid4().hex
+    try:
+        saved = await _save_form_uploads(files, work)
+        _require_mode_files(mode, saved)
+
+        job = {
+            "mode": mode, "prompt": prompt, "negative_prompt": negative_prompt,
+            "model_type": model_type, "resolution": resolution,
+            "video_length": video_length, "num_inference_steps": num_inference_steps,
+            "seed": seed, "settings": extra,
+        }
+        try:
+            return await asyncio.to_thread(validate_settings_with_wangp, job, saved)
+        except PipelineError as e:
+            raise HTTPException(400, detail=str(e))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+@app.get("/api/credentials")
+def credentials_status():
+    """Secret-free status of the website-entered credentials (see credentials.py)."""
+    return credentials.status()
+
+
+@app.post("/api/credentials")
+def credentials_save(payload: dict = Body(default={}), x_api_key: str | None = Header(default=None)):
+    """Save Colab/LLM credentials from the website panel; applied immediately.
+
+    Password fields left empty keep the saved secret; set a clear_* flag to
+    remove one. Secrets are stored server-side only and never returned.
+    """
+    _check_key(x_api_key)
+    try:
+        return credentials.save_credentials(payload or {})
+    except ValueError as e:
+        raise HTTPException(422, detail=str(e))
+
+
+@app.post("/api/credentials/test-colab")
+def credentials_test_colab(x_api_key: str | None = Header(default=None)):
+    """Probe the saved Colab bridge health endpoint (no secrets returned)."""
+    _check_key(x_api_key)
+    return credentials.test_colab_bridge()
+
+
+def _public_job(job: dict) -> dict:
+    """Strip absolute server paths; expose basenames only."""
+    out = {k: v for k, v in job.items() if k not in {"inputs", "outputs"}}
+    out["input_names"] = [Path(p).name for p in job.get("inputs", [])]
+    out["output_names"] = [Path(p).name for p in job.get("outputs", [])]
+    return out
+
+
+def _safe_name(name: str) -> str:
+    name = Path(name).name
+    return re.sub(r"[^A-Za-z0-9._-]", "_", name) or "file"
+
+
+@app.post("/api/jobs", status_code=201)
+async def create_job(
+    prompt: str = Form(""),
+    negative_prompt: str = Form(""),
+    mode: str = Form("text_to_video"),
+    model_type: str = Form(""),
+    resolution: str = Form("832x480"),
+    video_length: int = Form(81),
+    num_inference_steps: int = Form(30),
+    seed: int = Form(-1),
+    settings: str = Form("{}"),  # advanced passthrough JSON (model-specific keys)
+    files: list[UploadFile] = File(default=[]),
+    x_api_key: str | None = Header(default=None),
+):
+    _check_key(x_api_key)
+    extra = _validated_extra_settings(mode, prompt, files, settings)
+
+    job = db.create_job(
+        mode=mode, prompt=prompt, negative_prompt=negative_prompt, model_type=model_type,
+        resolution=resolution, video_length=video_length,
+        num_inference_steps=num_inference_steps, seed=seed, settings=extra,
+    )
+    saved = await _save_form_uploads(files, db.job_dir(job["id"]))
+    _require_mode_files(mode, saved)
+
+    db.update_job(job["id"], inputs=[str(p) for p in saved])
+    return _public_job(db.get_job(job["id"]))
+
+
+@app.get("/api/jobs")
+def list_jobs(limit: int = 100):
+    # Only expose basenames for outputs/inputs in list view + a playable URL.
+    return {"jobs": [_public_job(j) for j in db.list_jobs(limit=min(limit, 500))]}
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str):
+    job = db.get_job(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    return _public_job(job)
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str, x_api_key: str | None = Header(default=None)):
+    _check_key(x_api_key)
+    job = db.get_job(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    if job["status"] == "queued":
+        db.update_job(job_id, status="cancelled", stage="Cancelled", progress=0)
+    elif job["status"] == "running":
+        request_cancel(job_id)
+        db.update_job(job_id, stage="Cancelling...")
+    return _public_job(db.get_job(job_id))
+
+
+@app.post("/api/jobs/{job_id}/retry", status_code=201)
+def retry_job(job_id: str, x_api_key: str | None = Header(default=None)):
+    _check_key(x_api_key)
+    old = db.get_job(job_id)
+    if not old:
+        raise HTTPException(404, "job not found")
+    # Copy uploads into the new job dir so the retry is self-contained.
+    new = db.create_job(
+        mode=old["mode"], prompt=old["prompt"], negative_prompt=old["negative_prompt"],
+        model_type=old["model_type"], resolution=old["resolution"],
+        video_length=old["video_length"], num_inference_steps=old["num_inference_steps"],
+        seed=old["seed"], settings=old.get("settings") or {},
+    )
+    dest_dir = db.job_dir(new["id"])
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    copied = []
+    for p in old.get("inputs", []):
+        src = Path(p)
+        if src.exists():
+            dst = dest_dir / src.name
+            shutil.copyfile(src, dst)
+            copied.append(str(dst))
+    db.update_job(new["id"], inputs=copied)
+    return _public_job(db.get_job(new["id"]))
+
+
+@app.delete("/api/jobs/{job_id}", status_code=204)
+def delete_job(job_id: str, x_api_key: str | None = Header(default=None)):
+    _check_key(x_api_key)
+    if not db.get_job(job_id):
+        raise HTTPException(404, "job not found")
+    if db.get_job(job_id)["status"] == "running":
+        raise HTTPException(409, "cancel the job first")
+    shutil.rmtree(db.job_dir(job_id), ignore_errors=True)
+    shutil.rmtree(db.job_output_dir(job_id), ignore_errors=True)
+    db.delete_job(job_id)
+    return JSONResponse(status_code=204, content=None)
+
+
+@app.get("/api/jobs/{job_id}/files/{filename}")
+def serve_file(job_id: str, filename: str):
+    """Serve an input/output file (range requests handled by FileResponse)."""
+    name = Path(filename).name  # strips any ../ traversal
+    for base in (db.job_output_dir(job_id), db.job_dir(job_id)):
+        candidate = base / name
+        if candidate.is_file():
+            media = mimetypes.guess_type(name)[0] or "application/octet-stream"
+            return FileResponse(candidate, media_type=media, filename=name)
+    raise HTTPException(404, "file not found")
+
+
+# --------------------------------------------------------------------------
+# Oris — Antwan's model (backend/app/oris.py), built with official Deepy as reference
+# --------------------------------------------------------------------------
+@app.get("/api/antwan/tools")
+@app.get("/api/oris/tools")
+@app.get("/api/agent/tools")
+@app.get("/api/deepy/tools")  # alias
+def agent_tools():
+    identity = {"name": oris.AGENT_NAME, "app": "Antwan",
+                "reference": "built with official Deepy (docs/DEEPY.md) as reference — our own implementation",
+                "workflow": oris.WORKFLOW}
+    return {"model": identity, "agent": identity,
+            "tools": oris.TOOL_DEFS, "templates": oris.TEMPLATES,
+            "named_templates": oris.NAMED_TEMPLATES,
+            "planner": f"llm:{config.ORIS_LLM_MODEL}" if config.ORIS_LLM_MODEL else "local"}
+
+
+@app.get("/api/antwan/templates")
+@app.get("/api/oris/templates")
+@app.get("/api/agent/templates")
+@app.get("/api/deepy/templates")  # alias
+def agent_templates():
+    """Named model templates (same catalog Oris chat uses) for UI pickers."""
+    return {"templates": oris.NAMED_TEMPLATES}
+
+
+@app.get("/api/antwan/sessions")
+@app.get("/api/oris/sessions")
+@app.get("/api/agent/sessions")
+@app.get("/api/deepy/sessions")  # alias
+def agent_list_sessions():
+    return {"sessions": agent.list_sessions()}
+
+
+@app.post("/api/antwan/sessions", status_code=201)
+@app.post("/api/oris/sessions", status_code=201)
+@app.post("/api/agent/sessions", status_code=201)
+@app.post("/api/deepy/sessions", status_code=201)  # alias
+def agent_create_session(payload: dict | None = None, x_api_key: str | None = Header(default=None)):
+    _check_key(x_api_key)
+    return agent.create_session(title=(payload or {}).get("title", ""))
+
+
+@app.get("/api/antwan/sessions/{session_id}")
+@app.get("/api/oris/sessions/{session_id}")
+@app.get("/api/agent/sessions/{session_id}")
+@app.get("/api/deepy/sessions/{session_id}")  # alias
+def agent_get_session(session_id: str):
+    session = agent.get_session(session_id)
+    if not session:
+        raise HTTPException(404, "session not found")
+    return session
+
+
+@app.delete("/api/antwan/sessions/{session_id}", status_code=204)
+@app.delete("/api/oris/sessions/{session_id}", status_code=204)
+@app.delete("/api/agent/sessions/{session_id}", status_code=204)
+@app.delete("/api/deepy/sessions/{session_id}", status_code=204)  # alias
+def agent_delete_session(session_id: str, x_api_key: str | None = Header(default=None)):
+    _check_key(x_api_key)
+    if not agent.get_session(session_id):
+        raise HTTPException(404, "session not found")
+    agent.delete_session(session_id)
+    return JSONResponse(status_code=204, content=None)
+
+
+@app.post("/api/antwan/sessions/{session_id}/messages")
+@app.post("/api/oris/sessions/{session_id}/messages")
+@app.post("/api/agent/sessions/{session_id}/messages")
+@app.post("/api/deepy/sessions/{session_id}/messages")  # alias
+async def agent_send_message(
+    session_id: str,
+    message: str = Form(""),
+    context: str = Form("{}"),
+    files: list[UploadFile] = File(default=[]),
+    x_api_key: str | None = Header(default=None),
+):
+    _check_key(x_api_key)
+    if not agent.get_session(session_id):
+        raise HTTPException(404, "session not found")
+    if not message.strip() and not files:
+        raise HTTPException(422, "message is empty")
+    try:
+        ctx = json.loads(context or "{}")
+        if not isinstance(ctx, dict):
+            raise ValueError()
+    except Exception:
+        raise HTTPException(422, "context must be a JSON object")
+    upload_dir = oris.oris_upload_dir(session_id)
+    attachments: list[Path] = []
+    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
+    for f in files or []:
+        if not f.filename:
+            continue
+        ext = Path(f.filename).suffix.lower()
+        if ext not in config.ALLOWED_EXTENSIONS:
+            raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
+        dest = upload_dir / _safe_name(f.filename)
+        if dest.exists():  # keep both versions
+            dest = upload_dir / f"{uuid.uuid4().hex[:6]}_{_safe_name(f.filename)}"
+        size = 0
+        with dest.open("wb") as out:
+            while chunk := await f.read(1024 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    dest.unlink(missing_ok=True)
+                    raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
+                out.write(chunk)
+        attachments.append(dest)
+    try:
+        return oris.handle_message(session_id, message, attachments, ctx)
+    except KeyError:
+        raise HTTPException(404, "session not found")
+
+
+@app.post("/api/antwan/sessions/{session_id}/series", status_code=201)
+@app.post("/api/oris/sessions/{session_id}/series", status_code=201)
+@app.post("/api/agent/sessions/{session_id}/series", status_code=201)
+@app.post("/api/deepy/sessions/{session_id}/series", status_code=201)  # alias
+async def agent_generate_series(
+    session_id: str,
+    topic: str = Form(""),
+    shot_count: int = Form(3),
+    mode: str = Form("text_to_video"),
+    model_type: str = Form(""),
+    style_prompt: str = Form(""),
+    template: str = Form(""),
+    resolution: str = Form("832x480"),
+    video_length: int = Form(81),
+    num_inference_steps: int = Form(30),
+    seed: int = Form(-1),
+    files: list[UploadFile] = File(default=[]),
+    x_api_key: str | None = Header(default=None),
+):
+    """Simple Series UI backend: plan N shots, queue one job per shot in order."""
+    _check_key(x_api_key)
+    if not agent.get_session(session_id):
+        raise HTTPException(404, "session not found")
+    if not topic.strip():
+        raise HTTPException(422, "topic is required")
+    if mode not in oris.MODES:
+        raise HTTPException(422, f"Unknown mode {mode!r}")
+    upload_dir = oris.oris_upload_dir(session_id)
+    attachments: list[Path] = []
+    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
+    for f in files or []:
+        if not f.filename:
+            continue
+        ext = Path(f.filename).suffix.lower()
+        if ext not in config.ALLOWED_EXTENSIONS:
+            raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
+        dest = upload_dir / _safe_name(f.filename)
+        if dest.exists():
+            dest = upload_dir / f"{uuid.uuid4().hex[:6]}_{_safe_name(f.filename)}"
+        size = 0
+        with dest.open("wb") as out:
+            while chunk := await f.read(1024 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    dest.unlink(missing_ok=True)
+                    raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
+                out.write(chunk)
+        attachments.append(dest)
+    result = oris.generate_series_jobs(session_id, {
+        "topic": topic.strip(), "shot_count": shot_count, "mode": mode,
+        "model_type": model_type or oris.TEMPLATES.get(mode, {}).get("model_type", ""),
+        "template": template,
+        "style_prompt": style_prompt, "resolution": resolution,
+        "video_length": video_length, "num_inference_steps": num_inference_steps, "seed": seed,
+    }, attachments)
+    if result["status"] == "needs_input":
+        raise HTTPException(422, result["summary"])
+    oris.record_series_message(session_id, topic.strip(), result, attachments=attachments)
+    return result
+
+
+# Serve the static frontend at / (mounted last so /api/* wins)
+if FRONTEND_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")

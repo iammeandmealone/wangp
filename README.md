@@ -1,1 +1,420 @@
-# wangp
+# Antwan — a website around the WanGP video pipeline, with Oris inside
+
+**What this repo was:** an empty placeholder (`# wangp`, "Headless WanGP CLI and web UI for video scripts").
+**What it is now:** a complete website that handles everything around WanGP —
+upload a reference video/image → write a prompt → queue the job → run the
+WanGP pipeline → show progress live → play/download the recreated video —
+with a built-in live CPU pipeline that runs with no GPU at all, plus optional GPU modes (cli/api/colab).
+
+Upstream WanGP: <https://github.com/deepbeepmeep/WanGP> (Wan 2.1/2.2, LTX,
+Hunyuan, MiniMax H3, … video/image/audio models, runs locally from ~4 GB VRAM).
+
+---
+
+## ✅ Checked the official WanGP website (2026-12-28)
+
+Official site: **<https://wangp.ai/>** (+ `/features/`, `/deepy/`, `/worlds/`),
+repo: **github.com/deepbeepmeep/WanGP**. Key facts confirmed there and in the
+official docs (`docs/MODELS.md`, `docs/SETTINGS.md`, `docs/CLI.md`, `docs/API.md`),
+and reflected in this site:
+
+- **Install:** clone the repo → `./scripts/install.sh` (Windows: `scripts\install.bat`),
+  or Pinokio community scripts, or the experimental **WanGP Manager** (Windows x64).
+  Models/checkpoints download **just-in-time** when a workflow first needs them;
+  `--offline` blocks downloads. Small models start around **6 GB VRAM** per the
+  official FAQ (depends on model/quantization/resolution/frames). Wan2GP is the
+  old name for the same project.
+- **Official pipeline stages:** preprocess (masks, background removal, pose/depth/flow,
+  cropping) → model-aware prompt enhancement → generate (queue, save/resume, headless)
+  → postprocess (upscale e.g. SeedVR2/FlashVSR, RIFE frame interpolation, face refine,
+  soundtrack remux) → reuse assets/gallery/workspaces. *This site covers
+  upload→queue→generate→play/download→reuse-as-input; preprocessing/postprocessing
+  options go through the Advanced JSON using the official setting keys.*
+- **Verified recreate/edit models** (from official `docs/MODELS.md` “Video editing and
+  outpainting”): `bernini` (Bernini-R, video-to-video), `vace_14B` (Wan VACE),
+  `minimax_h3_control_pruned`, `minimax_h3_ref2va_pruned`, `viggle_remake_edit`,
+  `scail2_14B`, `vace_lynx_14B`, `animate2` — these are the defaults in `/api/models`.
+  General: `t2v_2_2`, `i2v_2_2`, `ti2v_2_2`, `ltx2_25_22B_distilled`, `minimax_h3_fl2va_pruned`, `k6_lite_distill`.
+- **Verified settings keys** (official `docs/SETTINGS.md`): `video_guide` (+`video_guide2/3`)
+  with `video_prompt_type` flags is the **control/recreate** path; `image_start`/`image_end`
+  need `image_prompt_type` flags `S`/`E`; `image_refs` for reference images.
+  ⚠️ `video_source` is for **continuation** (`image_prompt_type=V`) and post-processing
+  edits, *not* general recreate — an early draft of this site guessed this wrong; it is
+  fixed and regression-tested in `tests/test_api.py::test_build_settings_uses_official_wangp_keys`.
+- **MCP (official):** `python wgp.py --mcp-webui` serves MCP at
+  `http://127.0.0.1:8000/mcp`, sharing the same queue/gallery/models as the browser UI.
+- **Built-in agent:** Deepy (local LLM agent) plans/runs generation — an alternative to
+  wiring your own agent via MCP/API.
+
+> ⚠️ **License headline (official FAQ):** WanGP is free to run locally, including for
+> internal company use, under the WanGP Community License 2.0 — but **paid hosting,
+> SaaS, white-labeling and other restricted commercialization require separate
+> permission**, and individual model/third-party licenses still apply. So: use this
+> site freely as your own local/private studio; **do not sell a hosted WanGP service
+> to the public without getting that permission first.** Read `LICENSE.txt` upstream.
+
+---
+
+## How WanGP's pipeline can be used (what I checked upstream)
+
+WanGP itself is a Gradio app, but it exposes **three programmatic ways** to drive it.
+This website wraps the first two; the third is documented for agents/tools:
+
+| Path | How | Pros | Cons |
+|---|---|---|---|
+| **A. Headless CLI** ✅ used here (`WANGP_MODE=cli`) | `python wgp.py --process settings.json --output-dir ./out --verbose 1` (or a saved queue `.zip`) | Isolated process, easy cancel/timeout, survives website restarts, no import side-effects. `--dry-run` validates a file without generating. | Cold start per job; settings keys are model-specific. |
+| **B. Python API** ✅ used here (`WANGP_MODE=api`) | `from shared.api import init; s=init(root=..., output_dir=...); job=s.submit_task(settings, callbacks=...); job.result()` | Structured callbacks (`on_status`/`on_progress`), `get_default_settings(model)`, `get_model_schema()` discovery, cancel via `job.cancel()`. | Runs in your process — version coupling, must not also run the Gradio UI. |
+| **C. MCP server** (alternative) | `python wgp.py --mcp --mcp-transport streamable-http --mcp-port 8000 --mcp-api-version 2.1` | Great for LLM agents (Claude etc.) calling generation as tools. | Extra protocol/dependency for a normal website; async needs `--mcp-async`. |
+| **Colab GPU bridge** ✅ (`WANGP_MODE=colab`) | A bridge (`colab/wangp_colab_bridge.py`) runs WanGP's CLI inside a Google Colab GPU runtime; this site submits settings+files, polls, and downloads outputs over HTTP | Real AI models on a rented/free Colab GPU without owning one; runtime itself can be started in the Colab UI, via the official Colab CLI, or provisioned via the official Colab API/MCP | You supply the Google account/OAuth + keep the session alive; tunnel URL changes per run; models re-download per fresh runtime |
+| **Live CPU pipeline** ✅ default here (`WANGP_MODE=live`) | Real ffmpeg processing in this repo: renders animated video from a prompt, animates a still (zoompan), and really transforms a reference video (neon/B&W/sepia/mirror/speed/vertical...) into a new mp4 | Works live anywhere with no GPU; honest classical processing | Not AI diffusion — for WanGP AI models use cli/api on a GPU host |
+| — Gradio UI directly | `python wgp.py --listen --server-port 7860` | Zero code. | It's a desktop tool UI, not a product site: no per-user jobs API, upload/queue handling is manual. Fine for local use, wrong thing to build a business site on. |
+
+**Recommendation:** A (CLI) for a deployed website — each job is a subprocess
+you can timeout/kill, and WanGP upgrades don't break your imports. Use B when
+embedding inside a WanGP plugin or needing progress callbacks. This repo
+implements both behind one interface (`backend/app/pipeline.py`), switchable
+by env var, plus a built-in **live CPU pipeline** (the default) and a **Colab GPU bridge** mode.
+
+### How "recreating a video" maps to WanGP settings
+
+Recreate/edit = video-to-video / control-conditioned generation: give the
+model the **source video** (motion/structure/camera) + a **prompt** describing
+the new look, and optionally a **reference/start image**. In WanGP terms that's
+a settings dict like:
+
+```json
+{
+  "model_type": "vace_14B",
+  "prompt": "same motion, rainy neon Tokyo street at night, cinematic",
+  "resolution": "1280x720",
+  "video_length": 81,
+  "num_inference_steps": 30,
+  "seed": -1,
+  "video_guide": "/abs/path/reference.mp4",
+  "video_prompt_type": "V"
+}
+```
+
+Official key map (docs/SETTINGS.md): recreate/control → `video_guide`
+(`video_prompt_type` flags: `V` control, `+` second guide, `*` third);
+image→video → `image_start` + `image_prompt_type: "S"` (`"E"`/`image_end` for end
+frame); reference images → `image_refs`. (`video_source` = continuation only.)
+Flag strings are still **model-specific** — only flags the model declares survive
+WanGP's settings migration. Most reliable check for your exact model: generate
+once in WanGP's UI → **Export Settings** → copy that JSON shape. This site maps
+the modes above in `build_settings()`, merges the UI's "Advanced JSON" last (it
+wins), and with `WANGP_MODE=api` also merges `session.get_default_settings(model_type)`.
+
+---
+
+## Architecture
+
+```
+Browser (frontend/, React + Ant Design UI + Ant Design X chat — Vite build)
+   │  upload ref video/image + prompt + params, poll progress
+   ▼
+FastAPI backend (backend/app/)
+   ├── main.py        REST: POST/GET /api/jobs, cancel, retry, delete, file download
+   ├── db.py          SQLite job store (queue, progress, inputs/outputs)
+   ├── queue_worker.py  single FIFO worker — one GPU job at a time
+   ├── pipeline.py    Live (ffmpeg) | Cli (wgp.py --process) | Api (shared.api) | Colab (bridge) adapters
+   └── oris.py        🤖 Oris (our own agent; Deepy as reference): sessions, model/template tools, planner → jobs above
+   models_catalog.py  verified WanGP model ids shared by API + Oris
+   │
+   ▼  data/uploads/<job>/…   data/outputs/<job>/…
+WanGP checkout (WANGP_ROOT, defaults to ./WanGP) — downloaded locally so the
+website can work against the real thing: cli/api generation, plus dry-run
+validation of job settings (see "Downloaded WanGP checkout" panel in the UI)
+```
+
+Everything the site handles for you: file-type/size validation, per-job upload
+& output folders, a serial GPU queue (WanGP cannot run 2 generations on one
+GPU at once), live progress (parsed from CLI `[step/total]` lines or API
+callbacks), cancel, retry (re-copies inputs), delete, streaming downloads,
+optional `X-API-Key` auth, and a health banner showing which pipeline is live.
+
+### API
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/health` | `{mode, wangp_root, wangp_found, auth_required, deepy:{planner,tools}}` |
+| `GET /api/models` | Suggested `model_type` ids (free text in UI) |
+| `POST /api/jobs` (multipart) | `mode` (`text_to_video`\|`image_to_video`\|`video_recreate`), `prompt`, `negative_prompt`, `model_type`, `resolution`, `video_length`, `num_inference_steps`, `seed`, `settings` (JSON passthrough), `files[]` |
+| `GET /api/jobs` / `GET /api/jobs/{id}` | Job list/detail incl. `progress`, `stage`, `status`, `output_names` |
+| `POST /api/jobs/{id}/cancel` | Queued → cancelled; running → asks pipeline to stop |
+| `POST /api/jobs/{id}/retry` | New queued job with copied inputs |
+| `DELETE /api/jobs/{id}` | Removes job + its files (not while running) |
+| `GET /api/jobs/{id}/files/{name}` | Play/download an input or output (traversal-safe) |
+
+Status flow: `queued → running → succeeded | failed | cancelled`.
+A crash mid-run re-queues `running` jobs on startup.
+
+## 🤖 Oris — Antwan's model (our own agent, built with Deepy as reference)
+
+The official WanGP **Deepy** is a conversational agent *inside* WanGP (saved
+sessions/workspaces, tool templates, shared queue/gallery; **Zero** = fast single
+asset, **Prime** = multi-step projects with a local Qwen/remote LLM, plus Python
+sandbox, web search, scheduler, plugins). **We did not build Deepy** — this repo
+has **Oris**, our own independent agent (`backend/app/oris.py`, chat panel
+at the bottom of the site) that works *on the WanGP models* with the same loop
+Deepy uses — discover a model → check it → generate → inspect — through this
+site's queue + pipeline adapters (live/cli/api/colab), MIT-licensed:
+
+```
+your message (+ 📎 attach a video/image)
+  → Oris plans steps (LLM if configured, else built-in local rules — offline)
+  → executes whitelisted tools, shows the full trace
+  → generation goes into the normal Jobs queue; ask "check latest job" in chat
+```
+
+Tools (whitelist — an LLM can *only* pick these and fill their params; no shell,
+no arbitrary Python, no arbitrary file paths):
+`list_models` · `model_info` (catalog; live WanGP schema/defaults/availability in
+api mode) · `plan_shots` · `build_settings` (preview official settings) ·
+`generate_video` (text/image-to-video, **recreate** with attached video) ·
+`generate_image` · `generate_series` · `check_job` · `list_jobs` ·
+`list_templates` · `set_default_template` / `clear_default_template` (remember a default template per chat).
+Spoken model names steer generation (“use VACE…”, “with LTX…”, “which models can
+recreate?”) via the shared catalog in `models_catalog.py`.
+Following official Deepy's everyday loop (re-checked 2026-12-28,
+docs/DEEPY.md "Tool templates and defaults" / "Everyday workflow"), the agent
+also has **named templates** (`Video Generator`, `Video Generator with Ref.`,
+`VACE Edit`, `Image-to-Video`, `Image Generator`...: model + defaults, explicit
+requests/templates win), an automatic **preflight** on every generation
+(`validate_settings` tool: missing inputs, unknown/mismatched model, distilled
+step counts, live caps — warnings ride along on the queued job), an
+**`inspect_media`** tool (dimensions/fps/duration/size of a job's output), and
+**`regenerate_job`** for a fresh-seed take — review, refine, compare, in chat.
+**Deepy-style media references** work without re-uploading: “recreate the
+**previous video** as neon”, “animate the last image”, “recreate job `<id>`”,
+and “use the **frame at 2 seconds** from the last video” (Oris extracts that
+frame and uses it as the start image). And Oris can **remember a default
+template per chat** (“always use VACE Edit for recreates” → `set_default_template`;
+“forget my default template” clears it) — explicit model/template requests
+still win, exactly like Deepy's configured templates. Default templates map mode→model
+(`text_to_video→ltx2_25_22B_distilled` (8 steps), `image_to_video→i2v_2_2`,
+`video_recreate→bernini`, `text_to_image→krea2_turbo`); the manual form's
+model/resolution/length/steps/seed act as agent defaults, like templates.
+Recreate without an attached video returns `needs_input` instead of guessing.
+
+| Oris endpoint | Description |
+|---|---|
+| `GET /api/oris/tools` | Model identity + workflow, tool defs, named templates, active planner |
+| `GET/POST /api/oris/sessions`, `GET/DELETE /api/oris/sessions/{id}` | Saved sessions (persisted in SQLite; former `deepy_*`/`antwan_*` tables auto-migrate) |
+| `POST /api/oris/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}` |
+| `POST /api/oris/sessions/{id}/series` (multipart) | Simple Series UI: `topic`, `shot_count`, `mode`, … → one queued job per shot (`series_id`, `shot_index`) |
+
+`/api/antwan/*`, `/api/agent/*` and `/api/deepy/*` remain as aliases of every `/api/oris/*` route,
+and `app.antwan`/`app.agent`/`app.deepy` remain import shims of `app.oris`.
+
+**Give Oris a brain (optional):** the LLM infra (`backend/app/llm.py`) is one
+OpenAI-compatible API shape (`POST {ORIS_LLM_BASE_URL}/chat/completions`) with
+a resilient chain — a good primary model (**`gpt-4o`**) → a cheap fast
+fallback (**`gpt-4o-mini`**) → Oris's built-in local planner. Per model,
+transient failures (network/timeout/429/5xx) are retried with exponential
+backoff and each attempt times out cleanly; hard failures (bad key, unknown
+model) move straight to the next model. Set a key (env or the website
+Credentials panel — same fields) and the chain is used everywhere (planner,
+`/api/health`, `/api/oris/tools`); `ANTWAN_LLM_*` (the agent's former name)
+still works as a fallback for every `ORIS_LLM_*` var.
+
+```bash
+export ORIS_LLM_API_KEY=sk-...   # or OPENAI_API_KEY — that's all it takes: chain defaults to gpt-4o -> gpt-4o-mini -> local
+# overrides only for self-hosted OpenAI-compatible endpoints (Ollama/LM Studio):
+# export ORIS_LLM_MODEL=llama3.1
+# export ORIS_LLM_FALLBACK_MODEL=llama3.1:8b
+# export ORIS_LLM_BASE_URL=http://localhost:11434/v1
+# export ORIS_LLM_TIMEOUT_SECONDS=20  ORIS_LLM_MAX_RETRIES=2
+```
+
+No key (and no explicit `ORIS_LLM_MODEL`) → the built-in local rule planner runs, no API call at all (understands *make/animate/
+recreate/plan/check…*, “5 seconds”, “vertical”, shot counts). Any LLM/network/
+parse failure falls back to it automatically. `/api/health` reports `oris.planner` (`agent`/`deepy` keys are aliases).
+Not yet (deliberate v1 scope): Python sandbox, web search, scheduler, memory,
+image inspection/vision, audio/3D/world tools, external MCP agents.
+
+---
+
+## Run it
+
+### 1. Live mode (no GPU, no WanGP) — works anywhere, real processing
+
+```bash
+# Frontend (Ant Design UI — React + Vite): build once, backend serves dist/
+cd frontend && npm install && npm run build && cd ..
+
+pip install -r backend/requirements.txt
+cd backend && WANGP_MODE=live uvicorn app.main:app --host 0.0.0.0 --port 8000   # default is also live
+# open http://localhost:8000
+```
+
+Frontend development: run the backend above, then `cd frontend && npm run dev`
+(Vite on :5173, hot reload, proxies `/api` → `:8000`). The UI is built with
+**Ant Design** (`antd` — Layout/Form/Upload/Progress/Tag/…) and **Ant Design X**
+(`@ant-design/x` — `Bubble` chat, `Sender`, `ThoughtChain` tool traces,
+`Conversations` sessions, `Prompts` quick actions) for Oris, dark theme.
+On phones it behaves like an app: sticky compact header, a bottom tab bar
+(Create / Jobs / Oris / Setup, ≤900px), touch-sized targets, 16px inputs (no
+iOS focus zoom), safe-area padding. (A responsive web app — no PWA/install
+machinery.)
+
+Live mode really renders/transforms video with ffmpeg: prompt→animated mp4,
+still image→zoompan mp4, reference video→keyword-graded mp4 (neon night, B&W,
+sepia, mirror, slow/fast, vertical...), prompt→PNG. It is classical processing,
+not AI diffusion — switch to `cli`/`api` on a GPU machine for WanGP models.
+There is deliberately no simulated/fake pipeline mode anywhere — every mode does real work. Tests:
+
+```bash
+pip install pytest httpx
+python -m pytest tests/ -q
+```
+
+### 2. Real mode (your GPU machine)
+
+```bash
+# 1) Official install (creates its own isolated env; models download just-in-time):
+git clone https://github.com/deepbeepmeep/WanGP
+cd WanGP && ./scripts/install.sh            # Windows: scripts\install.bat
+#    run its UI once, generate one video, Export Settings for your recreate model
+
+# 2) Point this site at it and choose a pipeline:
+export WANGP_MODE=cli                       # or: api
+export WANGP_ROOT=/path/to/WanGP
+export WANGP_PYTHON=python3                 # interpreter with WanGP deps (its install env!)
+# export WANGP_API_KEY=change-me-long-random-string   # recommended if exposed
+
+pip install -r backend/requirements.txt
+cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+In the UI: choose **Video Recreate / Edit**, upload the reference video, paste
+its exact `model_type` (and any model-specific keys in Advanced JSON), set
+resolution/length/steps, **Create job**, then play/download the result.
+
+### 2b. GPU on Colab (`WANGP_MODE=colab`) — no GPU of your own
+
+Google's official Colab API (Nov 2026) can provision runtimes and execute
+code headlessly (`CreateRuntime`, MCP `execute_code`, OAuth 2.0 — you enable
+`colaboratory.googleapis.com` in your own Google Cloud project), and the
+official Colab CLI (`colab new -s wangp --gpu T4` … `colab exec`) does the
+same from a terminal. Both need **your** Google credentials, which only you
+can supply. Either way, the thing that actually runs WanGP on the GPU is our
+bridge inside the runtime — this site speaks the same tiny protocol to it
+however the runtime was started:
+
+**Easiest path (no editing, no shell):**
+
+1. Colab GPU runtime → open `colab/WanGP_Colab.ipynb` → **Run all cells**.
+   The token is auto-generated unless you set your own in cell 4; re-running
+   cells safely replaces the old bridge/tunnel; the last cell verifies
+   locally *and* through the public tunnel, then prints one **READY box**
+   with exactly the two values to copy.
+2. In Antwan: **Setup → Credentials** → paste the bridge URL + token from
+   that box → **Save credentials** → **Test Colab bridge** (a passing test
+   shows your GPU name and flips the mode to `colab` for you — just Save).
+   Values are stored server-side (`data/credentials.json`, owner-only, never
+   echoed back) and applied without a restart.
+3. Keep the Colab session alive while generating. That's the whole setup.
+
+Env equivalent (same values, for headless/server deployments):
+
+```bash
+# In Colab: same notebook steps (or headless via the official Colab CLI:
+# `colab new --gpu ...` + `colab exec` — the bridge then listens on port 8001).
+# On this site's server:
+export WANGP_MODE=colab
+export WANGP_COLAB_URL=https://your-session.trycloudflare.com
+export WANGP_COLAB_TOKEN=the-token-from-the-notebook
+cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Saved panel values override env vars field-by-field; env vars remain the
+defaults when nothing is saved.
+
+Jobs then generate with real WanGP AI models on the Colab GPU; progress and
+downloads flow through the normal Jobs UI. **Limits to expect:** Colab
+sessions end (idle/max-duration rules) — a dead bridge shows as an
+"unreachable" job error, fix by restarting the notebook and updating
+`WANGP_COLAB_URL`; the tunnel URL changes each run; first jobs on a fresh
+runtime re-download model weights. Use it interactively within Colab's terms.
+Settings compatibility is verified against the real thing:
+`tests/test_wangp_dryrun.py` feeds our `build_settings()` output into a real
+WanGP checkout's `wgp.py --process … --dry-run` (skipped unless a checkout +
+torch are present). Generation itself still needs the GPU runtime — and a
+pre-Ampere GPU like T4 is a poor fit (FP16 fallback, likely OOM on bigger
+models); L4/A100/H100 tiers are the realistic choice.
+Job errors are meant to be diagnosable: `unreachable` = notebook/session
+down or stale URL, `HTTP 401` = token mismatch (`WANGP_COLAB_TOKEN` vs the
+notebook `TOKEN`), `WanGP was not found` = the clone/install cell didn't
+finish. (The public `/bridge/health` endpoint exists for exactly this —
+the website preflights it before submitting.)
+
+### 3. Docker / docker-compose
+
+```bash
+docker compose up --build        # demo mode on :8000
+# GPU host: set WANGP_MODE=cli, mount your WanGP checkout at /opt/WanGP,
+# and uncomment the deploy.gpu block in docker-compose.yml (see file comments).
+```
+
+---
+
+## 🎬 Single or Series — the simple Oris UI
+
+Oris's panel starts with one switch:
+
+- **🎬 Single video** — chat as before: *“Make a video of…”*, attach a clip for
+  recreate, *“Check latest job”*.
+- **🎞️ Series (multi-shot)** — a tiny builder: topic → number of shots (2–8) →
+  optional consistency style (“same character, same cinematic style”) → optional
+  reference attachment → **Generate series**. Oris plans the shots and queues
+  **one job per shot, in order**, on the normal serial queue. In Jobs they appear
+  grouped as **🎞️ Series — {topic}** with Shot 1…N players/downloads and a done count.
+  The main form's Mode/Model/Resolution/Length/Steps act as the series template
+  (Recreate series needs the attached reference video).
+
+Series also works purely by chat — *“Make a series of 4 videos about a robot
+learning to surf”* → Oris tool `generate_series`. API: `POST /api/oris/sessions/{id}/series`
+(multipart: `topic`, `shot_count`, `mode`, `model_type`, `style_prompt`, `resolution`,
+`video_length`, `num_inference_steps`, `seed`, `files[]`) → `{series_id, shots:[{shot,prompt,job_id}]}`,
+recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`/`shot_count`.
+
+## License — is Deepy open source?
+
+- **Official WanGP Deepy:** source is public in the WanGP repo, but under the
+  **WanGP Community License 2.0** (GitHub SPDX: `NOASSERTION`) — *not* MIT/Apache.
+  The license explicitly covers Deepy's agentic workflows. Plain-English terms:
+  free locally incl. inside a company; modify for own use; sell outputs you create
+  (credit WanGP when directly selling an output); **no selling/redistributing
+  WanGP itself, white-labeling, embedding in a paid product, or paid API/SaaS/hosted
+  access without a separate commercial license.** Model weights/third-party code
+  keep their own licenses. (Summary only — read upstream `LICENSE.txt`.)
+- **This repo (our site + Oris, `backend/app/oris.py`):** **MIT** — see
+  `LICENSE`. Our Oris code is ours (behaviour modelled on Deepy's docs, no upstream code copied); driving a real WanGP install (`WANGP_MODE=cli|api`)
+  means WanGP + the chosen models stay under their own licenses above.
+
+## Going further (not included, by design)
+
+- **Accounts/billing, object storage (S3), Redis queue, multi-GPU workers** —
+  swap `db.py`/`queue_worker.py` behind the same interfaces when you outgrow
+  one GPU box. Put the backend behind a TLS reverse proxy; never expose
+  open mode publicly (always set `WANGP_API_KEY`).
+- **Model list** — `/api/models` is a starting point; populate it from
+  `session.list_model_metadata(main_output="video", inputs="video")` (API mode)
+  or from your WanGP install's definitions.
+- **Trim/extract frames before upload** — add an ffmpeg preprocessing step in
+  the worker (extract start frame for i2v, cap length to the model's limit).
+- **MCP mode** — if you later want LLM agents to drive generation, start
+  WanGP with `--mcp --mcp-transport streamable-http` and call it from a
+  `pipeline.py` adapter instead of CLI/API.
+
+## Files
+
+```
+backend/app/{main,config,db,pipeline,queue_worker,oris,models_catalog}.py  API, config, SQLite, pipeline adapters, GPU queue, Oris model, model catalog  (+ antwan.py/agent.py/deepy.py shims)
+frontend/src/{main,App}.jsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Oris chat (Vite → dist/)
+tests/{test_api,test_oris,test_live_pipeline,test_colab_pipeline}.py  end-to-end tests (real live ffmpeg pipeline + real Colab bridge over HTTP)
+colab/                                             WanGP_Colab.ipynb + wangp_colab_bridge.py (runs inside a Colab GPU runtime)
+Dockerfile, docker-compose.yml, .env.example
+data/                                                    uploads/, outputs/, wangp.db (git-ignored)
+```
