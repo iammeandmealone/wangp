@@ -21,7 +21,7 @@ from fastapi import Body, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, credentials, db, oris
+from . import config, credentials, db, oris, presets
 
 # Website-entered credentials (data/credentials.json) override env defaults.
 credentials.apply_saved_credentials()
@@ -136,6 +136,11 @@ def health(x_instance_id: str | None = Header(default="default")):
         "agent": oris_info,  # backward-compat alias (pre-Oris clients)
         "deepy": oris_info,  # backward-compat alias (pre-rename clients/tests)
     }
+
+
+@app.get("/api/presets")
+def get_presets(mode: str | None = None):
+    return {"presets": presets.list_presets(mode)}
 
 
 @app.get("/api/models")
@@ -260,9 +265,10 @@ async def create_job(
 
 
 @app.get("/api/jobs")
-def list_jobs(limit: int = 100):
+def list_jobs(limit: int = 100, x_instance_id: str | None = Header(default=None)):
+    inst = "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-") or None
     # Only expose basenames for outputs/inputs in list view + a playable URL.
-    return {"jobs": [_public_job(j) for j in db.list_jobs(limit=max(1, min(limit, 500)))]}
+    return {"jobs": [_public_job(j) for j in db.list_jobs(limit=max(1, min(limit, 500)), instance_id=inst)]}
 
 
 @app.get("/api/jobs/{job_id}")

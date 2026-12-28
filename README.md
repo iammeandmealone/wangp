@@ -9,6 +9,8 @@ every generation runs real WanGP AI models — on a Colab GPU by default, or a l
 Upstream WanGP: <https://github.com/deepbeepmeep/WanGP> (Wan 2.1/2.2, LTX,
 Hunyuan, MiniMax H3, … video/image/audio models, runs locally from ~4 GB VRAM).
 
+**All-in-Colab quick start:** open [`colab/WanGP_Colab.ipynb`](https://colab.research.google.com/github/iammeandmealone/wangp/blob/arena/22a1aac7-wangp/colab/WanGP_Colab.ipynb) and run all cells — it starts the WanGP GPU bridge, Ollama (`llama3.1`) for Oris, builds and hosts the full Antwan web app (Cell 8), auto-saves credentials into `/api/credentials`, and prints **`ANTWAN_SITE_URL`**.
+
 ---
 
 ## ✅ Checked the official WanGP website (2026-12-28)

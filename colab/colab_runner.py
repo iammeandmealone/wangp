@@ -334,6 +334,7 @@ def ensure_ollama(model: str = OLLAMA_MODEL) -> bool:
     """Install Ollama if needed and pull the chat model. Mirrors notebook cell 6."""
     if shutil.which("ollama") is None:
         print("Installing Ollama…")
+        subprocess.run("apt-get update -qq && apt-get install -y -qq zstd", shell=True, capture_output=True)
         subprocess.run(f"curl -fsSL {OLLAMA_INSTALL_URL} | sh", shell=True, capture_output=True)
     if shutil.which("ollama") is None:
         print("Ollama did not install — Oris will use the built-in local planner (still fine).")

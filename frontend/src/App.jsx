@@ -155,6 +155,7 @@ export default function App() {
               onSend={core.sendToOris}
               onStop={core.stopOris}
               onUsePrompt={(text) => { setReuseJob({ prompt: text, _nonce: Date.now() }); setPage("create"); }}
+              jobs={core.jobs}
             />
           )}
           {page === "create" && (
@@ -162,6 +163,7 @@ export default function App() {
               health={core.health}
               credStatus={core.credStatus}
               models={core.models}
+              presets={core.presets}
               templates={core.templates}
               onGoSetup={() => setPage("setup")}
               onSubmit={handleCreateSubmit}
@@ -198,6 +200,16 @@ export default function App() {
               onSaveApiKey={core.updateApiKey}
               onSave={core.saveCredentials}
               onTestBridge={core.testBridge}
+              onSendTestJob={async () => {
+                const fd = new FormData();
+                fd.append("mode", "text_to_video");
+                fd.append("prompt", "A calm ocean wave at sunrise, slow cinematic shot");
+                fd.append("resolution", "640x360");
+                fd.append("video_length", "24");
+                fd.append("num_inference_steps", "8");
+                fd.append("seed", "42");
+                if (await core.submitJob(fd)) setPage("jobs");
+              }}
               saving={core.credSaving}
               testing={core.bridgeTesting}
               testResult={core.bridgeResult}
@@ -225,6 +237,7 @@ export default function App() {
               onSend={core.sendToOris}
               onStop={core.stopOris}
               onUsePrompt={(text) => { setReuseJob({ prompt: text, _nonce: Date.now() }); setPage("create"); }}
+              jobs={core.jobs}
               compact
             />
           </div>

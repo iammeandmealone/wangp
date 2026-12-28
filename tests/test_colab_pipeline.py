@@ -194,10 +194,11 @@ def test_colab_notebook_is_the_easy_path():
     nb = _json.loads(nb_path.read_text(encoding="utf-8"))
     cells = ["".join(c.get("source", [])) for c in nb["cells"]]
     whole = "\n".join(cells)
-    assert "READY" in cells[-1] and "Colab bridge URL" in cells[-1] and "Colab bridge token" in cells[-1]
+    assert any("READY" in c and "Colab bridge URL" in c and "Colab bridge token" in c for c in cells)
+    assert "ANTWAN_SITE_URL" in cells[-1]
     assert "secrets.token_urlsafe" in whole          # token auto-generated if unset
     assert "pkill -f wangp_colab_bridge.py" in whole  # re-running a cell replaces the bridge
     assert "pkill -f 'cloudflared tunnel'" in whole   # ...and the tunnel
-    assert "public (tunnel) health" in cells[-1]      # end-to-end check through the tunnel
+    assert "public (tunnel) health" in whole         # end-to-end check through the tunnel
     assert '"gpu": gpu' in cells[3]                   # embedded bridge matches the repo bridge
-    assert '"=" * 48' in cells[-1]                    # short copy-friendly READY box
+    assert '"=" * 48' in whole                       # short copy-friendly READY box

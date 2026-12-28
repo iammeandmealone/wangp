@@ -61,6 +61,8 @@ def test_oris_view_clean_chat():
     assert "Read-only" in oris and '"creator"' in oris
     assert "Stop" in oris and "Send" in oris
     assert "compact" in oris
+    assert "Attach latest" in oris
+    assert "Export" in oris
 
 
 def test_setup_view_ollama_and_status_badges():

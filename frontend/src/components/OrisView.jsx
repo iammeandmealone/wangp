@@ -1,16 +1,18 @@
 import React, { useState } from "react";
 import {
-  Alert, Button, Col, Empty, Input, Row, Segmented, Space, Typography,
+  Alert, Button, Col, Empty, Input, Row, Segmented, Space, Tag, Typography, Upload, message,
 } from "antd";
-import { DeleteOutlined, PlusOutlined, SendOutlined, StopOutlined } from "@ant-design/icons";
+import {
+  DeleteOutlined, DownloadOutlined, PaperClipOutlined, PlusOutlined, SendOutlined, StopOutlined,
+} from "@ant-design/icons";
 
 const { Text } = Typography;
 
 const STARTERS = [
+  "What Antwan presets do you have?",
   "Make a 5-second video of a cat walking on the moon",
   "Plan a 3-shot storyboard for a coffee brand ad",
   "Check my latest job status",
-  "What templates do you have?",
 ];
 
 export default function OrisView({
@@ -25,16 +27,53 @@ export default function OrisView({
   onSend,
   onStop,
   onUsePrompt,
+  jobs = [],
   compact = false,
 }) {
   const [input, setInput] = useState("");
   const [profile, setProfile] = useState("general");
+  const [files, setFiles] = useState([]);
 
   const handleSend = () => {
     const text = input.trim();
     if (!text) return;
-    onSend?.(text, profile);
+    onSend?.(text, profile, files);
     setInput("");
+    setFiles([]);
+  };
+
+  const handleExport = () => {
+    if (messages.length === 0) return;
+    const md = messages
+      .map((m) => `### ${m.role === "user" ? "You" : "Oris"}\n\n${m.content || ""}`)
+      .join("\n\n---\n\n");
+    const blob = new Blob([md], { type: "text/markdown" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `oris-chat-${sessionId || "transcript"}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleAttachLatest = async () => {
+    const latest = jobs.find((j) => j.status === "completed" && (j.outputs || []).length > 0);
+    if (!latest) {
+      message.info("No completed outputs yet");
+      return;
+    }
+    const f = latest.outputs[0];
+    const url = f.url || `/api/jobs/${latest.id}/files/${f.filename}`;
+    const name = f.filename || `output-${String(latest.id).slice(0, 8)}.mp4`;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      setFiles((prev) => [...prev, new File([blob], name, { type: blob.type || "video/mp4" })]);
+      message.success(`Attached ${name}`);
+    } catch (err) {
+      message.error(`Could not attach latest output: ${err.message}`);
+    }
   };
 
   return (
@@ -103,7 +142,20 @@ export default function OrisView({
           </div>
 
           <div className="wv-chat-composer">
-            <Space style={{ marginBottom: 8 }}>
+            {files.length > 0 && (
+              <Space wrap size="small" style={{ marginBottom: 8 }}>
+                {files.map((f, i) => (
+                  <Tag
+                    key={`${f.name}-${i}`}
+                    closable
+                    onClose={() => setFiles((prev) => prev.filter((_, idx) => idx !== i))}
+                  >
+                    {f.name}
+                  </Tag>
+                ))}
+              </Space>
+            )}
+            <Space wrap style={{ marginBottom: 8 }}>
               <Segmented
                 size="small"
                 value={profile}
@@ -114,13 +166,38 @@ export default function OrisView({
                   { label: "Creator", value: "creator" },
                 ]}
               />
+              {jobs.some((j) => j.status === "completed" && (j.outputs || []).length > 0) && (
+                <Button size="small" icon={<PaperClipOutlined />} onClick={handleAttachLatest}>
+                  Attach latest
+                </Button>
+              )}
+              {messages.length > 0 && (
+                <Button size="small" icon={<DownloadOutlined />} onClick={handleExport}>
+                  Export
+                </Button>
+              )}
             </Space>
             <Space.Compact style={{ width: "100%" }}>
+              <Upload
+                multiple
+                accept="video/*,image/*,audio/*"
+                showUploadList={false}
+                beforeUpload={(file) => {
+                  setFiles((prev) => [...prev, file]);
+                  return false;
+                }}
+              >
+                <Button size="large" icon={<PaperClipOutlined />} aria-label="Attach media" />
+              </Upload>
               <Input
                 size="large"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onPressEnter={handleSend}
+                onPaste={(e) => {
+                  const pasted = Array.from(e.clipboardData?.files || []);
+                  if (pasted.length > 0) setFiles((prev) => [...prev, ...pasted]);
+                }}
                 placeholder="Ask Oris to create a video or check a job…"
               />
               {sending ? (
