@@ -22,6 +22,8 @@ def test_app_shell_uses_core_and_five_tabs():
     assert "studio-sidebar" in app
     assert "studio-topbar" in app
     assert "studio-console-line" in app
+    assert "studio-copilot" in app
+    assert "New video" in app
     assert "mobile-tabbar" in app
     assert "Colab GPU · AI" in app
 
@@ -58,6 +60,7 @@ def test_oris_view_clean_chat():
     assert "messages.length === 0" in oris
     assert "Read-only" in oris and '"creator"' in oris
     assert "Stop" in oris and "Send" in oris
+    assert "compact" in oris
 
 
 def test_setup_view_ollama_and_status_badges():
