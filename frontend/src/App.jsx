@@ -1,9 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { App as AntApp, Badge } from "antd";
-import {
-  AppstoreOutlined, PlusOutlined, RobotOutlined,
-  SettingOutlined, UnorderedListOutlined,
-} from "@ant-design/icons";
+import { Bot, LayoutGrid, ListVideo, Plus, Settings } from "lucide-react";
 import { useAntwanCore } from "./store/useAntwanCore";
 import CreateView from "./components/CreateView";
 import JobsView from "./components/JobsView";
@@ -12,11 +9,11 @@ import OrisView from "./components/OrisView";
 import SetupView from "./components/SetupView";
 
 const NAV_ITEMS = [
-  { key: "oris", label: "Oris", icon: <RobotOutlined />, title: "Oris — Studio Agent" },
-  { key: "create", label: "Create", icon: <PlusOutlined />, title: "Create video" },
-  { key: "jobs", label: "Jobs", icon: <UnorderedListOutlined />, title: "Jobs queue" },
-  { key: "gallery", label: "Gallery", icon: <AppstoreOutlined />, title: "Gallery" },
-  { key: "setup", label: "Setup", icon: <SettingOutlined />, title: "Setup & GPU" },
+  { key: "oris", label: "Oris", icon: <Bot size={16} />, title: "Oris — Studio Agent" },
+  { key: "create", label: "Create", icon: <Plus size={16} />, title: "Create video" },
+  { key: "jobs", label: "Jobs", icon: <ListVideo size={16} />, title: "Jobs queue" },
+  { key: "gallery", label: "Gallery", icon: <LayoutGrid size={16} />, title: "Gallery" },
+  { key: "setup", label: "Setup", icon: <Settings size={16} />, title: "Setup & GPU" },
 ];
 
 export default function App() {
@@ -124,7 +121,7 @@ export default function App() {
                 className="studio-copilot-toggle"
                 onClick={() => setPage("create")}
               >
-                <PlusOutlined />
+                <Plus size={14} />
                 <span>New video</span>
               </button>
             )}
@@ -134,7 +131,7 @@ export default function App() {
                 className={`studio-copilot-toggle ${copilotOpen ? "active" : ""}`}
                 onClick={() => setCopilotOpen((v) => !v)}
               >
-                <RobotOutlined />
+                <Bot size={14} />
                 <span>Oris</span>
               </button>
             )}
@@ -221,7 +218,7 @@ export default function App() {
       {page !== "oris" && copilotOpen && (
         <aside className="studio-copilot" aria-label="Oris copilot">
           <div className="studio-copilot-head">
-            <span><RobotOutlined /> Oris</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Bot size={15} /> Oris</span>
             <button type="button" className="studio-copilot-close" onClick={() => setCopilotOpen(false)}>×</button>
           </div>
           <div className="studio-copilot-body">
