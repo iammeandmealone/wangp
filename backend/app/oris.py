@@ -71,7 +71,7 @@ CREATE INDEX IF NOT EXISTS idx_oris_messages_session ON oris_messages(session_id
 CREATE INDEX IF NOT EXISTS idx_oris_sessions_updated ON oris_sessions(updated_at);
 """
 
-TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_series", "check_job", "list_jobs", "list_models", "model_info", "validate_settings", "inspect_media", "regenerate_job", "list_templates", "list_presets", "set_default_template", "clear_default_template", "cancel_job", "delete_job"}
+TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_series", "check_job", "wait_for_job", "list_jobs", "list_models", "model_info", "validate_settings", "inspect_media", "regenerate_job", "list_templates", "list_presets", "set_default_template", "clear_default_template", "cancel_job", "delete_job"}
 MODES = {"text_to_video", "image_to_video", "video_recreate"}  # video-only
 
 TOOL_DEFS = [
@@ -105,6 +105,8 @@ TOOL_DEFS = [
      "params": []},
     {"name": "list_presets", "description": "List Antwan Studio's custom video model presets (optional mode filter).",
      "params": ["mode"]},
+    {"name": "wait_for_job", "description": "Poll a job until it finishes (completed/failed/cancelled) or timeout_s (default 30, max 60) so you can chain the next step.",
+     "params": ["job_id", "timeout_s"]},
     {"name": "set_default_template", "description": "Remember a template as this chat's default (like Deepy's configured template); explicit requests still win.",
      "params": ["template"]},
     {"name": "clear_default_template", "description": "Forget this chat's default template.",
@@ -127,7 +129,7 @@ AGENT_PROFILES = {
                         "If the user wants something generated, finish by saying so and what to ask instead.\n"},
     "creator": {"description": "Generation-focused subagent: create jobs, validate first.",
                 "tools": {"plan_shots", "build_settings", "validate_settings", "generate_video",
-                          "generate_series", "list_models", "model_info", "list_templates", "list_presets",
+                          "generate_series", "list_models", "model_info", "list_templates", "list_presets", "wait_for_job",
                           "cancel_job", "delete_job"},
                 "prompt": "You are in creator mode: focus on generating. Validate with validate_settings when unsure, "
                           "then queue, and report the job id from the result.\n"},
@@ -947,6 +949,31 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                     db.delete_job(job["id"])
                     results.append({"tool": tool, "status": "done", "job_id": job["id"],
                                     "summary": f"Deleted job {job['id'][:8]}… and its files."})
+            elif tool == "wait_for_job":
+                import time as _time
+                jid = (params.get("job_id") or "").strip()
+                if not jid or jid == "latest":
+                    recent = db.list_jobs(1)
+                    if not recent:
+                        return {"ok": False, "error": "no jobs found"}
+                    jid = recent[0]["id"]
+                timeout_s = max(1, min(int(params.get("timeout_s") or 30), 60))
+                deadline = _time.monotonic() + timeout_s
+                job = db.get_job(jid)
+                if not job:
+                    return {"ok": False, "error": f"job {jid} not found"}
+                while job["status"] not in ("completed", "failed", "cancelled") and _time.monotonic() < deadline:
+                    _time.sleep(0.5)
+                    job = db.get_job(jid) or job
+                return {
+                    "ok": job["status"] == "completed",
+                    "job_id": job["id"],
+                    "status": job["status"],
+                    "outputs": job.get("outputs") or [],
+                    "summary": f"Job {job['id'][:8]} finished with status={job['status']} ({len(job.get('outputs') or [])} outputs)"
+                    if job["status"] in ("completed", "failed", "cancelled")
+                    else f"Job {job['id'][:8]} still {job['status']} after {timeout_s}s",
+                }
             elif tool == "list_presets":
                 from . import presets as _presets
                 mode = (params.get("mode") or "").strip() or None
