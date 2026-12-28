@@ -293,7 +293,9 @@ however the runtime was started:
 ```bash
 # 1) In Colab (GPU runtime): open colab/WanGP_Colab.ipynb from this repo and
 #    run the cells: clone WanGP in /content/WanGP, set TOKEN, start the
-#    tunnel (prints a https://…trycloudflare.com URL), run the bridge cell.
+#    tunnel (prints a https://…trycloudflare.com URL), run the bridge cell
+#    (background) and the verify cell — its health output must show
+#    "wan_found": true.
 #    Or headlessly with the Colab CLI: provision a GPU session and exec/run
 #    the same steps — the bridge then listens on the runtime's port 8001.
 
@@ -310,6 +312,11 @@ sessions end (idle/max-duration rules) — a dead bridge shows as an
 "unreachable" job error, fix by restarting the notebook and updating
 `WANGP_COLAB_URL`; the tunnel URL changes each run; first jobs on a fresh
 runtime re-download model weights. Use it interactively within Colab's terms.
+Job errors are meant to be diagnosable: `unreachable` = notebook/session
+down or stale URL, `HTTP 401` = token mismatch (`WANGP_COLAB_TOKEN` vs the
+notebook `TOKEN`), `WanGP was not found` = the clone/install cell didn't
+finish. (The public `/bridge/health` endpoint exists for exactly this —
+the website preflights it before submitting.)
 
 ### 3. Docker / docker-compose
 

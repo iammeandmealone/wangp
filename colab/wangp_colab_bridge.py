@@ -166,9 +166,12 @@ def create_app(wan_root: str | None = None, data_dir: str | None = None,
     # ------------------------------------------------------------------ routes
     @app.get("/bridge/health")
     def health(request: Request):
-        check_auth(request)
+        # Public on purpose: the website preflights with this to distinguish
+        # "bridge down" vs "bridge up but WanGP missing" vs "token wrong"
+        # (job endpoints still require the token). No secrets exposed.
         return {"ok": True, "wan_found": (wan_root / "wgp.py").exists(),
-                "wan_root": str(wan_root), "jobs": len(jobs), "queue_depth": work_q.qsize()}
+                "wan_root": str(wan_root), "auth_required": bool(token),
+                "jobs": len(jobs), "queue_depth": work_q.qsize()}
 
     @app.post("/bridge/jobs", status_code=201)
     async def submit(request: Request, settings: str = Form(...),

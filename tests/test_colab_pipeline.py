@@ -77,8 +77,9 @@ def _free_port() -> int:
 class _RunningBridge:
     """The real bridge as a subprocess on a local port (like in Colab)."""
 
-    def __init__(self, tmp_path: Path, token: str = "sekrit"):
-        self.wan_root = _write_stub_wan(tmp_path)
+    def __init__(self, tmp_path: Path, token: str = "sekrit", with_wan: bool = True):
+        self.wan_root = _write_stub_wan(tmp_path) if with_wan else tmp_path / "WanGP-missing"
+        self.wan_root.mkdir(parents=True, exist_ok=True)
         self.port = _free_port()
         self.url = f"http://127.0.0.1:{self.port}"
         self.token = token
@@ -153,6 +154,22 @@ def test_colab_pipeline_needs_url_and_reachable_bridge(monkeypatch, tmp_path):
         assert "unreachable" in str(e)
 
 
+def test_colab_pipeline_reports_missing_wan_on_bridge(monkeypatch, tmp_path):
+    bridge = _RunningBridge(tmp_path, with_wan=False)
+    try:
+        monkeypatch.setattr(config, "WANGP_COLAB_URL", bridge.url)
+        monkeypatch.setattr(config, "WANGP_COLAB_TOKEN", bridge.token)
+        monkeypatch.setattr(config, "WANGP_COLAB_POLL_SECONDS", 0.2)
+        try:
+            ColabPipeline().run(_job("text_to_video"), [], tmp_path / "out",
+                                lambda p, s: None, lambda: False)
+            raise AssertionError("expected PipelineError for missing WanGP on bridge")
+        except PipelineError as e:
+            assert "WanGP was not found" in str(e)
+    finally:
+        bridge.stop()
+
+
 def test_colab_bridge_auth_and_health(tmp_path):
     import wangp_colab_bridge as bridge
 
@@ -161,5 +178,6 @@ def test_colab_bridge_auth_and_health(tmp_path):
                                           data_dir=str(tmp_path / "bridge_data2"), token="tok"))
     r = client.post("/bridge/jobs", data={"settings": "{}"}, files=[])
     assert r.status_code == 401, r.text  # no token -> rejected
-    health = client.get("/bridge/health", headers={"X-Bridge-Token": "tok"}).json()
-    assert health["ok"] is True and health["wan_found"] is True
+    # health is public diagnostics (reachable? WanGP present? auth needed?)
+    health = client.get("/bridge/health").json()
+    assert health["ok"] is True and health["wan_found"] is True and health["auth_required"] is True

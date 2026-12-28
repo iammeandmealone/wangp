@@ -561,6 +561,13 @@ class ColabPipeline:
                 "colab/wangp_colab_bridge.py inside a Colab GPU runtime "
                 "(see README 'GPU on Colab') and set WANGP_COLAB_URL to its public URL"
             )
+        progress_cb(2, "Checking Colab bridge…")
+        bridge_health = self._json("GET", "/bridge/health", timeout=15)
+        if bridge_health.get("wan_found") is False:
+            raise PipelineError(
+                f"Colab bridge is reachable but WanGP was not found on the Colab runtime "
+                f"(wan_root={bridge_health.get('wan_root')}) — run the notebook clone/install "
+                "cell, or restart the bridge with --wan-root /path/to/WanGP")
         # Settings carry basenames only: input files travel with the request
         # and the bridge rewrites them to its local paths.
         settings = build_settings(job, [Path(Path(p).name) for p in input_paths])
