@@ -180,7 +180,7 @@ no arbitrary Python, no arbitrary file paths):
 `list_models` · `model_info` (catalog; live WanGP schema/defaults/availability in
 api mode) · `plan_shots` · `build_settings` (preview official settings) ·
 `generate_video` (text/image-to-video, **recreate** with attached video) ·
-`generate_image` · `generate_series` · `check_job` · `list_jobs` ·
+`generate_series` · `check_job` · `list_jobs` ·
 `list_templates` · `set_default_template` / `clear_default_template` (remember a default template per chat).
 Spoken model names steer generation (“use VACE…”, “with LTX…”, “which models can
 recreate?”) via the shared catalog in `models_catalog.py`.
@@ -201,7 +201,7 @@ template per chat** (“always use VACE Edit for recreates” → `set_default_t
 “forget my default template” clears it) — explicit model/template requests
 still win, exactly like Deepy's configured templates. Default templates map mode→model
 (`text_to_video→ltx2_25_22B_distilled` (8 steps), `image_to_video→i2v_2_2`,
-`video_recreate→bernini`, `text_to_image→krea2_turbo`); the manual form's
+`video_recreate→bernini`) — video only, no image-generation mode; the manual form's
 model/resolution/length/steps/seed act as agent defaults, like templates.
 Recreate without an attached video returns `needs_input` instead of guessing.
 

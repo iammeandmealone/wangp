@@ -5,7 +5,7 @@ import {
   Row, Segmented, Select, Space, Steps, Tag, Tabs, Typography, Upload,
 } from "antd";
 import {
-  CloudUploadOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, FileImageOutlined, FolderOpenOutlined, PaperClipOutlined, PictureOutlined,
+  CloudUploadOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, FolderOpenOutlined, PaperClipOutlined, PictureOutlined,
   AppstoreOutlined, ExperimentOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, RobotOutlined, SendOutlined,
   SearchOutlined, SettingOutlined, SyncOutlined, UnorderedListOutlined, UserOutlined, VideoCameraOutlined, EyeOutlined, QuestionCircleOutlined,
 } from "@ant-design/icons";
@@ -18,13 +18,11 @@ const MODE_OPTIONS = [
   { value: "text_to_video", label: "Text→Video", icon: <VideoCameraOutlined /> },
   { value: "image_to_video", label: "Image→Video", icon: <PictureOutlined /> },
   { value: "video_recreate", label: "Recreate", icon: <ReloadOutlined /> },
-  { value: "text_to_image", label: "Text→Image", icon: <FileImageOutlined /> },
 ];
 const MODE_HELP = {
   text_to_video: "Type a prompt — the model imagines the video from your words.",
   image_to_video: "Upload a start image, then describe how it should move.",
   video_recreate: "Upload a video to copy its motion and camera, then describe the change.",
-  text_to_image: "Type a prompt — you get one still image back.",
 };
 const STATUS_COLORS = {
   queued: "default", running: "processing", succeeded: "success",
@@ -248,8 +246,7 @@ export default function App() {
     } catch (e) { return { ok: false, msg: `Invalid JSON: ${e.message}` }; }
   })();
 
-  const submitLabel = mode === "text_to_image" ? "Create image"
-    : mode === "video_recreate" ? "Recreate video"
+  const submitLabel = mode === "video_recreate" ? "Recreate video"
     : mode === "image_to_video" ? "Animate image"
     : "Create video";
 
@@ -981,16 +978,13 @@ export default function App() {
                   <Text type="secondary" style={{ display: "block", marginTop: 6 }}>{MODE_HELP[mode]}</Text>
                 </Form.Item>
                 <Form.Item label={
-                  mode === "text_to_image" ? "Image prompt — describe the picture"
-                    : mode === "video_recreate" ? "Prompt — describe the change (motion/camera come from the reference video)"
+                  mode === "video_recreate" ? "Prompt — describe the change (motion/camera come from the reference video)"
                     : mode === "image_to_video" ? "Prompt — describe the motion"
                     : "Prompt — describe the video"
                 }>
                   <Input.TextArea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
                     onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") e.currentTarget.form?.requestSubmit(); }}
-                    placeholder={mode === "text_to_image"
-                      ? "e.g. a lighthouse at sunset, cinematic photo…"
-                      : mode === "image_to_video"
+                    placeholder={mode === "image_to_video"
                         ? "e.g. She turns and smiles at the camera, slow push-in, hair blowing in the wind…"
                         : mode === "video_recreate"
                           ? "e.g. Same motion and camera, but a rainy neon Tokyo street at night, cinematic…"
@@ -1025,10 +1019,6 @@ export default function App() {
                   <Form.Item label="Reference image (optional)">
                     {mediaSlot(startImage, setStartImage, "Upload reference image", "image/*")}
                   </Form.Item>
-                )}
-                {mode === "text_to_image" && (
-                  <Alert type="info" showIcon style={{ marginBottom: 16 }}
-                    message="Prompt only — text-to-image needs no upload." />
                 )}
 
                 <div className="form-section-title">Settings</div>

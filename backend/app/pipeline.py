@@ -442,7 +442,6 @@ class ApiPipeline:
 # --------------------------------------------------------------------------- #
 # Live pipeline: REAL cpu video processing with ffmpeg (no GPU).
 # - text_to_video : procedurally renders an animated mp4 from the prompt
-# - text_to_image : renders a real PNG from the prompt
 # - image_to_video: animates a still image (zoompan + fades) into mp4
 # - video_recreate: really transforms the reference video with ffmpeg filters
 #   chosen from prompt keywords into a NEW mp4 (audio kept when present)
@@ -666,27 +665,12 @@ class LivePipeline:
                 progress_cb(min(90, 8 + int(i / frames * 80)), f"Rendering frame {i + 1}/{frames}…")
         self._run_ffmpeg(cmd, progress_cb, is_cancelled, stdin_writer=writer, frames_total=frames)
 
-    def _text_to_image(self, job, dest):
-        w, h = _even_size(job.get("resolution", "832x480"), cap=1024)
-        seed_value = self._seed_colors(job.get("prompt", ""), int(job.get("seed") if job.get("seed") is not None else -1))
-        img = self._render_frame(job.get("prompt", ""), seed_value, 1.2, w, h)
-        img.save(dest)
-
     # -- main ------------------------------------------------------------------
     def run(self, job, input_paths, output_dir: Path, progress_cb, is_cancelled):
         output_dir.mkdir(parents=True, exist_ok=True)
         mode = job.get("mode", "text_to_video")
         stamp = job["id"][:8]
         progress_cb(4, "Live pipeline: starting ffmpeg…")
-
-        if mode == "text_to_image":
-            dest = output_dir / f"generated_live_{stamp}.png"
-            progress_cb(30, "Rendering image (live)…")
-            if is_cancelled():
-                raise Cancelled()
-            self._text_to_image(job, dest)
-            progress_cb(100, "Done (live pipeline)")
-            return [dest]
 
         if mode == "image_to_video":
             images = [p for p in input_paths if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}]

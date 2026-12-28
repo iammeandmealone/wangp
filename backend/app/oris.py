@@ -71,8 +71,8 @@ CREATE INDEX IF NOT EXISTS idx_oris_messages_session ON oris_messages(session_id
 CREATE INDEX IF NOT EXISTS idx_oris_sessions_updated ON oris_sessions(updated_at);
 """
 
-TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_image", "generate_series", "check_job", "list_jobs", "list_models", "model_info", "validate_settings", "inspect_media", "regenerate_job", "list_templates", "set_default_template", "clear_default_template", "cancel_job", "delete_job"}
-MODES = {"text_to_video", "image_to_video", "video_recreate", "text_to_image"}
+TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_series", "check_job", "list_jobs", "list_models", "model_info", "validate_settings", "inspect_media", "regenerate_job", "list_templates", "set_default_template", "clear_default_template", "cancel_job", "delete_job"}
+MODES = {"text_to_video", "image_to_video", "video_recreate"}  # video-only
 
 TOOL_DEFS = [
     {"name": "plan_shots", "description": "Break a request into a shot list (no generation).",
@@ -81,8 +81,6 @@ TOOL_DEFS = [
      "params": ["mode", "model_type", "template", "prompt", "negative_prompt", "resolution", "video_length", "num_inference_steps", "seed", "settings"]},
     {"name": "generate_video", "description": "Queue a video job (text/image-to-video or video recreate) through the WanGP pipeline.",
      "params": ["mode", "model_type", "template", "prompt", "negative_prompt", "resolution", "video_length", "num_inference_steps", "seed", "settings"]},
-    {"name": "generate_image", "description": "Queue an image job through the WanGP pipeline.",
-     "params": ["model_type", "template", "prompt", "negative_prompt", "resolution", "seed", "settings"]},
     {"name": "generate_series", "description": "Plan a multi-shot series and queue one job per shot (same pipeline queue, in order).",
      "params": ["topic", "shot_count", "mode", "model_type", "style_prompt", "resolution", "video_length", "num_inference_steps", "seed"]},
     {"name": "check_job", "description": "Report status/outputs of a job (job_id or 'latest').",
@@ -114,7 +112,7 @@ TOOL_DEFS = [
 # Tool permissions + agent profiles (OpenCode-style composition): an agent is
 # a named bundle of a system-prompt addendum and a tool allow-list drawn from
 # the one registry above. Read-only bundles can never reach mutating tools.
-MUTATING_TOOLS = {"generate_video", "generate_image", "generate_series", "regenerate_job",
+MUTATING_TOOLS = {"generate_video", "generate_series", "regenerate_job",
                   "set_default_template", "clear_default_template", "cancel_job", "delete_job"}
 READONLY_TOOLS = TOOL_NAMES - MUTATING_TOOLS
 
@@ -127,7 +125,7 @@ AGENT_PROFILES = {
                         "If the user wants something generated, finish by saying so and what to ask instead.\n"},
     "creator": {"description": "Generation-focused subagent: create jobs, validate first.",
                 "tools": {"plan_shots", "build_settings", "validate_settings", "generate_video",
-                          "generate_image", "generate_series", "list_models", "model_info", "list_templates",
+                          "generate_series", "list_models", "model_info", "list_templates",
                           "cancel_job", "delete_job"},
                 "prompt": "You are in creator mode: focus on generating. Validate with validate_settings when unsure, "
                           "then queue, and report the job id from the result.\n"},
@@ -151,7 +149,6 @@ TEMPLATES = {
     "text_to_video": {"model_type": "ltx2_25_22B_distilled", "num_inference_steps": 8},
     "image_to_video": {"model_type": "i2v_2_2", "num_inference_steps": 30},
     "video_recreate": {"model_type": "bernini", "num_inference_steps": 30},
-    "text_to_image": {"model_type": "krea2_turbo", "num_inference_steps": 8},
 }
 
 
@@ -367,7 +364,6 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
     if _has(msg, "validate", "preflight", "check settings", "will this work", "is this valid"):
         v_mode = ("video_recreate" if _has(msg, "recreate", "edit", "restyle")
                   else "image_to_video" if _has(msg, "animate", "image")
-                  else "text_to_image" if _has(msg, "image", "picture")
                   else "text_to_video")
         return {"reply": "Running a preflight check on those settings (nothing will generate):",
                 "steps": [{"tool": "validate_settings", "params": {
@@ -408,7 +404,6 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
     if asks_about_models and not re.search(r"\b(make|create|generate)\b", msg):  # \b: "recreate" must not count as "create"
         mode_guess = ("video_recreate" if _has(msg, "recreate", "edit", "restyle", "remake")
                       else "image_to_video" if _has(msg, "animate", "image")
-                      else "text_to_image" if _has(msg, "image", "picture")
                       else "text_to_video")
         return {"reply": "Here are the WanGP models I can work with for that:",
                 "steps": [{"tool": "list_models", "params": {"mode": mode_guess}}]}
@@ -422,16 +417,6 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
     if not wants_gen and not wants_plan:
         # Plain description -> treat as a video request anyway (Deepy is action-first).
         wants_gen = True
-
-    if _has(msg, "image", "picture", "photo", "logo", "poster") and not has_image and not _has(msg, "video", "animate"):
-        if wants_gen:
-            steps.append({"tool": "generate_image", "params": {
-                "model_type": context.get("model_type") or detect_model_alias(message) or TEMPLATES["text_to_image"]["model_type"],
-                "prompt": prompt, "resolution": gen["resolution"], "seed": gen["seed"],
-                "num_inference_steps": TEMPLATES["text_to_image"]["num_inference_steps"]}})
-            return {"reply": "I'll generate that image for you.", "steps": steps}
-        return {"reply": "Here's a plan — say 'make it' and I'll generate the first asset.",
-                "steps": steps}
 
     mode, model = "text_to_video", context.get("model_type") or TEMPLATES["text_to_video"]["model_type"]
     if _has(msg, "recreate", "restyle", "remake", "edit this", "transform") or (has_video and _has(msg, "same", "keep")):
@@ -502,7 +487,7 @@ def _llm_plan(message, attachments, history, context) -> dict | None:
         "You are Oris, our own video-creation agent (built with official Deepy as reference) working on WanGP models. Reply with ONLY JSON: "
         '{"reply": str, "steps": [{"tool": ..., "params": {...}}]}. '
         "Tools (name(params): purpose):\n" + tool_schema_text("general") + " "
-        "Modes: text_to_video, image_to_video, video_recreate, text_to_image. "
+        "Modes (video only): text_to_video, image_to_video, video_recreate. "
         f"Attachments in this message (extensions): {kinds or 'none'}. "
         "video_recreate requires an attached video; image_to_video requires an attached image. "
         "When unsure which model fits, use list_models first; use model_info to inspect a model_type. "
@@ -510,7 +495,7 @@ def _llm_plan(message, attachments, history, context) -> dict | None:
         "regenerate_job for a new take, and list_templates/set_default_template for template questions and this chat's remembered default. You may set params.template to one of: "
         + ", ".join(t["name"] for t in NAMED_TEMPLATES) + ". "
         "Model ids available: bernini, vace_14B, minimax_h3_control_pruned, t2v_2_2, i2v_2_2, "
-        "ltx2_25_22B_distilled, krea2_turbo. Keep steps valid; never invent job ids."
+        "ltx2_25_22B_distilled. Keep steps valid; never invent job ids."
     )
     convo = [{"role": "system", "content": system}]
     for h in (history or [])[-6:]:
@@ -615,10 +600,7 @@ def generate_series_jobs(session_id: str, params: dict, attachments: list[Path])
         job_params = {**params, "prompt": shot["prompt"],
                       "_series_id": series_id, "_series_title": topic,
                       "_shot_index": shot["shot"] - 1, "_shot_count": len(shots)}
-        if mode == "text_to_image":
-            job = _queue_job(session_id, mode, job_params, [])
-        else:
-            job = _queue_job(session_id, mode, job_params, attachments)
+        job = _queue_job(session_id, mode, job_params, attachments)
         out_shots.append({**shot, "job_id": job["id"]})
     return {"status": "queued", "series_id": series_id, "preflight": preflight,
             "summary": f"Queued series of {len(out_shots)} shot(s) for: {topic} — watch them in Jobs, in order.",
@@ -767,7 +749,7 @@ def _preflight(mode: str, params: dict, attachments: list[Path]) -> dict:
         warnings.append(f"'{model_type}' is not in the verified catalog (free-text ids are allowed; exact id comes from your WanGP install).")
     elif entry.get("mode") and mode in MODES and entry["mode"] != mode and mode != "text_to_video":
         warnings.append(f"Catalog mode for {model_type} is '{entry['mode']}', but request mode is '{mode}' — inputs may not match this model.")
-    if mode in {"text_to_video", "text_to_image"} and not str(params.get("prompt") or "").strip():
+    if mode == "text_to_video" and not str(params.get("prompt") or "").strip():
         errors.append("A prompt is required for text generation.")
     res = str(params.get("resolution") or "")
     m = re.match(r"(\d+)x(\d+)$", res)
@@ -874,16 +856,6 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                 warn = f" ⚠️ {'; '.join(preflight['warnings'])}" if preflight["warnings"] else ""
                 results.append({"tool": tool, "status": "queued", "job_id": job["id"], "preflight": preflight,
                                 "summary": f"Queued job {job['id'][:8]}… · {mode} · {job['model_type'] or 'default model'} · template '{params.get('template', '')}' · '{job['prompt'][:60]}' — watch it in Jobs.{warn}"})
-            elif tool == "generate_image":
-                params = _effective_params({**params, "mode": "text_to_image"}, context or {})
-                preflight = _preflight("text_to_image", params, attachments)
-                if not preflight["ok"]:
-                    results.append({"tool": tool, "status": "needs_input", "preflight": preflight,
-                                    "summary": " ".join(preflight["errors"])})
-                    continue
-                job = _queue_job(session_id, "text_to_image", params, [])
-                results.append({"tool": tool, "status": "queued", "job_id": job["id"], "preflight": preflight,
-                                "summary": f"Queued image job {job['id'][:8]}… · {job['model_type']} — watch it in Jobs."})
             elif tool == "generate_series":
                 params = _effective_params(params, context or {})
                 res = generate_series_jobs(session_id, params, attachments)
@@ -1176,7 +1148,7 @@ def run_agent_loop(session_id: str, message: str, attachments: list[Path], histo
         '{"thought": "...", "final": "your answer to the user"} to finish. '
         "After each tool call you will see its real result; use it to decide the next step. "
         f"Attachments in this message (extensions): {kinds or 'none'}. "
-        "Modes: text_to_video, image_to_video, video_recreate, text_to_image. "
+        "Modes (video only): text_to_video, image_to_video, video_recreate. "
         "video_recreate requires an attached video; image_to_video requires an attached image. "
         "Never invent job ids or model ids - discover them with list_jobs/list_models/check_job first "
         "when unsure, and reuse ids that appear in tool results. "

@@ -66,7 +66,7 @@ def test_tools_and_health():
         body = client.get("/api/oris/tools").json()
         names = {t["name"] for t in body["tools"]}
         assert names == {"plan_shots", "build_settings", "generate_video",
-                         "generate_image", "generate_series", "check_job", "list_jobs",
+                         "generate_series", "check_job", "list_jobs",
                          "list_models", "model_info", "validate_settings",
                          "inspect_media", "regenerate_job", "list_templates",
                          "set_default_template", "clear_default_template",
@@ -329,7 +329,7 @@ def test_antwan_lists_templates_and_remembers_default_template():
         out = send(client, sid, "What templates do you have?")
         step = [s for s in out["steps"] if s["tool"] == "list_templates"][0]
         assert step["status"] == "done" and "VACE Edit" in step["summary"], step
-        assert {t["name"] for t in step["templates"]} >= {"Video Generator", "VACE Edit", "Image Generator"}
+        assert {t["name"] for t in step["templates"]} >= {"Video Generator", "VACE Edit"}
         assert step["default_template"] == ""  # nothing remembered yet in this chat
 
         # remember a default template for this chat (configured template)
@@ -398,7 +398,7 @@ def test_agent_local_planner_modes():
     # unknown / empty-ish -> still a safe text_to_video plan, valid tools only
     plan = local_plan("hello there friend", [])
     assert all(s["tool"] in {"plan_shots", "build_settings", "generate_video",
-                             "generate_image", "generate_series", "check_job", "list_jobs",
+                             "generate_series", "check_job", "list_jobs",
                              "list_models", "model_info", "validate_settings",
                              "inspect_media", "regenerate_job", "list_templates",
                              "set_default_template", "clear_default_template"}

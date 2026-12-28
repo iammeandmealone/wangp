@@ -114,7 +114,7 @@ def test_models_endpoint_lists_verified_official_ids():
 def test_templates_endpoint_lists_named_templates():
     with TestClient(app) as client:
         names = {t["name"] for t in client.get("/api/oris/templates").json()["templates"]}
-        assert {"Video Generator", "VACE Edit", "Image-to-Video", "Image Generator"} <= names
+        assert {"Video Generator", "VACE Edit", "Image-to-Video"} <= names
         # former-name alias serves the same catalog
         assert client.get("/api/antwan/templates").json()["templates"]
         tpl = next(t for t in client.get("/api/oris/templates").json()["templates"]

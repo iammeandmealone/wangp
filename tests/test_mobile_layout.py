@@ -23,12 +23,12 @@ def test_mobile_tabbar_and_panel_anchors():
     # Prompting-first Create form: mode-aware media slots, no generic dragger
     assert "Start image — first frame" in app and "End image — last frame" in app
     assert "Reference video — motion/camera guide" in app
-    assert "Image prompt — describe the picture" in app
+    assert "Prompt — describe the video" in app  # video-only: no image prompt variant
     assert "Drop reference file(s)" not in app
     # Intuitive mode picker + pre-submit guidance
     assert "MODE_HELP" in app and "what are we making?" in app
     assert "missingMediaHint" in app
-    assert "Animate image" in app and "Recreate video" in app and "Create image" in app
+    assert "Animate image" in app and "Recreate video" in app and "Text→Image" not in app
     # Jobs: download-all zip + live timing/queue position
     assert "download-all" in app and "Download all (.zip)" in app
     assert "formatElapsed" in app and "in queue" in app

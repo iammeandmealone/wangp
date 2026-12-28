@@ -58,7 +58,7 @@ def _check_key(x_api_key: str | None) -> None:
 
 
 # --- shared job-form handling (create job + WanGP dry-run validate) -------- #
-JOB_MODES = {"text_to_video", "image_to_video", "video_recreate", "text_to_image"}
+JOB_MODES = {"text_to_video", "image_to_video", "video_recreate"}  # video-only product
 _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
 _VIDEO_SUFFIXES = (".mp4", ".mov", ".webm", ".mkv", ".avi")
 
