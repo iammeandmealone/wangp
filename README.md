@@ -204,16 +204,20 @@ Recreate without an attached video returns `needs_input` instead of guessing.
 `/api/agent/*` and `/api/deepy/*` remain as aliases of every `/api/oris/*` route,
 and `app.agent`/`app.deepy` remain import shims of `app.oris`.
 
-**Give Oris a brain (optional):** any OpenAI-compatible endpoint works —
-OpenAI, Ollama, LM Studio, a local Qwen server, …
+**Give Oris a brain (optional):** consolidated to **one model** — Oris
+standardises on **`gpt-4o-mini`** over any OpenAI-compatible chat API
+(`POST {ORIS_LLM_BASE_URL}/chat/completions`). Set a key and that one model
+is used everywhere (planner, `/api/health`, `/api/oris/tools`); the older
+`AGENT_LLM_*`/`DEEPY_LLM_*` env names were dropped in this consolidation.
 
 ```bash
-export ORIS_LLM_MODEL=gpt-4o-mini   # AGENT_LLM_*/DEEPY_LLM_* still accepted; or llama3.1/qwen2.5 for Ollama
-export ORIS_LLM_BASE_URL=https://api.openai.com/v1   # Ollama: http://localhost:11434/v1
-export ORIS_LLM_API_KEY=sk-...             # or OPENAI_API_KEY; not needed for local Ollama
+export ORIS_LLM_API_KEY=sk-...   # or OPENAI_API_KEY — that's all it takes: model defaults to gpt-4o-mini
+# overrides only for self-hosted OpenAI-compatible endpoints (Ollama/LM Studio):
+# export ORIS_LLM_MODEL=llama3.1
+# export ORIS_LLM_BASE_URL=http://localhost:11434/v1
 ```
 
-No model configured → the local rule planner runs (understands *make/animate/
+No key (and no explicit `ORIS_LLM_MODEL`) → the built-in local rule planner runs, no API call at all (understands *make/animate/
 recreate/plan/check…*, “5 seconds”, “vertical”, shot counts). Any LLM/network/
 parse failure falls back to it automatically. `/api/health` reports `oris.planner` (`agent`/`deepy` keys are aliases).
 Not yet (deliberate v1 scope): Python sandbox, web search, scheduler, memory,

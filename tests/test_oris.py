@@ -60,6 +60,52 @@ def test_tools_and_health():
         assert h["agent"] == h["oris"] and h["deepy"] == h["oris"]  # compat aliases
 
 
+def test_oris_llm_consolidated_to_one_default_model():
+    """One LLM model (gpt-4o-mini), one env set: a key alone selects it,
+    legacy AGENT_/DEEPY_ env names are ignored, no key -> local planner."""
+    import importlib
+    import app.config as cfg
+    from app import oris
+
+    keys = ["ORIS_LLM_MODEL", "ORIS_LLM_API_KEY", "ORIS_LLM_BASE_URL", "OPENAI_API_KEY",
+            "AGENT_LLM_MODEL", "AGENT_LLM_API_KEY", "DEEPY_LLM_MODEL", "DEEPY_LLM_API_KEY"]
+    saved = {k: os.environ.get(k) for k in keys}
+
+    def restore():
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        importlib.reload(cfg)
+
+    try:
+        for k in keys:
+            os.environ.pop(k, None)
+        os.environ["AGENT_LLM_MODEL"] = "legacy-ignored"
+        os.environ["DEEPY_LLM_API_KEY"] = "legacy"
+        importlib.reload(cfg)
+        assert cfg.ORIS_LLM_MODEL == "" and not oris.llm_configured()["configured"]
+        assert not hasattr(cfg, "DEEPY_LLM_MODEL")  # consolidated away
+
+        os.environ.pop("AGENT_LLM_MODEL")
+        os.environ.pop("DEEPY_LLM_API_KEY")
+        os.environ["ORIS_LLM_API_KEY"] = "test-key"
+        importlib.reload(cfg)
+        assert cfg.ORIS_LLM_MODEL == cfg.ORIS_LLM_MODEL_DEFAULT == "gpt-4o-mini"
+        conf = oris.llm_configured()
+        assert conf["configured"] is True and conf["model"] == "gpt-4o-mini"
+
+        # explicit override remains for self-hosted OpenAI-compatible endpoints
+        os.environ["ORIS_LLM_MODEL"] = "llama3.1"
+        os.environ["ORIS_LLM_BASE_URL"] = "http://localhost:11434/v1"
+        os.environ.pop("ORIS_LLM_API_KEY")
+        importlib.reload(cfg)
+        assert cfg.ORIS_LLM_MODEL == "llama3.1" and cfg.ORIS_LLM_BASE_URL.endswith("11434/v1")
+    finally:
+        restore()
+
+
 def test_agent_makes_a_video_job():
     with TestClient(app) as client:
         sid = new_session(client)

@@ -460,7 +460,7 @@ export default function App() {
           <Col span={24}>
             <Card title={<Space><RobotOutlined /> Oris — our own agent</Space>}
               extra={<Tag color={agent.planner?.startsWith?.("llm") ? "blue" : "default"}>
-                planner: {agent.planner?.startsWith?.("llm") ? `LLM (${agent.model})` : "local rules (set ORIS_LLM_MODEL for an LLM brain)"}
+                planner: {agent.planner?.startsWith?.("llm") ? `LLM (${agent.model})` : "local rules (set ORIS_LLM_API_KEY → LLM: gpt-4o-mini)"}
               </Tag>}>
               <Paragraph type="secondary">
                 Tell <strong>Oris</strong> what you want in plain words. Oris is our own agent, built in this
