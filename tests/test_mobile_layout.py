@@ -376,3 +376,11 @@ def test_command_palette_keyboard_navigation():
     assert "paletteIndex" in app and "paletteActive" in app
     assert '"ArrowDown"' in app and '"ArrowUp"' in app
     assert "navigate · Enter run" in app
+
+
+def test_palette_actions_and_keywords():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "Refresh jobs list" in app
+    assert "Validate current form in WanGP" in app
+    assert "Open Colab notebook" in app
+    assert "c.keywords" in app and "end to end e2e" in app

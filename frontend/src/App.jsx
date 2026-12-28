@@ -929,6 +929,10 @@ export default function App() {
     { label: "Go to Gallery", hint: "tab 3", run: () => setPage("gallery") },
     { label: "Go to Oris chat", hint: "tab 4", run: () => setPage("agent") },
     { label: "Go to Setup", hint: "tab 5", run: () => setPage("setup") },
+    { label: "Refresh jobs list", hint: "Jobs", keywords: "reload update sync", run: () => loadJobs() },
+    { label: "Validate current form in WanGP", hint: "Create", keywords: "dry run preflight check settings", run: () => { setPage("create"); validateWithWangp(); } },
+    { label: "Send tiny test job via Colab", hint: "Setup", keywords: "end to end e2e smoke test pipeline", run: () => { setPage("setup"); sendTestJob(); } },
+    { label: "Open Colab notebook", hint: "external", keywords: "gpu wangp run all cells", run: () => window.open("https://colab.research.google.com/github/iammeandmealone/wangp/blob/arena/22a1aac7-wangp/colab/WanGP_Colab.ipynb", "_blank") },
     { label: "Attach latest output to chat", hint: "Oris", run: () => { setPage("agent"); attachLatestOutputToChat(); } },
     { label: "Export Oris chat (.md)", hint: "Oris", run: () => { if (agentMessages.length) exportTranscript(); } },
     { label: "Test Colab bridge", hint: "Setup", run: () => { setPage("setup"); testColab(); } },
@@ -936,7 +940,10 @@ export default function App() {
     { label: "Clear Create draft", hint: "Create", run: () => clearCreateDraft() },
     { label: "Keyboard shortcuts help", hint: "?", run: () => setShortcutsOpen(true) },
   ];
-  const paletteShown = paletteCommands.filter((c) => c.label.toLowerCase().includes(paletteQuery.trim().toLowerCase()));
+  const paletteShown = paletteCommands.filter((c) => {
+    const q = paletteQuery.trim().toLowerCase();
+    return !q || `${c.label} ${c.hint} ${c.keywords || ""}`.toLowerCase().includes(q);
+  });
   const paletteActive = Math.min(paletteIndex, Math.max(0, paletteShown.length - 1));
   const runPalette = (cmd) => { setPaletteOpen(false); setPaletteQuery(""); setPaletteIndex(0); cmd.run(); };
 
