@@ -1038,7 +1038,7 @@ export default function App() {
                   </ol>
                   <Space wrap size="small">
                     <Button type="primary" size="small" onClick={() => setPage("setup")}>Go to Setup</Button>
-                    <Button size="small" href="https://colab.research.google.com/github/iammeandmealone/wangp/blob/main/colab/WanGP_Colab.ipynb" target="_blank" rel="noreferrer">Open Colab notebook</Button>
+                    <Button size="small" href="https://colab.research.google.com/github/iammeandmealone/wangp/blob/arena/22a1aac7-wangp/colab/WanGP_Colab.ipynb" target="_blank" rel="noreferrer">Open Colab notebook</Button>
                   </Space>
                 </div>
               ) : null}
@@ -1701,8 +1701,14 @@ export default function App() {
               title="Credentials"
               extra={credStatus ? (
                 <Space wrap>
-                  <Tag color={credStatus.colab_token_set ? "blue" : "default"}>colab token {credStatus.colab_token_set ? "saved" : "not set"}</Tag>
-                  <Tag color={credStatus.llm_key_set ? "blue" : "default"}>llm key {credStatus.llm_key_set ? "saved" : "not set"}</Tag>
+                  <Tag color={credStatus.colab_url_set && credStatus.colab_token_set ? "green" : "default"}>
+                    {credStatus.mode === "colab"
+                      ? (credStatus.colab_url_set && credStatus.colab_token_set ? "GPU connected" : "GPU not connected")
+                      : `mode: ${credStatus.mode}`}
+                  </Tag>
+                  <Tag color={credStatus.llm_model ? "blue" : "default"}>
+                    {credStatus.llm_model ? `Oris: ${credStatus.llm_model}` : "Oris AI optional"}
+                  </Tag>
                 </Space>
               ) : <Tag>checking…</Tag>}
               
