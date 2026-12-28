@@ -92,10 +92,11 @@ export function useAntwanCore(message) {
   useEffect(() => {
     const id = setInterval(() => {
       loadHealth();
+      loadCredentials();
       loadJobs();
     }, 5000);
     return () => clearInterval(id);
-  }, [loadHealth, loadJobs]);
+  }, [loadCredentials, loadHealth, loadJobs]);
 
   useEffect(() => {
     if (!sessionId) { setMessages([]); return; }
