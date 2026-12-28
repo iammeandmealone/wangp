@@ -286,3 +286,9 @@ def test_shortcut_help_and_tab_keys():
     assert '"1": "create"' in app
     assert '"5": "setup"' in app
     assert "isContentEditable" in app
+
+
+def test_job_drawer_outputs_can_be_reused_in_create():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "setJobDetail(null); useGalleryItemInCreate(j, name)" in app
+    assert '"Use as guide"' in app

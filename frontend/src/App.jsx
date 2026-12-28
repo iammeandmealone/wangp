@@ -1757,6 +1757,10 @@ export default function App() {
               <Space>
                 <Button size="small" href={u} target="_blank">Open</Button>
                 <Button size="small" icon={<DownloadOutlined />} href={u} download>Download</Button>
+                <Button size="small" loading={usingGalleryItem}
+                  onClick={() => { const j = detailJob; setJobDetail(null); useGalleryItemInCreate(j, name); }}>
+                  {/\.(mp4|webm|mov)$/i.test(name) ? "Use as guide" : "Use in Create"}
+                </Button>
               </Space>
             </div>);
           }) : <Text type="secondary">No outputs yet.</Text>}
