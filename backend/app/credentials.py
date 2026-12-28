@@ -208,6 +208,7 @@ def test_colab_bridge() -> dict:
             data = json.loads(resp.read().decode("utf-8", "replace"))
         return {"ok": True, "reachable": True, "wan_found": data.get("wan_found"),
                 "wan_root": data.get("wan_root"), "auth_required": data.get("auth_required"),
+                "gpu": data.get("gpu"), "cuda": data.get("cuda"),
                 "jobs": data.get("jobs"), "error": None}
     except urllib.error.HTTPError as e:
         return {"ok": False, "reachable": True, "wan_found": None,

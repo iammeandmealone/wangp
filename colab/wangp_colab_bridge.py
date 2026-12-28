@@ -168,9 +168,19 @@ def create_app(wan_root: str | None = None, data_dir: str | None = None,
     def health(request: Request):
         # Public on purpose: the website preflights with this to distinguish
         # "bridge down" vs "bridge up but WanGP missing" vs "token wrong"
-        # (job endpoints still require the token). No secrets exposed.
+        # (job endpoints still require the token). No secrets exposed; the
+        # GPU name/cuda flag just help the owner confirm a good runtime.
+        gpu, cuda = None, False
+        try:
+            import torch
+            cuda = bool(torch.cuda.is_available())
+            if cuda:
+                gpu = torch.cuda.get_device_name(0)
+        except Exception:
+            pass
         return {"ok": True, "wan_found": (wan_root / "wgp.py").exists(),
                 "wan_root": str(wan_root), "auth_required": bool(token),
+                "gpu": gpu, "cuda": cuda,
                 "jobs": len(jobs), "queue_depth": work_q.qsize()}
 
     @app.post("/bridge/jobs", status_code=201)

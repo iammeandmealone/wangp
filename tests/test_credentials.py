@@ -97,6 +97,31 @@ def test_credentials_fallback_model_field():
         assert "llm_fallback_model" not in r2.json()["saved"]
 
 
+def test_colab_bridge_test_reports_gpu(monkeypatch):
+    """test-colab passes the bridge's GPU diagnostics through to the panel."""
+    import json as _json
+    from app import credentials as creds
+
+    config.WANGP_COLAB_URL = "https://bridge.example.com"
+    payload = {"wan_found": True, "wan_root": "/content/WanGP", "auth_required": True,
+               "gpu": "NVIDIA L4", "cuda": True, "jobs": 2}
+
+    class _Resp:
+        def read(self):
+            return _json.dumps(payload).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(creds.urllib.request, "urlopen", lambda req, timeout=15: _Resp())
+    out = creds.test_colab_bridge()
+    assert out["ok"] is True and out["wan_found"] is True
+    assert out["gpu"] == "NVIDIA L4" and out["cuda"] is True and out["jobs"] == 2
+
+
 def test_credentials_validation_and_colab_test_without_url():
     with TestClient(app) as client:
         assert client.post("/api/credentials", json={"mode": "nope"}).status_code == 422

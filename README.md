@@ -302,27 +302,34 @@ can supply. Either way, the thing that actually runs WanGP on the GPU is our
 bridge inside the runtime — this site speaks the same tiny protocol to it
 however the runtime was started:
 
-```bash
-# 1) In Colab (GPU runtime): open colab/WanGP_Colab.ipynb from this repo and
-#    run the cells: clone WanGP in /content/WanGP, set TOKEN, start the
-#    tunnel (prints a https://…trycloudflare.com URL), run the bridge cell
-#    (background) and the verify cell — its health output must show
-#    "wan_found": true.
-#    Or headlessly with the Colab CLI: provision a GPU session and exec/run
-#    the same steps — the bridge then listens on the runtime's port 8001.
+**Easiest path (no editing, no shell):**
 
-# 2) Point this site at the bridge (its public tunnel URL + your token):
+1. Colab GPU runtime → open `colab/WanGP_Colab.ipynb` → **Run all cells**.
+   The token is auto-generated unless you set your own in cell 4; re-running
+   cells safely replaces the old bridge/tunnel; the last cell verifies
+   locally *and* through the public tunnel, then prints one **READY box**
+   with exactly the two values to copy.
+2. In Antwan: **Setup → Credentials** → paste the bridge URL + token from
+   that box → **Save credentials** → **Test Colab bridge** (a passing test
+   shows your GPU name and flips the mode to `colab` for you — just Save).
+   Values are stored server-side (`data/credentials.json`, owner-only, never
+   echoed back) and applied without a restart.
+3. Keep the Colab session alive while generating. That's the whole setup.
+
+Env equivalent (same values, for headless/server deployments):
+
+```bash
+# In Colab: same notebook steps (or headless via the official Colab CLI:
+# `colab new --gpu ...` + `colab exec` — the bridge then listens on port 8001).
+# On this site's server:
 export WANGP_MODE=colab
 export WANGP_COLAB_URL=https://your-session.trycloudflare.com
 export WANGP_COLAB_TOKEN=the-token-from-the-notebook
 cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-No shell handy? Use the website's **Credentials** panel instead: paste the
-tunnel URL + TOKEN there, set mode to `colab`, Save, then **Test Colab
-bridge** — the values are stored server-side (`data/credentials.json`,
-owner-only, never echoed back) and applied without a restart. Env vars above
-still work as defaults; saved panel values override them field-by-field.
+Saved panel values override env vars field-by-field; env vars remain the
+defaults when nothing is saved.
 
 Jobs then generate with real WanGP AI models on the Colab GPU; progress and
 downloads flow through the normal Jobs UI. **Limits to expect:** Colab

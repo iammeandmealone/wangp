@@ -207,7 +207,12 @@ export default function App() {
     setCredTesting(true);
     setCredTest(null);
     try {
-      setCredTest(await apiJson("/api/credentials/test-colab", { method: "POST", headers: authHeaders() }));
+      const res = await apiJson("/api/credentials/test-colab", { method: "POST", headers: authHeaders() });
+      setCredTest(res);
+      if (res.ok && res.wan_found) {
+        setCredMode("colab");
+        message.success("Colab bridge ready — mode set to colab, now click Save credentials.");
+      }
     } catch (e) { setCredTest({ ok: false, error: e.message }); }
     finally { setCredTesting(false); }
   }
@@ -551,7 +556,10 @@ export default function App() {
                 The space for the credentials only you can supply. They are saved <strong>only on this server</strong>{" "}
                 (<Text code>data/credentials.json</Text>, owner-only; secrets are never sent back to the browser) and
                 applied immediately — no restart. Anyone who can use this site could spend them, so if you share the
-                site set <Text code>WANGP_API_KEY</Text> on the server. Env vars still work as defaults; saved values override them.
+                site set <Text code>WANGP_API_KEY</Text> on the server. Env vars still work as defaults; saved values override them.{" "}
+                <strong>Easy Colab connect:</strong> run the Colab notebook to the end → copy the URL + token from its
+                final READY box → paste here with mode <Text code>colab</Text> → Save → Test (a passing test sets the
+                mode for you; you just Save).
               </Paragraph>
               <Form layout="vertical">
                 <Form.Item label="Pipeline mode" tooltip="live = CPU here now · cli/api = downloaded WanGP on a GPU machine · colab = your Colab GPU via the bridge below">
@@ -614,7 +622,7 @@ export default function App() {
                   message={credTest.ok
                     ? (credTest.wan_found ? "Colab bridge reachable and WanGP found on the runtime — ready to generate." : "Bridge reachable, but WanGP was NOT found on the Colab runtime — finish the notebook clone/install cell, then re-test.")
                     : "Colab bridge test failed."}
-                  description={credTest.error || `wan_root=${credTest.wan_root || "—"} · auth_required=${credTest.auth_required} · jobs=${credTest.jobs ?? "—"}`}
+                  description={credTest.error || `gpu=${credTest.gpu || "unknown"}${credTest.cuda ? " (CUDA)" : ""} · wan_root=${credTest.wan_root || "—"} · auth_required=${credTest.auth_required} · jobs=${credTest.jobs ?? "—"}`}
                 />
               )}
               <Text type="secondary" style={{ display: "block", marginTop: 10 }}>

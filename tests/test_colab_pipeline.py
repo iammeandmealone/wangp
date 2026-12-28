@@ -181,3 +181,22 @@ def test_colab_bridge_auth_and_health(tmp_path):
     # health is public diagnostics (reachable? WanGP present? auth needed?)
     health = client.get("/bridge/health").json()
     assert health["ok"] is True and health["wan_found"] is True and health["auth_required"] is True
+    # GPU diagnostics for the website's Test button (None off-GPU is fine)
+    assert "gpu" in health and "cuda" in health
+
+
+def test_colab_notebook_is_the_easy_path():
+    """The notebook ends in one READY box (URL+token to paste), generates its
+    token if unset, replaces bridge/tunnel on re-run, and verifies the public
+    tunnel — the whole flow should need no editing or guessing."""
+    import json as _json
+    nb_path = Path(__file__).resolve().parents[1] / "colab" / "WanGP_Colab.ipynb"
+    nb = _json.loads(nb_path.read_text(encoding="utf-8"))
+    cells = ["".join(c.get("source", [])) for c in nb["cells"]]
+    whole = "\n".join(cells)
+    assert "READY" in cells[-1] and "Colab bridge URL" in cells[-1] and "Colab bridge token" in cells[-1]
+    assert "secrets.token_urlsafe" in whole          # token auto-generated if unset
+    assert "pkill -f wangp_colab_bridge.py" in whole  # re-running a cell replaces the bridge
+    assert "pkill -f 'cloudflared tunnel'" in whole   # ...and the tunnel
+    assert "public (tunnel) health" in cells[-1]      # end-to-end check through the tunnel
+    assert '"gpu": gpu' in cells[3]                   # embedded bridge matches the repo bridge
