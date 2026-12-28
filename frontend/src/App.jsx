@@ -403,6 +403,24 @@ export default function App() {
   useEffect(() => { loadMessages(sessionId); }, [sessionId, loadMessages]);
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [agentMessages]);
 
+  // Paste media straight into the right Create slot (image -> start/reference, video -> reference guide)
+  useEffect(() => {
+    const onPaste = (e) => {
+      if (page !== "create") return;
+      const files = [...(e.clipboardData?.files || [])];
+      if (!files.length) return;
+      const imgs = files.filter((f) => f.type.startsWith("image/"));
+      const vids = files.filter((f) => f.type.startsWith("video/"));
+      const placed = [];
+      if (imgs.length && mode === "video_recreate") { setRefImages((p) => [...p, ...imgs]); placed.push(`${imgs.length} reference image(s)`); }
+      else if (imgs.length) { setStartImage(imgs[0]); placed.push("start image"); }
+      if (vids.length && mode === "video_recreate") { setRefVideo(vids[0]); placed.push("reference video"); }
+      if (placed.length) { e.preventDefault(); message.success(`Pasted into Create: ${placed.join(" + ")}`); }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [page, mode]);
+
   async function newSession() {
     try {
       const s = await apiJson("/api/oris/sessions", {
@@ -713,6 +731,7 @@ export default function App() {
                     : "Prompt — describe the video"
                 }>
                   <Input.TextArea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
+                    onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") e.currentTarget.form?.requestSubmit(); }}
                     placeholder={mode === "text_to_image"
                       ? "e.g. a lighthouse at sunset, cinematic photo…"
                       : mode === "image_to_video"
@@ -805,7 +824,7 @@ export default function App() {
 
                 {formError && <Alert type="error" message={formError} showIcon style={{ marginBottom: 12 }} />}
                 <div className="form-actions">
-                  <Button className="submit-btn" type="primary" htmlType="submit" size="large" loading={submitting} icon={<SendOutlined />}>
+                  <Button className="submit-btn" type="primary" htmlType="submit" size="large" loading={submitting} icon={<SendOutlined />} title="Ctrl/Cmd + Enter">
                     {submitLabel}
                   </Button>
                   <Button className="validate-btn" icon={<ExperimentOutlined />} loading={wangpValidating} onClick={validateWithWangp}>

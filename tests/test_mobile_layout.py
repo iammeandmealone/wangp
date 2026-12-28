@@ -154,3 +154,9 @@ def test_setup_hints_match_state():
     assert "Paste the bridge URL above" in app and "colab_runner.py" in app
     assert "credStatus?.colab_token_set && (" in app
     assert "credStatus?.llm_key_set && (" in app
+
+
+def test_create_paste_attach_and_cmd_enter():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "Pasted into Create" in app and 'addEventListener("paste"' in app
+    assert "requestSubmit" in app and "Ctrl/Cmd + Enter" in app
