@@ -227,7 +227,7 @@ def test_create_warns_when_colab_url_missing():
     assert "01 · Choose what to make" in app
     assert "02 · Describe your video" in app
     assert "03 · Add media" in app
-    assert "04 · Size &amp; quality" in app
+    assert "Advanced — " in app
     assert ".quickstart-box" in css
     assert "position: sticky;" in css
 

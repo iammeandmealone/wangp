@@ -1099,48 +1099,77 @@ export default function App() {
                   </Form.Item>
                 )}
 
-                <div className="form-section-title">04 · Size &amp; quality</div>
-                <Collapse style={{ marginBottom: 12 }} items={[{
-                  key: "defaults",
-                  label: `Pipeline defaults — ${resolution} · ${((Number(videoLength) || 0) / 24).toFixed(1)}s · ${steps} steps${modelType ? ` · ${modelType}` : " · auto model"}`,
-                  children: (
-                <Row gutter={12}>
-                  <Col xs={24} md={12}>
-                    <Form.Item label="Model type (WanGP id)" tooltip="Official ids from WanGP docs/MODELS.md — type freely or pick.">
-                      <AutoComplete value={modelType} onChange={setModelType} allowClear
-                        placeholder="bernini / vace_14B / t2v_2_2 …"
-                        options={models.filter((m) => m.model_type).map((m) => ({ value: m.model_type, label: `${m.model_type} — ${m.name}` }))} />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={24} md={12}>
-                    <Form.Item label="Resolution" tooltip="832x480 is the balanced default. 720x1280 is vertical (Reels/Shorts). Bigger = slower + more GPU memory.">
-                      <Select value={resolution} onChange={setResolution} options={[
-                        "832x480", "1280x720", "720x1280", "1024x1024", "640x360",
-                      ].map((v) => ({ value: v, label: v }))} />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={12} md={8}>
-                    <Form.Item label="Video length (frames)" tooltip="How many frames. ~24fps; WanGP models use their own timing (81 ≈ 5 seconds is typical)."
-                      extra={"≈ " + ((Number(videoLength) || 0) / 24).toFixed(1) + "s at 24fps"}><InputNumber min={1} max={2000} value={videoLength} onChange={setVideoLength} style={{ width: "100%" }} /></Form.Item>
-                  </Col>
-                  <Col xs={12} md={8}>
-                    <Form.Item label="Inference steps" tooltip="More steps = slower but finer detail. Distilled models: 8. Standard models: 30."><InputNumber min={1} max={200} value={steps} onChange={setSteps} style={{ width: "100%" }} /></Form.Item>
-                  </Col>
-                  <Col xs={24} md={8}>
-                    <Form.Item label="Seed (-1 = random)" tooltip="Same seed = same result. The button picks a fresh reproducible seed.">
-                      <Space.Compact style={{ width: "100%" }}>
-                        <InputNumber value={seed} onChange={setSeed} style={{ width: "100%" }} />
-                        <Button onClick={() => setSeed(Math.floor(Math.random() * 1000000000))} icon={<ReloadOutlined />} title="Random seed" aria-label="Random seed" />
-                      </Space.Compact>
-                    </Form.Item>
-                  </Col>
-                </Row>
-                  ),
-                }]} />
-
-                <Collapse items={[{
-                  key: "adv", label: "Advanced settings (model-specific JSON) & API key",
+                <Collapse style={{ marginBottom: 16 }} items={[{
+                  key: "adv",
+                  label: `Advanced — ${resolution === "720x1280" ? "Vertical" : resolution === "1024x1024" ? "Square" : resolution === "1280x720" ? "HD" : "Landscape"} · ≈ ${((Number(videoLength) || 0) / 24).toFixed(0)}s · ${steps <= 10 ? "Fast" : steps <= 22 ? "Balanced" : "Best"}`,
                   children: (<>
+                    <Space direction="vertical" size="middle" style={{ width: "100%", marginBottom: 16 }}>
+                      <div>
+                        <Text strong style={{ display: "block", marginBottom: 6, fontSize: 13 }}>Shape</Text>
+                        <Segmented block value={["832x480", "1280x720", "720x1280", "1024x1024"].includes(resolution) ? resolution : undefined}
+                          onChange={setResolution}
+                          options={[
+                            { label: "Landscape", value: "832x480" },
+                            { label: "HD 720p", value: "1280x720" },
+                            { label: "Vertical", value: "720x1280" },
+                            { label: "Square", value: "1024x1024" },
+                          ]} />
+                      </div>
+                      <div>
+                        <Text strong style={{ display: "block", marginBottom: 6, fontSize: 13 }}>Length</Text>
+                        <Segmented block value={videoLength <= 81 ? 73 : videoLength <= 150 ? 121 : 193}
+                          onChange={(v) => setVideoLength(v)}
+                          options={[
+                            { label: "Short (~3s)", value: 73 },
+                            { label: "Standard (~5s)", value: 121 },
+                            { label: "Long (~8s)", value: 193 },
+                          ]} />
+                      </div>
+                      <div>
+                        <Text strong style={{ display: "block", marginBottom: 6, fontSize: 13 }}>Quality</Text>
+                        <Segmented block value={steps <= 10 ? 8 : steps <= 22 ? 20 : 30}
+                          onChange={(v) => setSteps(v)}
+                          options={[
+                            { label: "Fast", value: 8 },
+                            { label: "Balanced", value: 20 },
+                            { label: "Best", value: 30 },
+                          ]} />
+                      </div>
+                    </Space>
+                    <Row gutter={12}>
+                      <Col xs={24} md={12}>
+                        <Form.Item label="Model type (WanGP id)" tooltip="Official ids from WanGP docs/MODELS.md — type freely or pick.">
+                          <AutoComplete value={modelType} onChange={setModelType} allowClear
+                            placeholder="bernini / vace_14B / t2v_2_2 …"
+                            options={models.filter((m) => m.model_type).map((m) => ({ value: m.model_type, label: `${m.model_type} — ${m.name}` }))} />
+                        </Form.Item>
+                      </Col>
+                      <Col xs={24} md={12}>
+                        <Form.Item label="Exact resolution">
+                          <Select value={resolution} onChange={setResolution} options={[
+                            "832x480", "1280x720", "720x1280", "1024x1024", "640x360",
+                          ].map((v) => ({ value: v, label: v }))} />
+                        </Form.Item>
+                      </Col>
+                      <Col xs={12} md={8}>
+                        <Form.Item label="Frames" extra={"≈ " + ((Number(videoLength) || 0) / 24).toFixed(1) + "s at 24fps"}>
+                          <InputNumber min={1} max={2000} value={videoLength} onChange={setVideoLength} style={{ width: "100%" }} />
+                        </Form.Item>
+                      </Col>
+                      <Col xs={12} md={8}>
+                        <Form.Item label="Steps">
+                          <InputNumber min={1} max={200} value={steps} onChange={setSteps} style={{ width: "100%" }} />
+                        </Form.Item>
+                      </Col>
+                      <Col xs={24} md={8}>
+                        <Form.Item label="Seed (-1 = random)">
+                          <Space.Compact style={{ width: "100%" }}>
+                            <InputNumber value={seed} onChange={setSeed} style={{ width: "100%" }} />
+                            <Button onClick={() => setSeed(Math.floor(Math.random() * 1000000000))} icon={<ReloadOutlined />} title="Random seed" aria-label="Random seed" />
+                          </Space.Compact>
+                        </Form.Item>
+                      </Col>
+                    </Row>
                     <Input.TextArea rows={4} value={settingsText} onChange={(e) => setSettingsText(e.target.value)}
                       placeholder='Official keys (docs/SETTINGS.md), e.g. {"video_prompt_type":"V","denoising_strength":0.8} — these override the fields above.' />
                     {settingsJsonState && (settingsJsonState.ok
