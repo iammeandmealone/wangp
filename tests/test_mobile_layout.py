@@ -17,10 +17,12 @@ def test_modular_frontend_structure():
 def test_app_shell_uses_core_and_five_tabs():
     app = _read("frontend/src/App.jsx")
     assert "useAntwanCore" in app
-    for tab in ("Create", "Jobs", "Gallery", "Oris", "Setup"):
+    for tab in ("Oris", "Create", "Jobs", "Gallery", "Setup"):
         assert tab in app
+    assert "studio-sidebar" in app
+    assert "studio-topbar" in app
+    assert "studio-console-line" in app
     assert "mobile-tabbar" in app
-    assert "console-strip" in app
     assert "Colab GPU · AI" in app
 
 
