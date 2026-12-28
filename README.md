@@ -273,6 +273,10 @@ the mode, dedicated slots exist for the i2v start/end images and the recreate
 reference video/images (assembled into `files[]` in the order WanGP expects),
 required media is checked *before* submit with a friendly message, and the
 submit button says what it will do ("Animate image", "Recreate video", …).
+Jobs can be filtered by status and searched by prompt/model, and any job's
+settings can be loaded back into Create with **Reuse settings** (mode, prompt,
+model, resolution, length, steps, seed, advanced JSON — re-attach media if
+the mode needs it).
 
 Live mode really renders/transforms video with ffmpeg: prompt→animated mp4,
 still image→zoompan mp4, reference video→keyword-graded mp4 (neon night, B&W,

@@ -29,6 +29,9 @@ def test_mobile_tabbar_and_panel_anchors():
     # Jobs: download-all zip + live timing/queue position
     assert "download-all" in app and "Download all (.zip)" in app
     assert "formatElapsed" in app and "in queue" in app
+    # Jobs: status filter + search + reuse settings into Create
+    assert "Reuse settings" in app and "reuseJob" in app
+    assert "jobFilter" in app and "Search jobs…" in app
 
     # Design system: consistent cards/header/form sections (see index.css)
     assert "section-card" in app and "status-pill" in app and "brand-mark" in app

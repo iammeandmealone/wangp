@@ -7,7 +7,7 @@ import {
 import {
   CloudUploadOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, FileImageOutlined, FolderOpenOutlined, PaperClipOutlined, PictureOutlined,
   AppstoreOutlined, ExperimentOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, RobotOutlined, SendOutlined,
-  SettingOutlined, SyncOutlined, UnorderedListOutlined, UserOutlined, VideoCameraOutlined,
+  SearchOutlined, SettingOutlined, SyncOutlined, UnorderedListOutlined, UserOutlined, VideoCameraOutlined,
 } from "@ant-design/icons";
 import { Bubble, Conversations, Prompts, Sender, ThoughtChain, Welcome } from "@ant-design/x";
 
@@ -69,6 +69,8 @@ export default function App() {
   const [mobileTab, setMobileTab] = useState("create");
   const [apiKey, setApiKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [jobFilter, setJobFilter] = useState("all");
+  const [jobSearch, setJobSearch] = useState("");
   const [formError, setFormError] = useState("");
 
   // create-job form state (also used as Agent "template" defaults)
@@ -348,6 +350,22 @@ export default function App() {
     } catch (e) { message.error(e.message); }
   }
 
+  // Load a past job's settings back into the Create form (regenerate / remix).
+  // Files can't be re-attached by the browser — re-attach media if the mode needs it.
+  function reuseJob(job) {
+    setMode(job.mode); setPrompt(job.prompt || ""); setNegativePrompt(job.negative_prompt || "");
+    setModelType(job.model_type || ""); setTemplateName("");
+    if (job.resolution) setResolution(job.resolution);
+    if (job.video_length) setVideoLength(job.video_length);
+    if (job.num_inference_steps) setSteps(job.num_inference_steps);
+    if (job.seed !== undefined && job.seed !== null) setSeed(job.seed);
+    setSettingsText(job.settings && Object.keys(job.settings).length ? JSON.stringify(job.settings, null, 2) : "");
+    setFormError(""); setWangpResult(null);
+    setMobileTab("create");
+    document.getElementById("create-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    message.success("Settings loaded into Create — attach media again if this mode needs it.");
+  }
+
   // ---------------- Agent ----------------
   const loadSessions = useCallback(async (selectFirst = false) => {
     try {
@@ -499,6 +517,13 @@ export default function App() {
     }
   }
   const singleJobs = jobs.filter((j) => !j.series_id);
+  const matchesJobFilter = (j) => {
+    if (jobFilter !== "all" && j.status !== jobFilter) return false;
+    const q = jobSearch.trim().toLowerCase();
+    return !q || [j.prompt, j.model_type, j.mode, j.status].some((v) => String(v || "").toLowerCase().includes(q));
+  };
+  const displaySingleJobs = singleJobs.filter(matchesJobFilter);
+  const displaySeriesGroups = seriesGroups.map((shots) => shots.filter(matchesJobFilter)).filter((shots) => shots.length > 0);
 
   const formatElapsed = (createdAt) => {
     const s = Math.max(0, Math.floor((Date.now() - new Date(createdAt).getTime()) / 1000));
@@ -866,12 +891,25 @@ export default function App() {
           <Col id="jobs-panel" className="anchor-section" xs={24} lg={14}>
             <Card className="section-card" title={<Space>Jobs<Tag>{jobs.length}</Tag>{runningCount > 0 && <Tag color="processing">{runningCount} running</Tag>}</Space>}
               extra={<Button size="small" icon={<ReloadOutlined />} onClick={loadJobs}>Refresh</Button>}>
-              <Text className="card-sub" style={{ marginBottom: 0 }}>One job runs at a time — progress updates automatically.</Text>
+              <Text className="card-sub">One job runs at a time — progress updates automatically.</Text>
+              <Space wrap className="jobs-toolbar">
+                <Segmented value={jobFilter} onChange={setJobFilter} options={[
+                  { label: "All", value: "all" },
+                  { label: "Queued", value: "queued" },
+                  { label: "Running", value: "running" },
+                  { label: "Succeeded", value: "succeeded" },
+                  { label: "Failed", value: "failed" },
+                ]} />
+                <Input allowClear prefix={<SearchOutlined />} placeholder="Search jobs…" value={jobSearch}
+                  onChange={(e) => setJobSearch(e.target.value)} style={{ width: 220 }} />
+              </Space>
               {jobs.length === 0 ? (
                 <Empty className="empty-state" description="No jobs yet — create one in the Create panel." />
+              ) : displaySingleJobs.length === 0 && displaySeriesGroups.length === 0 ? (
+                <Empty className="empty-state" description="No jobs match this filter." />
               ) : (
                 <>
-                  {seriesGroups.map((shots) => (
+                  {displaySeriesGroups.map((shots) => (
                     <Card className="job-card" key={shots[0].series_id} size="small" style={{ marginTop: 12 }}
                       title={<Space><span>Series — {shots[0].series_title || "untitled"}</span>
                         <Tag color="purple">{shots.filter((j) => j.status === "succeeded").length}/{shots.length} done</Tag></Space>}>
@@ -884,6 +922,7 @@ export default function App() {
                               {job.error && <Alert type="error" message={job.error} showIcon />}
                               {jobMedia(job)}
                               <Space wrap style={{ marginTop: 8 }}>
+                                <Button size="small" onClick={() => reuseJob(job)}>Reuse settings</Button>
                                 {(job.output_names || []).map((name) => (
                                   <Button key={name} size="small" icon={<DownloadOutlined />}
                                     href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name}</Button>
@@ -895,7 +934,7 @@ export default function App() {
                       </Row>
                     </Card>
                   ))}
-                  {singleJobs.map((job) => (
+                  {displaySingleJobs.map((job) => (
                 <Card className="job-card" key={job.id} size="small" style={{ marginTop: 12 }}
                   title={<Space><span>{MODE_OPTIONS.find((o) => o.value === job.mode)?.label || job.mode}</span><Tag color={STATUS_COLORS[job.status]}>{job.status}{["running", "queued"].includes(job.status) ? ` · ${job.progress}%` : ""}</Tag></Space>}>
                   <Paragraph className="prompt-text" style={{ marginBottom: 6 }}>{job.prompt || "(no prompt)"}</Paragraph>
@@ -912,6 +951,7 @@ export default function App() {
                     return null;
                   })}
                   <Space wrap style={{ marginTop: 10 }}>
+                    <Button size="small" onClick={() => reuseJob(job)}>Reuse settings</Button>
                     {(job.output_names || []).map((name) => (
                       <Button key={name} size="small" icon={<DownloadOutlined />}
                         href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name}</Button>
