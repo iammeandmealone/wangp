@@ -55,18 +55,23 @@ def test_t2v_cancel_during_frame_writing_is_prompt(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "WANGP_TIMEOUT_SECONDS", 0)
     job = {"id": "b" * 32, "mode": "text_to_video", "prompt": "cancel me mid-render",
            "resolution": "1280x720", "video_length": 240, "seed": 7}
-    t0 = time.monotonic()
-    flip = {}
+    # Flip the cancel flag deterministically from the progress callback
+    # (mid-render), never from wall-clock: a fast runner can finish the
+    # whole render inside a timed delay and flake "DID NOT RAISE".
+    state = {"cancel": False, "t": None}
+
+    def progress(p, _stage):
+        if p >= 30 and not state["cancel"]:
+            state["cancel"] = True
+            state["t"] = time.monotonic()
 
     def is_cancelled():
-        if time.monotonic() - t0 > 1:
-            flip.setdefault("t", time.monotonic())
-            return True
-        return False
+        return state["cancel"]
 
     with pytest.raises(Cancelled):
-        LivePipeline().run(job, [], tmp_path / "out", lambda p, s: None, is_cancelled)
+        LivePipeline().run(job, [], tmp_path / "out", progress, is_cancelled)
     # Old behaviour stalled ~10s AFTER the cancel flag, waiting on a
     # stdin-starved ffmpeg. Measure only post-flag teardown: render speed
-    # (slow CI runners) must not flake this, the 10s stall still fails it.
-    assert time.monotonic() - flip["t"] < 5
+    # must not flake this, the 10s stall still fails it.
+    assert state["t"] is not None
+    assert time.monotonic() - state["t"] < 5
