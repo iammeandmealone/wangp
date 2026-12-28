@@ -451,19 +451,31 @@ export default function App() {
     URL.revokeObjectURL(url);
   }
 
-  async function copyJobSettings(job) {
-    const payload = {
+  function jobSettingsPayload(job) {
+    return {
       mode: job.mode, prompt: job.prompt, negative_prompt: job.negative_prompt || "",
       model_type: job.model_type, resolution: job.resolution,
       video_length: job.video_length, num_inference_steps: job.num_inference_steps,
       seed: job.seed, settings: job.settings || {},
     };
+  }
+
+  async function copyJobSettings(job) {
     try {
-      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      await navigator.clipboard.writeText(JSON.stringify(jobSettingsPayload(job), null, 2));
       message.success("Job settings copied as JSON");
     } catch {
       message.error("Clipboard unavailable — check browser permissions");
     }
+  }
+
+  function downloadJobSettings(job) {
+    const blob = new Blob([JSON.stringify(jobSettingsPayload(job), null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = `antwan-job-${String(job.id).slice(0, 8)}-settings.json`; a.click();
+    URL.revokeObjectURL(url);
+    message.success("Settings JSON downloaded");
   }
 
   async function copyJobId(jobId) {
@@ -1772,6 +1784,7 @@ export default function App() {
           <Space wrap style={{ marginTop: 14 }}>
             <Button onClick={() => { const j = detailJob; setJobDetail(null); reuseJob(j); }}>Reuse settings</Button>
             <Button icon={<CopyOutlined />} onClick={() => copyJobSettings(detailJob)}>Copy settings JSON</Button>
+            <Button icon={<DownloadOutlined />} onClick={() => downloadJobSettings(detailJob)}>Download settings JSON</Button>
             {(detailJob.output_names || []).length > 0 && (
               <Button onClick={() => { const j = detailJob; setJobDetail(null); openInGallery(j, j.output_names[0]); }}>View in Gallery</Button>
             )}

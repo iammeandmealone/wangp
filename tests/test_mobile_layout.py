@@ -320,3 +320,11 @@ def test_jobs_mode_filter():
     assert "All modes" in app
     assert "Filter by mode" in app
     assert "j.mode !== jobModeFilter" in app
+
+
+def test_job_settings_downloadable_file():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "function downloadJobSettings(job)" in app
+    assert "Download settings JSON" in app
+    assert "antwan-job-" in app and "-settings.json" in app
+    assert app.count("jobSettingsPayload(job)") >= 2  # copy + download share one payload
