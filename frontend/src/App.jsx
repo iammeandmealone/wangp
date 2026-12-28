@@ -383,6 +383,22 @@ export default function App() {
     message.success("Settings JSON applied to the form");
   }
 
+  function exportTranscript() {
+    const lines = ["# Oris chat transcript", ""];
+    for (const m of agentMessages) {
+      lines.push(`## ${m.role === "user" ? "You" : "Oris"}`, "", m.content || "", "");
+      for (const st of m.steps || []) {
+        lines.push(`- tool **${st.tool}** → ${st.status}${st.job_id ? ` (job ${st.job_id.slice(0, 8)}…)` : ""}: ${st.summary || ""}`);
+      }
+      if (m.steps?.length) lines.push("");
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "oris-chat.md"; a.click();
+    URL.revokeObjectURL(url);
+  }
+
   async function copyJobSettings(job) {
     const payload = {
       mode: job.mode, prompt: job.prompt, negative_prompt: job.negative_prompt || "",
@@ -1141,9 +1157,15 @@ export default function App() {
                 children: (<Row gutter={[16, 16]} align="top">
 <Col id="agent-panel" className="anchor-section" span={24}>
             <Card className="section-card" title={<Space><RobotOutlined /> Oris</Space>}
-              extra={<Tag color={agent.planner?.startsWith?.("llm") ? "processing" : "default"}>
-                {agent.planner?.startsWith?.("llm") ? `LLM · ${agent.model}` : "Local planner"}
-              </Tag>}>
+              extra={(
+                <Space>
+                  <Tag color={agent.planner?.startsWith?.("llm") ? "processing" : "default"}>
+                    {agent.planner?.startsWith?.("llm") ? `LLM · ${agent.model}` : "Local planner"}
+                  </Tag>
+                  <Button size="small" icon={<DownloadOutlined />} disabled={!agentMessages.length} onClick={exportTranscript}>
+                    Export chat
+                  </Button>
+                </Space>)}>
               <Paragraph type="secondary" style={{ marginBottom: 12 }}>
                 Tell <strong>Oris</strong> (the model inside Antwan) what you want in plain words — a single video or a
                 whole series. Attach media, or refer to a past result (“the previous video”, “the frame at 2 seconds”).

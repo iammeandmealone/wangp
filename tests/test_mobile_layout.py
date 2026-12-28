@@ -172,3 +172,8 @@ def test_settings_json_can_apply_to_form():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
     assert "applySettingsJson" in app and "Apply settings JSON to form" in app
     assert "applyable" in app
+
+
+def test_oris_transcript_export():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "exportTranscript" in app and "oris-chat.md" in app and "Export chat" in app
