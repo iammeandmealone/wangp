@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from "react";
-import { Button, Card, Col, Empty, Row, Select, Space, Typography, message } from "antd";
-import { CopyOutlined, DownloadOutlined } from "@ant-design/icons";
+import { Button, Card, Col, Empty, Modal, Row, Select, Space, Typography, message } from "antd";
+import { CopyOutlined, DownloadOutlined, ExpandOutlined } from "@ant-design/icons";
 
 const { Paragraph } = Typography;
 
 export default function GalleryView({ jobs = [], onGoCreate }) {
   const [modeFilter, setModeFilter] = useState("all");
+  const [previewItem, setPreviewItem] = useState(null);
 
   const items = useMemo(() => {
     const out = [];
@@ -58,7 +59,10 @@ export default function GalleryView({ jobs = [], onGoCreate }) {
               <Paragraph ellipsis={{ rows: 2 }} style={{ margin: "8px 0" }}>
                 {item.prompt || "Untitled video"}
               </Paragraph>
-              <Space size="small">
+              <Space size="small" wrap>
+                <Button size="small" icon={<ExpandOutlined />} onClick={() => setPreviewItem(item)}>
+                  Preview
+                </Button>
                 <Button size="small" icon={<DownloadOutlined />} href={item.url} download>
                   Download
                 </Button>
@@ -77,6 +81,42 @@ export default function GalleryView({ jobs = [], onGoCreate }) {
           </Col>
         ))}
       </Row>
+
+      <Modal
+        open={Boolean(previewItem)}
+        onCancel={() => setPreviewItem(null)}
+        footer={null}
+        width={820}
+        title="Video preview"
+        destroyOnClose
+      >
+        {previewItem && (
+          <div>
+            <video
+              src={previewItem.url}
+              controls
+              autoPlay
+              className="wv-video-preview"
+              style={{ marginBottom: 12 }}
+            />
+            <Paragraph>{previewItem.prompt || "Untitled video"}</Paragraph>
+            <Space>
+              <Button type="primary" icon={<DownloadOutlined />} href={previewItem.url} download>
+                Download
+              </Button>
+              <Button
+                icon={<CopyOutlined />}
+                onClick={() => {
+                  const abs = new URL(previewItem.url, window.location.origin).href;
+                  navigator.clipboard?.writeText(abs).then(() => message.success("Link copied"));
+                }}
+              >
+                Copy link
+              </Button>
+            </Space>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
