@@ -111,7 +111,7 @@ def _require_mode_files(mode: str, saved: list[Path]) -> None:
 
 
 @app.get("/api/health")
-def health(x_instance_id: Optional[str] = Header(default="default")):
+def health(x_instance_id: str | None = Header(default="default")):
     clean_instance = "".join(ch for ch in (x_instance_id or "default") if ch.isalnum() or ch in "_-") or "default"
     oris_info = {
         "name": oris.AGENT_NAME,

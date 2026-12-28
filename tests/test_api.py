@@ -19,7 +19,18 @@ from app.main import app  # noqa: E402
 _TINY_MP4: bytes | None = None
 
 
+def test_health_echoes_sanitized_instance_id():
+    with TestClient(app) as client:
+        r = client.get("/api/health", headers={"X-Instance-Id": "studio-alpha!!"})
+        assert r.status_code == 200
+        assert r.json()["instance_id"] == "studio-alpha"
+        r2 = client.get("/api/health")
+        assert r2.status_code == 200
+        assert r2.json()["instance_id"] == "default"
+
+
 def _tiny_mp4() -> bytes:
+
     """A real 0.5s mp4 generated with ffmpeg (live pipeline needs real media)."""
     global _TINY_MP4
     if _TINY_MP4 is None:
