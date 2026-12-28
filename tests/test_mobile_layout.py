@@ -300,3 +300,15 @@ def test_setup_ollama_preset():
     assert "Use Ollama preset (local, no key)" in app
     assert "127.0.0.1:11434/v1" in app
     assert "ollama pull llama3.1" in app
+
+
+def test_colab_notebook_runs_ollama_too():
+    import json as _json
+    nb = _json.loads((ROOT / "colab/WanGP_Colab.ipynb").read_text(encoding="utf-8"))
+    sources = ["".join(c.get("source", [])) for c in nb["cells"] if c.get("cell_type") == "code"]
+    ollama_cells = [s for s in sources if '"ollama", "pull"' in s]
+    assert ollama_cells, "notebook has no Ollama cell"
+    compile(ollama_cells[0], "<notebook-ollama-cell>", "exec")  # valid Python
+    joined = "\n".join(sources)
+    assert "OLLAMA_TUNNEL_URL" in joined and "11434" in joined
+    assert "LLM base URL (Ollama, optional)" in joined

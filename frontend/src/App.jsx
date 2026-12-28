@@ -1643,7 +1643,7 @@ export default function App() {
                       setCredLlmFallback("");
                       message.success("Ollama preset filled — run `ollama pull llama3.1` on the backend machine, then Save credentials");
                     }}>Use Ollama preset (local, no key)</Button>
-                    <Text type="secondary">Ollama speaks the same OpenAI-compatible API — no OpenAI key needed.</Text>
+                    <Text type="secondary">Ollama speaks the same OpenAI-compatible API — no OpenAI key needed. Using the Colab notebook? Paste its Ollama tunnel <code>/v1</code> URL instead of localhost.</Text>
                   </Space>
                 </div>
               </Form>
