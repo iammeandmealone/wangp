@@ -70,7 +70,7 @@ def test_agent_profile_picker_and_loop_thoughts():
     css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
     # Oris agent profiles reachable from the chat UI, sent as context
     assert "agentProfile" in app and "agent_profile: agentProfile" in app
-    assert "Media (read-only)" in app and '"creator"' in app
+    assert "Read-only" in app and '"creator"' in app
     # Agent-loop thoughts render above each tool step
     assert "step-thought" in app and "s.thought" in app and ".step-thought" in css
 

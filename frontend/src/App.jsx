@@ -1628,26 +1628,28 @@ export default function App() {
                       />
                     </div>
                   )}
-                  <Prompts style={{ margin: "12px 0" }}
-                    items={[
-                      { key: "make", icon: <SendOutlined />, label: "Make a video", description: "cat on the moon, 5 seconds" },
-                      { key: "plan", icon: <SyncOutlined />, label: "Plan 3 shots", description: "storyboard for a coffee ad" },
-                      { key: "recreate", icon: <ReloadOutlined />, label: "Recreate attached video", description: "same motion, neon night" },
-                      { key: "check", icon: <RobotOutlined />, label: "Check latest job", description: "status report" },
-                      { key: "templates", icon: <ExperimentOutlined />, label: "Show templates", description: "model templates + this chat's default" },
-                      { key: "series", icon: <AppstoreOutlined />, label: "Make a series", description: "4 videos, one robot surfer" },
-                    ]}
-                    onItemClick={(info) => {
-                      const q = {
-                        make: "Make a video of a cat walking on the moon, 5 seconds",
-                        plan: "Plan a 3-shot storyboard for an ad about a coffee brand",
-                        recreate: "Recreate the previous video: same motion and camera, but rainy neon street at night",
-                        templates: "What templates do you have?",
-                        check: "Check latest job",
-                        series: "Make a series of 4 videos about a robot learning to surf",
-                      }[info?.data?.key];
-                      if (q) { setAgentInput(q); if (info?.data?.key === "series") setAgentMode("series"); }
-                    }} />
+                  {agentMessages.length === 0 && (
+                    <Prompts style={{ margin: "12px 0" }}
+                      items={[
+                        { key: "make", icon: <SendOutlined />, label: "Make a video", description: "cat on the moon, 5 seconds" },
+                        { key: "plan", icon: <SyncOutlined />, label: "Plan 3 shots", description: "storyboard for a coffee ad" },
+                        { key: "recreate", icon: <ReloadOutlined />, label: "Recreate attached video", description: "same motion, neon night" },
+                        { key: "check", icon: <RobotOutlined />, label: "Check latest job", description: "status report" },
+                        { key: "templates", icon: <ExperimentOutlined />, label: "Show templates", description: "model templates + this chat's default" },
+                        { key: "series", icon: <AppstoreOutlined />, label: "Make a series", description: "4 videos, one robot surfer" },
+                      ]}
+                      onItemClick={(info) => {
+                        const q = {
+                          make: "Make a video of a cat walking on the moon, 5 seconds",
+                          plan: "Plan a 3-shot storyboard for an ad about a coffee brand",
+                          recreate: "Recreate the previous video: same motion and camera, but rainy neon street at night",
+                          templates: "What templates do you have?",
+                          check: "Check latest job",
+                          series: "Make a series of 4 videos about a robot learning to surf",
+                        }[info?.data?.key];
+                        if (q) { setAgentInput(q); if (info?.data?.key === "series") setAgentMode("series"); }
+                      }} />
+                  )}
 
                   {agentFiles.length > 0 && (
                     <Space wrap style={{ marginBottom: 8 }}>
@@ -1660,11 +1662,11 @@ export default function App() {
                   )}
                   <div style={{ marginBottom: 8 }}>
                     <Segmented size="small" value={agentProfile} onChange={setAgentProfile}
-                      options={[{ label: "General agent", value: "general" },
-                                { label: "Media (read-only)", value: "media" },
+                      options={[{ label: "Chat", value: "general" },
+                                { label: "Read-only", value: "media" },
                                 { label: "Creator", value: "creator" }]} />
                     <Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
-                      Agent profile — Media can inspect/plan/preview but never queues generation.
+                      Read-only plans &amp; inspects without queuing videos.
                     </Text>
                   </div>
                   <Sender
