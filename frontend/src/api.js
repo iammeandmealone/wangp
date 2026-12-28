@@ -1,7 +1,29 @@
 // Clean API client for the Antwan FastAPI backend.
 
+const API_KEY_STORAGE = "antwan.apiKey";
+
+export function getApiKey() {
+  try { return localStorage.getItem(API_KEY_STORAGE) || ""; } catch { return ""; }
+}
+
+export function setApiKey(key) {
+  try {
+    const clean = (key || "").trim();
+    if (clean) localStorage.setItem(API_KEY_STORAGE, clean);
+    else localStorage.removeItem(API_KEY_STORAGE);
+  } catch { /* ignore */ }
+}
+
+export function authHeaders(extra = {}) {
+  const key = getApiKey();
+  return key ? { ...extra, "X-API-Key": key } : { ...extra };
+}
+
 export async function apiJson(url, opts = {}) {
-  const res = await fetch(url, opts);
+  const res = await fetch(url, {
+    ...opts,
+    headers: authHeaders(opts.headers),
+  });
   const text = await res.text();
   let data = null;
   try {

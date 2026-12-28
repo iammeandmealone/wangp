@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api";
+import { api, authHeaders, getApiKey, setApiKey as persistApiKey } from "../api";
 
 /**
  * Centralized app core for Antwan Studio.
@@ -8,6 +8,7 @@ import { api } from "../api";
 export function useAntwanCore(message) {
   const [health, setHealth] = useState(null);
   const [credStatus, setCredStatus] = useState(null);
+  const [apiKey, setApiKeyState] = useState(() => getApiKey());
   const [models, setModels] = useState([]);
   const [templates, setTemplates] = useState([]);
   const [jobs, setJobs] = useState([]);
@@ -213,6 +214,7 @@ export function useAntwanCore(message) {
 
       const res = await fetch("/api/oris/chat/stream", {
         method: "POST",
+        headers: authHeaders(),
         body: fd,
         signal: ctrl.signal,
       });
@@ -256,14 +258,26 @@ export function useAntwanCore(message) {
     streamAbortRef.current?.abort();
   }, []);
 
+  const updateApiKey = useCallback((nextKey) => {
+    const clean = (nextKey || "").trim();
+    persistApiKey(clean);
+    setApiKeyState(clean);
+    message.success(clean ? "Access key saved in browser" : "Access key cleared");
+    loadHealth();
+    loadCredentials();
+    loadJobs();
+  }, [loadCredentials, loadHealth, loadJobs, message]);
+
   const derived = useMemo(() => ({
     runningCount: jobs.filter((j) => j.status === "running").length,
     queuedCount: jobs.filter((j) => j.status === "queued").length,
     gpuConnected: Boolean(credStatus?.colab_url_set && credStatus?.colab_token_set),
-  }), [credStatus, jobs]);
+    authRequired: Boolean(health?.auth_required),
+  }), [credStatus, health, jobs]);
 
   return {
     health, credStatus, models, templates, jobs, loadJobs,
+    apiKey, updateApiKey,
     submitting, validating, formError, wangpResult, submitJob, validateJob,
     cancelJob, retryJob, deleteJob,
     credSaving, bridgeTesting, bridgeResult, saveCredentials, testBridge,

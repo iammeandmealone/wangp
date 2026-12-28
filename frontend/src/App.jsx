@@ -191,6 +191,9 @@ export default function App() {
           {page === "setup" && (
             <SetupView
               credStatus={core.credStatus}
+              apiKey={core.apiKey}
+              authRequired={core.authRequired}
+              onSaveApiKey={core.updateApiKey}
               onSave={core.saveCredentials}
               onTestBridge={core.testBridge}
               saving={core.credSaving}

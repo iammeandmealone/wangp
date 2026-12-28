@@ -11,6 +11,9 @@ const COLAB_URL =
 
 export default function SetupView({
   credStatus,
+  apiKey = "",
+  authRequired = false,
+  onSaveApiKey,
   onSave,
   onTestBridge,
   saving,
@@ -23,6 +26,9 @@ export default function SetupView({
   const [llmBaseUrl, setLlmBaseUrl] = useState("");
   const [llmModel, setLlmModel] = useState("");
   const [llmKey, setLlmKey] = useState("");
+  const [accessKey, setAccessKey] = useState(apiKey);
+
+  useEffect(() => { setAccessKey(apiKey); }, [apiKey]);
 
   useEffect(() => {
     if (!credStatus) return;
@@ -145,6 +151,27 @@ export default function SetupView({
           />
         )}
       </Card>
+
+      {onSaveApiKey && (
+        <Card
+          title="App access key"
+          style={{ marginTop: 16 }}
+          extra={<Tag color={authRequired ? "orange" : "default"}>{authRequired ? "Auth required" : "Open"}</Tag>}
+        >
+          <Paragraph type="secondary" style={{ marginBottom: 12 }}>
+            If the server sets <code>WANGP_API_KEY</code>, enter it here. Stored locally in your browser and sent as <code>X-API-Key</code>.
+          </Paragraph>
+          <Space.Compact style={{ width: "100%" }}>
+            <Input.Password
+              value={accessKey}
+              onChange={(e) => setAccessKey(e.target.value)}
+              placeholder="Enter server access key"
+            />
+            <Button type="primary" onClick={() => onSaveApiKey(accessKey)}>Save key</Button>
+            {apiKey && <Button onClick={() => onSaveApiKey("")}>Clear</Button>}
+          </Space.Compact>
+        </Card>
+      )}
     </div>
   );
 }
