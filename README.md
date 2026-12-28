@@ -72,7 +72,7 @@ This website wraps the first two; the third is documented for agents/tools:
 you can timeout/kill, and WanGP upgrades don't break your imports. Use B when
 embedding inside a WanGP plugin or needing progress callbacks. This repo
 implements both behind one interface (`backend/app/pipeline.py`), switchable
-by env var, with the **Colab GPU bridge** as the default.
+by env var, with the **Colab GPU bridge** as the default. Low-VRAM MiniMax-H3 via the separate tela engine is researched (not integrated) in `docs/TELA.md`.
 
 ### How "recreating a video" maps to WanGP settings
 
