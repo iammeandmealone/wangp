@@ -48,10 +48,16 @@ class Cancelled(Exception):
 def build_settings(job: dict, input_paths: list[Path]) -> dict:
     """Map website fields -> WanGP settings dict.
 
-    Media keys vary by model (image_start, image_end, video_source, ...), so
-    role assignment is by mode and anything extra the user passed in the
-    advanced `settings` JSON is merged last (it wins). For the API adapter we
-    also merge WanGP's own defaults for the model (get_default_settings).
+    Media keys per WanGP's official docs/SETTINGS.md (checked 2026-12-28):
+      image_to_video : image_start (+ image_prompt_type "S"), image_end ("E")
+      video_recreate : video_guide (+ video_prompt_type flags, e.g. "V" for a
+                       control video; "+"=2nd guide video_guide2, "*"=3rd),
+                       image_refs for reference images.
+      NOTE: video_source is for *continuation* (image_prompt_type "V") and
+      post-processing edit tasks — it is NOT the general recreate/control key.
+    Anything in the user's advanced `settings` JSON is merged last (it wins).
+    For the API adapter we also merge WanGP's own defaults for the model
+    (get_default_settings) underneath these explicit fields.
     """
     settings: dict = {
         "model_type": job.get("model_type") or "",
@@ -69,16 +75,24 @@ def build_settings(job: dict, input_paths: list[Path]) -> dict:
     videos = [str(p) for p in input_paths if p.suffix.lower() in VIDEO_EXTS - {".gif"}]
     if mode == "image_to_video" and images:
         settings["image_start"] = images[0]
+        settings["image_prompt_type"] = "S"
         if len(images) > 1:
             settings["image_end"] = images[1]
+            settings["image_prompt_type"] = "SE"
     elif mode == "video_recreate" and videos:
-        # Video-to-video / edit models (Lucy/Loki/VACE-style) take the source
-        # video as control; keys differ per model, so set the common ones and
-        # let the `settings` passthrough override for the chosen model.
-        settings["video_source"] = videos[0]
-        settings["video"] = videos[0]
+        # Official control-video keys (docs/SETTINGS.md): video_guide, with
+        # video_prompt_type flags (V=control video, +=guide2, *=guide3).
+        settings["video_guide"] = videos[0]
+        flags = "V"
+        if len(videos) > 1:
+            settings["video_guide2"] = videos[1]
+            flags += "+"
+        if len(videos) > 2:
+            settings["video_guide3"] = videos[2]
+            flags += "*"
+        settings["video_prompt_type"] = flags
         if images:
-            settings["image_start"] = images[0]
+            settings["image_refs"] = images[0] if len(images) == 1 else images
 
     extra = job.get("settings") or {}
     if isinstance(extra, dict):

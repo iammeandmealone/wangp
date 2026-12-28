@@ -21,12 +21,26 @@ from .queue_worker import request_cancel, start_worker, stop_worker
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 
-# Curated starting points. model_type strings are WanGP's own ids; the UI also
-# allows free text, and WANGP_MODE=api merges get_default_settings() for the
-# chosen model. Verify/extend via WanGP UI "Export Settings" for your model.
+# Model ids verified against WanGP's official docs/MODELS.md (modeltype: links,
+# checked 2026-12-28 against wangp.ai / deepbeepmeep/WanGP). The UI also allows
+# free text, and WANGP_MODE=api merges get_default_settings() for the chosen model.
 DEFAULT_MODELS = [
-    {"model_type": "ltx2_22B_distilled", "name": "LTX-2 22B Distilled (video)", "mode": "text_to_video"},
-    {"model_type": "", "name": "Wan 2.2 (set exact id from your WanGP install)", "mode": "video_recreate"},
+    # --- Video recreate / edit (official "Video editing and outpainting" row) ---
+    {"model_type": "bernini", "name": "Bernini-R — video-to-video + reference images", "mode": "video_recreate"},
+    {"model_type": "vace_14B", "name": "Wan VACE 14B — masked edits, outpainting, pose/depth/motion control", "mode": "video_recreate"},
+    {"model_type": "minimax_h3_control_pruned", "name": "MiniMax H3 ControlNet-Union Pruned — explicit controls, audio+video", "mode": "video_recreate"},
+    {"model_type": "minimax_h3_ref2va_pruned", "name": "MiniMax H3 Ref2VA Pruned — reference images/videos/audio", "mode": "video_recreate"},
+    {"model_type": "viggle_remake_edit", "name": "Viggle Remake Pruned 20B Edit — remake/edit a video", "mode": "video_recreate"},
+    {"model_type": "scail2_14B", "name": "SCAIL-2 — character replacement in an existing video", "mode": "video_recreate"},
+    {"model_type": "vace_lynx_14B", "name": "VACE Lynx 14B — identity-guided face replacement", "mode": "video_recreate"},
+    {"model_type": "animate2", "name": "Wan 2.2 Animate 2 — motion/expression/camera transfer", "mode": "video_recreate"},
+    # --- General text/image-to-video (official recommended starting points) ---
+    {"model_type": "t2v_2_2", "name": "Wan 2.2 T2V — general text-to-video", "mode": "text_to_video"},
+    {"model_type": "i2v_2_2", "name": "Wan 2.2 I2V — general image-to-video", "mode": "image_to_video"},
+    {"model_type": "ti2v_2_2", "name": "Wan 2.2 TI2V 5B — smaller unified text/image-to-video", "mode": "image_to_video"},
+    {"model_type": "ltx2_25_22B_distilled", "name": "LTX 2.5 Distilled 22B — fast 8-step, video+sound", "mode": "text_to_video"},
+    {"model_type": "minimax_h3_fl2va_pruned", "name": "MiniMax H3 FL2VA Pruned — text/start/end frame, native stereo audio", "mode": "text_to_video"},
+    {"model_type": "k6_lite_distill", "name": "Kandinsky 6 Lite Distilled 3B — small, text or start image, 5s/832x480 start", "mode": "text_to_video"},
 ]
 
 @asynccontextmanager

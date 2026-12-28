@@ -53,6 +53,42 @@ def test_video_recreate_copies_reference_in_fake_mode():
         assert job["output_names"][0].endswith(".mp4")
 
 
+def test_build_settings_uses_official_wangp_keys():
+    """Keys must match WanGP docs/SETTINGS.md (checked on official site/repo)."""
+    from pathlib import Path as _P
+    from app.pipeline import build_settings
+
+    # image_to_video: image_start + image_prompt_type "S" (official flag meaning)
+    s = build_settings({"mode": "image_to_video", "prompt": "x", "model_type": "i2v_2_2"},
+                       [_P("/tmp/a.png"), _P("/tmp/b.png")])
+    assert s["image_start"] == "/tmp/a.png"
+    assert s["image_end"] == "/tmp/b.png"
+    assert s["image_prompt_type"] == "SE"
+
+    # video_recreate: control video goes in video_guide (NOT video_source,
+    # which upstream reserves for continuation/post-processing edits).
+    s = build_settings({"mode": "video_recreate", "prompt": "x", "model_type": "vace_14B"},
+                       [_P("/tmp/ref.mp4"), _P("/tmp/ref2.mp4"), _P("/tmp/face.png")])
+    assert s["video_guide"] == "/tmp/ref.mp4"
+    assert s["video_guide2"] == "/tmp/ref2.mp4"
+    assert s["video_prompt_type"] == "V+"
+    assert s["image_refs"] in ("/tmp/face.png", ["/tmp/face.png"])  # official type: image or list
+    assert "video_source" not in s
+
+    # user advanced settings win over everything
+    s = build_settings({"mode": "video_recreate", "prompt": "x", "settings": {"video_prompt_type": "VG"}},
+                       [_P("/tmp/ref.mp4")])
+    assert s["video_prompt_type"] == "VG"
+
+
+def test_models_endpoint_lists_verified_official_ids():
+    with TestClient(app) as client:
+        ids = {m["model_type"] for m in client.get("/api/models").json()["models"]}
+    # Verified in upstream docs/MODELS.md recommended starting points (2026-12-28)
+    assert {"bernini", "vace_14B", "minimax_h3_control_pruned",
+            "t2v_2_2", "i2v_2_2", "ltx2_25_22B_distilled"} <= ids
+
+
 def test_validation():
     with TestClient(app) as client:
         # recreate without a video must be rejected

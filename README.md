@@ -11,6 +11,50 @@ Hunyuan, MiniMax H3, … video/image/audio models, runs locally from ~4 GB VRAM)
 
 ---
 
+## ✅ Checked the official WanGP website (2026-12-28)
+
+Official site: **<https://wangp.ai/>** (+ `/features/`, `/deepy/`, `/worlds/`),
+repo: **github.com/deepbeepmeep/WanGP**. Key facts confirmed there and in the
+official docs (`docs/MODELS.md`, `docs/SETTINGS.md`, `docs/CLI.md`, `docs/API.md`),
+and reflected in this site:
+
+- **Install:** clone the repo → `./scripts/install.sh` (Windows: `scripts\install.bat`),
+  or Pinokio community scripts, or the experimental **WanGP Manager** (Windows x64).
+  Models/checkpoints download **just-in-time** when a workflow first needs them;
+  `--offline` blocks downloads. Small models start around **6 GB VRAM** per the
+  official FAQ (depends on model/quantization/resolution/frames). Wan2GP is the
+  old name for the same project.
+- **Official pipeline stages:** preprocess (masks, background removal, pose/depth/flow,
+  cropping) → model-aware prompt enhancement → generate (queue, save/resume, headless)
+  → postprocess (upscale e.g. SeedVR2/FlashVSR, RIFE frame interpolation, face refine,
+  soundtrack remux) → reuse assets/gallery/workspaces. *This site covers
+  upload→queue→generate→play/download→reuse-as-input; preprocessing/postprocessing
+  options go through the Advanced JSON using the official setting keys.*
+- **Verified recreate/edit models** (from official `docs/MODELS.md` “Video editing and
+  outpainting”): `bernini` (Bernini-R, video-to-video), `vace_14B` (Wan VACE),
+  `minimax_h3_control_pruned`, `minimax_h3_ref2va_pruned`, `viggle_remake_edit`,
+  `scail2_14B`, `vace_lynx_14B`, `animate2` — these are the defaults in `/api/models`.
+  General: `t2v_2_2`, `i2v_2_2`, `ti2v_2_2`, `ltx2_25_22B_distilled`, `minimax_h3_fl2va_pruned`, `k6_lite_distill`.
+- **Verified settings keys** (official `docs/SETTINGS.md`): `video_guide` (+`video_guide2/3`)
+  with `video_prompt_type` flags is the **control/recreate** path; `image_start`/`image_end`
+  need `image_prompt_type` flags `S`/`E`; `image_refs` for reference images.
+  ⚠️ `video_source` is for **continuation** (`image_prompt_type=V`) and post-processing
+  edits, *not* general recreate — an early draft of this site guessed this wrong; it is
+  fixed and regression-tested in `tests/test_api.py::test_build_settings_uses_official_wangp_keys`.
+- **MCP (official):** `python wgp.py --mcp-webui` serves MCP at
+  `http://127.0.0.1:8000/mcp`, sharing the same queue/gallery/models as the browser UI.
+- **Built-in agent:** Deepy (local LLM agent) plans/runs generation — an alternative to
+  wiring your own agent via MCP/API.
+
+> ⚠️ **License headline (official FAQ):** WanGP is free to run locally, including for
+> internal company use, under the WanGP Community License 2.0 — but **paid hosting,
+> SaaS, white-labeling and other restricted commercialization require separate
+> permission**, and individual model/third-party licenses still apply. So: use this
+> site freely as your own local/private studio; **do not sell a hosted WanGP service
+> to the public without getting that permission first.** Read `LICENSE.txt` upstream.
+
+---
+
 ## How WanGP's pipeline can be used (what I checked upstream)
 
 WanGP itself is a Gradio app, but it exposes **three programmatic ways** to drive it.
@@ -38,22 +82,26 @@ a settings dict like:
 
 ```json
 {
-  "model_type": "<exact id from your WanGP install>",
+  "model_type": "vace_14B",
   "prompt": "same motion, rainy neon Tokyo street at night, cinematic",
   "resolution": "1280x720",
   "video_length": 81,
   "num_inference_steps": 30,
   "seed": -1,
-  "video_source": "/abs/path/reference.mp4"
+  "video_guide": "/abs/path/reference.mp4",
+  "video_prompt_type": "V"
 }
 ```
 
-⚠️ Media key names (`video_source` vs `video`, `image_start`, …) **differ per
-model**. The reliable way to get them right for *your* model: generate once in
-WanGP's UI → **Export Settings** → copy that JSON shape. This site does exactly
-that: the UI's four common fields are mapped in `build_settings()`, and the
-"Advanced JSON" box is merged last so any model-specific keys win.
-With `WANGP_MODE=api` the site also merges `session.get_default_settings(model_type)`.
+Official key map (docs/SETTINGS.md): recreate/control → `video_guide`
+(`video_prompt_type` flags: `V` control, `+` second guide, `*` third);
+image→video → `image_start` + `image_prompt_type: "S"` (`"E"`/`image_end` for end
+frame); reference images → `image_refs`. (`video_source` = continuation only.)
+Flag strings are still **model-specific** — only flags the model declares survive
+WanGP's settings migration. Most reliable check for your exact model: generate
+once in WanGP's UI → **Export Settings** → copy that JSON shape. This site maps
+the modes above in `build_settings()`, merges the UI's "Advanced JSON" last (it
+wins), and with `WANGP_MODE=api` also merges `session.get_default_settings(model_type)`.
 
 ---
 
@@ -119,14 +167,15 @@ python -m pytest tests/ -q
 ### 2. Real mode (your GPU machine)
 
 ```bash
-# 1) Install WanGP per its own README (models download on first run), smoke-test:
+# 1) Official install (creates its own isolated env; models download just-in-time):
 git clone https://github.com/deepbeepmeep/WanGP
+cd WanGP && ./scripts/install.sh            # Windows: scripts\install.bat
 #    run its UI once, generate one video, Export Settings for your recreate model
 
 # 2) Point this site at it and choose a pipeline:
 export WANGP_MODE=cli                       # or: api
 export WANGP_ROOT=/path/to/WanGP
-export WANGP_PYTHON=python3                 # interpreter with WanGP deps
+export WANGP_PYTHON=python3                 # interpreter with WanGP deps (its install env!)
 # export WANGP_API_KEY=change-me-long-random-string   # recommended if exposed
 
 pip install -r backend/requirements.txt
