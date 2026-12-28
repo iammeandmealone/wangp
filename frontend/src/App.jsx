@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { App as AntApp, Badge } from "antd";
+import { AnimatePresence, motion } from "framer-motion";
 import { Bot, LayoutGrid, ListVideo, Plus, Settings } from "lucide-react";
 import { useAntwanCore } from "./store/useAntwanCore";
 import CreateView from "./components/CreateView";
@@ -139,6 +140,12 @@ export default function App() {
         </header>
 
         <main className="studio-content">
+          <motion.div
+            key={page}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+          >
           {page === "oris" && (
             <OrisView
               sessions={core.sessions}
@@ -212,11 +219,21 @@ export default function App() {
               testResult={core.bridgeResult}
             />
           )}
+          </motion.div>
         </main>
       </div>
 
+      <AnimatePresence>
       {page !== "oris" && copilotOpen && (
-        <aside className="studio-copilot" aria-label="Oris copilot">
+        <motion.aside
+          key="oris-copilot"
+          initial={{ opacity: 0, x: 24 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: 24 }}
+          transition={{ duration: 0.16, ease: "easeOut" }}
+          className="studio-copilot"
+          aria-label="Oris copilot"
+        >
           <div className="studio-copilot-head">
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Bot size={15} /> Oris</span>
             <button type="button" className="studio-copilot-close" onClick={() => setCopilotOpen(false)}>×</button>
@@ -238,8 +255,9 @@ export default function App() {
               compact
             />
           </div>
-        </aside>
+        </motion.aside>
       )}
+      </AnimatePresence>
 
       <nav className="mobile-tabbar" aria-label="Primary navigation">
         {NAV_ITEMS.map((item) => (
