@@ -372,3 +372,81 @@ body .ant-segmented-item-selected {
   font-size: 20px; font-weight: 700; text-align: center; color: #e8ebf3;
   background: rgba(99, 102, 241, 0.12);
 }
+
+/* ---------- refine pass: calmer surfaces, clearer hierarchy ---------- */
+/* One quiet indigo glow instead of purple/pink blobs. */
+body {
+  background:
+    radial-gradient(900px 480px at 12% -10%, rgba(99, 102, 241, 0.10), transparent 60%),
+    #0a0d12;
+  background-attachment: fixed;
+}
+/* Brand + primaries: indigo→violet only (no pink), softer glows. */
+.brand-mark {
+  background: linear-gradient(135deg, #6366f1, #7c5cf6);
+  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.28);
+}
+.brand-name {
+  background: linear-gradient(92deg, #f2f4fa 15%, #c7d2fe 60%, #ddd6fe 95%);
+  -webkit-background-clip: text; background-clip: text;
+}
+.app-header.ant-layout-header {
+  border-bottom: 1px solid #1c2434;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+}
+body .ant-btn-primary {
+  background: linear-gradient(135deg, #6366f1, #7c5cf6);
+  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.28);
+}
+body .ant-btn-primary:not(:disabled):hover {
+  background: linear-gradient(135deg, #7075f5, #8a6cf7) !important;
+  box-shadow: 0 8px 24px rgba(99, 102, 241, 0.4);
+}
+.submit-btn { box-shadow: 0 8px 22px rgba(99, 102, 241, 0.28); }
+
+/* Tab bar as a quiet pill surface instead of a bare underline row. */
+.page-tabs .ant-tabs-nav {
+  background: rgba(13, 17, 25, 0.72);
+  border: 1px solid #1c2434;
+  border-radius: 14px;
+  padding: 4px 10px;
+}
+.page-tabs .ant-tabs-nav::before { border-bottom: none; }
+.page-tabs .ant-tabs-tab { padding: 8px 14px; border-radius: 10px; }
+.page-tabs .ant-tabs-tab-btn { color: #9aa3b8; transition: color 0.15s ease; }
+.page-tabs .ant-tabs-tab:hover .ant-tabs-tab-btn { color: #dfe4f0; }
+.page-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn { color: #ffffff; }
+
+/* Cards: more air, softer edges, calmer titles. */
+.section-card.ant-card {
+  border-radius: 18px;
+  border-color: #1c2434;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+}
+.section-card.ant-card .ant-card-head-title { font-size: 15px; font-weight: 650; }
+.job-card.ant-card { border-radius: 16px; border-color: #1c2434; background: #12161f; }
+.job-card .ant-card-body { padding: 16px; }
+.prompt-text { font-size: 14.5px; color: #dfe4f0; }
+.job-media { border-radius: 14px; border-color: #1e2635; }
+.gallery-card .ant-card-body { padding: 12px; }
+.gallery-caption { min-height: 34px; }
+
+/* Quieter default buttons (they are everywhere on Jobs/Gallery). */
+body .ant-btn-default {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: #263048;
+}
+body .ant-btn-default:not(:disabled):hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: #3b4a68 !important;
+  color: #eef1f8 !important;
+}
+
+/* Rounder fields, consistent 12px radius. */
+.ant-input-affix-wrapper, .ant-select .ant-select-selector, .ant-input-number {
+  border-radius: 12px !important;
+}
+.ant-input { border-radius: 12px; }
+.ant-segmented.mode-segmented { border-radius: 14px; }
+
+.agent-chat-box { border-color: #1c2434; border-radius: 16px; background: #0b0f16; }
