@@ -30,10 +30,17 @@ def test_mobile_tabbar_and_panel_anchors():
     assert "download-all" in app and "Download all (.zip)" in app
     assert "formatElapsed" in app and "in queue" in app
 
+    # Design system: consistent cards/header/form sections (see index.css)
+    assert "section-card" in app and "status-pill" in app and "brand-mark" in app
+    assert "form-section-title" in app and "upload-slot" in app and "submit-btn" in app
+
     css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
     assert "@media (max-width: 900px)" in css
     assert "safe-area-inset-bottom" in css
     assert ".mobile-tabbar" in css
+    assert ".section-card" in css and ".page-wrap" in css and ".job-card" in css
+    main = (ROOT / "frontend/src/main.jsx").read_text(encoding="utf-8")
+    assert "#6366f1" in main and "#f59e0b" not in main  # indigo accent, no amber
 
 
 def test_no_pwa_artifacts():

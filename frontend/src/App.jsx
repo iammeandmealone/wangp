@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Alert, App as AntApp, AutoComplete, Badge, Button, Card, Checkbox, Col, Collapse,
+  Alert, App as AntApp, AutoComplete, Button, Card, Checkbox, Col, Collapse,
   Descriptions, Empty, Form, Input, InputNumber, Layout, Popconfirm, Progress,
   Row, Segmented, Select, Space, Tag, Typography, Upload,
 } from "antd";
@@ -12,7 +12,7 @@ import {
 import { Bubble, Conversations, Prompts, Sender, ThoughtChain, Welcome } from "@ant-design/x";
 
 const { Header, Content, Footer } = Layout;
-const { Title, Text, Paragraph } = Typography;
+const { Text, Paragraph } = Typography;
 
 const MODE_OPTIONS = [
   { value: "text_to_video", label: "Text→Video", icon: <VideoCameraOutlined /> },
@@ -215,7 +215,7 @@ export default function App() {
 
   // Single-file media slot (start/end image, reference video)
   const mediaSlot = (file, setFile, pickLabel, accept) => (
-    <Upload accept={accept} maxCount={1}
+    <Upload className="upload-slot" accept={accept} maxCount={1}
       beforeUpload={(f) => { setFile(f); return false; }}
       onRemove={() => setFile(null)}
       fileList={file ? [{ uid: "1", name: file.name, status: "done" }] : []}>
@@ -225,7 +225,7 @@ export default function App() {
 
   // Multi-file media slot (reference images)
   const multiSlot = (list, setList, pickLabel, accept) => (
-    <Upload multiple accept={accept}
+    <Upload className="upload-slot" multiple accept={accept}
       beforeUpload={(f) => { setList((prev) => [...prev, f]); return false; }}
       onRemove={(file) => setList((prev) => prev.filter((_, i) => String(i) !== file.uid))}
       fileList={list.map((f, i) => ({ uid: String(i), name: f.name, status: "done" }))}>
@@ -442,7 +442,7 @@ export default function App() {
       fd.set("seed", String(seed));
       seriesFiles.forEach((f) => fd.append("files", f));
       const result = await apiJson(`/api/oris/sessions/${sid}/series`, { method: "POST", body: fd, headers: authHeaders() });
-      message.success(`🎞️ Series queued: ${result.shots.length} shots (see Jobs)`);
+      message.success(`Series queued: ${result.shots.length} shots (see Jobs)`);
       setSeriesFiles([]);
       await loadMessages(sid); await loadSessions(); loadJobs();
     } catch (e) { setSeriesError(e.message); }
@@ -457,7 +457,7 @@ export default function App() {
     content: (
       <div>
         <div style={{ whiteSpace: "pre-wrap" }}>{m.content}</div>
-        {m.attachments?.length > 0 && <div><Text type="secondary">📎 {m.attachments.join(", ")}</Text></div>}
+        {m.attachments?.length > 0 && <div><Text type="secondary">{m.attachments.join(", ")}</Text></div>}
         {m.role === "assistant" && m.steps?.length > 0 && (
           <ThoughtChain
             style={{ marginTop: 8 }}
@@ -509,6 +509,7 @@ export default function App() {
   jobs.filter((j) => j.status === "queued")
     .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
     .forEach((j, i) => { queuePos[j.id] = i + 1; });
+  const runningCount = jobs.filter((j) => j.status === "running").length;
 
   const jobMedia = (job) => (job.output_names || []).map((name) => {
     const url = `/api/jobs/${job.id}/files/${encodeURIComponent(name)}`;
@@ -530,29 +531,38 @@ export default function App() {
 
   return (
     <Layout style={{ minHeight: "100vh" }}>
-      <Header className="app-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", height: "auto", padding: "12px 24px", lineHeight: 1.4 }}>
-        <div>
-          <Title level={3} style={{ margin: 0 }}>🎬 Antwan</Title>
-          <Text type="secondary">Recreate / edit videos with the WanGP pipeline — upload, prompt, generate, download.</Text>
+      <Header className="app-header">
+        <div className="header-inner">
+          <div className="brand">
+            <div className="brand-mark"><PlayCircleOutlined /></div>
+            <div>
+              <div className="brand-name">Antwan</div>
+              <div className="brand-sub">AI video studio · WanGP pipeline</div>
+            </div>
+          </div>
+          {health ? (
+            <Space wrap size={8}>
+              <span className="status-pill">
+                <span className={`status-dot ${health.mode === "colab" ? "is-colab" : ""}`} />
+                {health.mode === "live" ? "Live · CPU pipeline"
+                  : health.mode === "colab" ? "Colab GPU pipeline"
+                  : `WanGP · ${health.mode}`}
+              </span>
+              {health.wangp_found
+                ? <Tag color="geekblue">WanGP ready</Tag>
+                : <Tag color="error">WanGP not found</Tag>}
+            </Space>
+          ) : (
+            <span className="status-pill"><span className="status-dot warn" />Connecting…</span>
+          )}
         </div>
-        {health ? (
-          <Space wrap>
-            <Badge status="success" />
-            <Tag color="success">
-              {health.mode === "live" ? "🔴 LIVE pipeline — real video processing right now (CPU/ffmpeg; cli/api/colab = AI models)"
-                : health.mode === "colab" ? "☁️ Colab GPU pipeline — jobs run on your Colab runtime via the bridge (AI models; keep the notebook running)"
-                : `WanGP pipeline: ${health.mode}${health.wangp_found ? "" : " (WanGP not found!)"}`}
-            </Tag>
-            {health.wangp_found && <Tag color="geekblue">⬇️ WanGP downloaded</Tag>}
-          </Space>
-        ) : <Tag>checking pipeline…</Tag>}
       </Header>
 
-      <Content className="app-content" style={{ padding: 24 }}>
+      <Content className="app-content"><div className="page-wrap">
         <Row gutter={[16, 16]} align="top">
           {/* ------- create job ------- */}
           <Col id="create-panel" className="anchor-section" xs={24} lg={10}>
-            <Card title="Create a job" extra={<Tag color="orange">Ant Design UI</Tag>}>
+            <Card className="section-card" title="Create a job">
               <Form layout="vertical" onFinish={submitJob}>
                 <Form.Item label="Template — one-tap starter (optional)" tooltip="Same named templates Oris uses in chat. Picking one fills mode, model, resolution, length and steps — change anything after.">
                   <Select value={templateName || undefined} onChange={applyTemplate} allowClear
@@ -560,7 +570,7 @@ export default function App() {
                     options={templates.map((t) => ({ value: t.name, label: `${t.name} — ${t.model_type}` }))} />
                 </Form.Item>
                 <Form.Item label="Mode — what are we making?">
-                  <Segmented block size="large" value={mode} onChange={setMode} options={MODE_OPTIONS} />
+                  <Segmented className="mode-segmented" block size="large" value={mode} onChange={setMode} options={MODE_OPTIONS} />
                   <Text type="secondary" style={{ display: "block", marginTop: 6 }}>{MODE_HELP[mode]}</Text>
                 </Form.Item>
                 <Form.Item label={
@@ -580,6 +590,7 @@ export default function App() {
                   <Input value={negativePrompt} onChange={(e) => setNegativePrompt(e.target.value)} placeholder="blurry, deformed…" />
                 </Form.Item>
 
+                <div className="form-section-title">Media</div>
                 {mode === "image_to_video" && (
                   <>
                     <Form.Item label="Start image — first frame" required>
@@ -610,6 +621,7 @@ export default function App() {
                     message="Prompt only — text-to-image needs no upload." />
                 )}
 
+                <div className="form-section-title">Settings</div>
                 <Row gutter={12}>
                   <Col span={12}>
                     <Form.Item label="Model type (WanGP id)" tooltip="Official ids from WanGP docs/MODELS.md — type freely or pick.">
@@ -636,37 +648,41 @@ export default function App() {
                   </Col>
                 </Row>
 
-                <Form.Item label="API key (only if server requires it)">
-                  <Input.Password value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="optional" />
-                </Form.Item>
-
                 <Collapse items={[{
-                  key: "adv", label: "Advanced — model-specific WanGP settings (JSON passthrough)",
-                  children: <Input.TextArea rows={4} value={settingsText} onChange={(e) => setSettingsText(e.target.value)}
-                    placeholder='Official keys (docs/SETTINGS.md), e.g. {"video_prompt_type":"V","denoising_strength":0.8} — these override the fields above.' />,
+                  key: "adv", label: "Advanced settings (model-specific JSON) & API key",
+                  children: (<>
+                    <Input.TextArea rows={4} value={settingsText} onChange={(e) => setSettingsText(e.target.value)}
+                      placeholder='Official keys (docs/SETTINGS.md), e.g. {"video_prompt_type":"V","denoising_strength":0.8} — these override the fields above.' />
+                    <Form.Item label="API key (only if the server requires it)" style={{ marginTop: 14, marginBottom: 0 }}>
+                      <Input.Password value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="optional" />
+                    </Form.Item>
+                  </>),
                 }]} style={{ marginBottom: 16 }} />
 
                 {formError && <Alert type="error" message={formError} showIcon style={{ marginBottom: 12 }} />}
-                <Button type="primary" htmlType="submit" block size="large" loading={submitting} icon={<SendOutlined />}>
+                <Button className="submit-btn" type="primary" htmlType="submit" block size="large" loading={submitting} icon={<SendOutlined />}>
                   {submitLabel}
                 </Button>
               </Form>
             </Card>
 
-            <Card
-              title={<Space><FolderOpenOutlined /> Downloaded WanGP checkout</Space>}
-              extra={wangpInfo ? <Tag color={wangpInfo.present ? "geekblue" : "error"}>{wangpInfo.present ? "present" : "missing"}</Tag> : <Tag>checking…</Tag>}
+            <Card className="section-card"
+              title={<Space><FolderOpenOutlined /> WanGP checkout</Space>}
+              extra={wangpInfo ? <Tag color={wangpInfo.present ? "success" : "error"}>{wangpInfo.present ? "Ready" : "Missing"}</Tag> : <Tag>checking…</Tag>}
               style={{ marginTop: 16 }}
             >
               {wangpInfo ? (
                 <>
-                  <Paragraph type="secondary" style={{ marginBottom: 8 }}>
-                    WanGP is downloaded in this workspace and the website works against it — for{" "}
-                    <Text code>cli</Text>/<Text code>api</Text> generation and for the real dry-run validation below.
-                    Current generation mode: <Text code>{wangpInfo.mode}</Text>. Full AI generation still needs a GPU
-                    + model weights (Colab, or set <Text code>WANGP_MODE=cli|api</Text> on a GPU machine);
-                    <Text code> live</Text> here is real CPU ffmpeg processing.
-                  </Paragraph>
+                  <Paragraph type="secondary" style={{ marginBottom: 10 }}>
+                Saved only on this server (owner-only file; secrets are never sent back to the browser) and applied
+                instantly — no restart. Anyone who can use this site could spend them, so set{" "}
+                <Text code>WANGP_API_KEY</Text> on the server if you share the site.
+              </Paragraph>
+              <ol className="credential-steps">
+                <li>Run the Colab notebook to the end.</li>
+                <li>Copy the URL + token from its READY box and paste them below (mode <Text code>colab</Text>).</li>
+                <li><strong>Save</strong>, then <strong>Test Colab bridge</strong>.</li>
+              </ol>
                   <Descriptions size="small" column={1} items={[
                     { key: "status", label: "Status", children: wangpInfo.present ? "Downloaded — wgp.py found" : `Missing — clone WanGP to ${wangpInfo.root} or set WANGP_ROOT` },
                     { key: "root", label: "Checkout", children: <Text code>{wangpInfo.root}</Text> },
@@ -704,8 +720,8 @@ export default function App() {
 
             <Card
               id="credentials-panel"
-              className="anchor-section"
-              title="🔐 Credentials — Colab bridge + Oris LLM"
+              className="section-card anchor-section"
+              title="Credentials"
               extra={credStatus ? (
                 <Space wrap>
                   <Tag color={credStatus.colab_token_set ? "blue" : "default"}>colab token {credStatus.colab_token_set ? "saved" : "not set"}</Tag>
@@ -813,22 +829,22 @@ export default function App() {
 
           {/* ------- jobs ------- */}
           <Col id="jobs-panel" className="anchor-section" xs={24} lg={14}>
-            <Card title="Jobs"
-              extra={<Button icon={<ReloadOutlined />} onClick={loadJobs}>Refresh</Button>}>
-              <Text type="secondary">One GPU job runs at a time (queue). Progress updates automatically.</Text>
+            <Card className="section-card" title={<Space>Jobs<Tag>{jobs.length}</Tag>{runningCount > 0 && <Tag color="processing">{runningCount} running</Tag>}</Space>}
+              extra={<Button size="small" icon={<ReloadOutlined />} onClick={loadJobs}>Refresh</Button>}>
+              <Text className="card-sub" style={{ marginBottom: 0 }}>One job runs at a time — progress updates automatically.</Text>
               {jobs.length === 0 ? (
-                <Empty description="No jobs yet — create one on the left." style={{ marginTop: 24 }} />
+                <Empty className="empty-state" description="No jobs yet — create one in the Create panel." />
               ) : (
                 <>
                   {seriesGroups.map((shots) => (
-                    <Card key={shots[0].series_id} size="small" style={{ marginTop: 12 }}
-                      title={<Space>🎞️ <span>Series — {shots[0].series_title || "untitled"}</span>
+                    <Card className="job-card" key={shots[0].series_id} size="small" style={{ marginTop: 12 }}
+                      title={<Space><span>Series — {shots[0].series_title || "untitled"}</span>
                         <Tag color="purple">{shots.filter((j) => j.status === "succeeded").length}/{shots.length} done</Tag></Space>}>
                       <Row gutter={[12, 12]}>
                         {shots.map((job) => (
                           <Col key={job.id} xs={24} md={12}>
-                            <Card size="small" title={<Space><Tag>Shot {job.shot_index + 1}</Tag><Tag color={STATUS_COLORS[job.status]}>{job.status}</Tag></Space>}>
-                              <Paragraph ellipsis={{ rows: 2 }} style={{ marginBottom: 4 }}>{job.prompt}</Paragraph>
+                            <Card className="job-card" size="small" title={<Space><Tag>Shot {job.shot_index + 1}</Tag><Tag color={STATUS_COLORS[job.status]}>{job.status}</Tag></Space>}>
+                              <Paragraph className="prompt-text" ellipsis={{ rows: 2 }} style={{ marginBottom: 4 }}>{job.prompt}</Paragraph>
                               {["running", "queued"].includes(job.status) && <Progress percent={job.progress} status="active" />}
                               {job.error && <Alert type="error" message={job.error} showIcon />}
                               {jobMedia(job)}
@@ -845,12 +861,12 @@ export default function App() {
                     </Card>
                   ))}
                   {singleJobs.map((job) => (
-                <Card key={job.id} size="small" style={{ marginTop: 12 }}
-                  title={<Space><span>{job.mode}</span><Tag color={STATUS_COLORS[job.status]}>{job.status}{["running", "queued"].includes(job.status) ? ` · ${job.progress}%` : ""}</Tag></Space>}>
-                  <Paragraph style={{ marginBottom: 4 }}>{job.prompt || "(no prompt)"}</Paragraph>
+                <Card className="job-card" key={job.id} size="small" style={{ marginTop: 12 }}
+                  title={<Space><span>{MODE_OPTIONS.find((o) => o.value === job.mode)?.label || job.mode}</span><Tag color={STATUS_COLORS[job.status]}>{job.status}{["running", "queued"].includes(job.status) ? ` · ${job.progress}%` : ""}</Tag></Space>}>
+                  <Paragraph className="prompt-text" style={{ marginBottom: 6 }}>{job.prompt || "(no prompt)"}</Paragraph>
                   <Descriptions size="small" column={1} items={[
                     { key: "meta", label: "Details", children: `${job.model_type || "model: —"} · ${job.resolution} · ${job.video_length}f · ${job.num_inference_steps} steps · seed ${job.seed}` },
-                    { key: "stage", label: "Stage", children: `${job.stage || ""} · ${new Date(job.created_at).toLocaleString()}${job.status === "running" ? ` · ⏱ ${formatElapsed(job.created_at)}` : ""}${job.status === "queued" && queuePos[job.id] ? ` · position ${queuePos[job.id]} in queue` : ""}${job.input_names?.length ? ` · input: ${job.input_names.join(", ")}` : ""}` },
+                    { key: "stage", label: "Stage", children: `${job.stage || ""} · ${new Date(job.created_at).toLocaleString()}${job.status === "running" ? ` · ${formatElapsed(job.created_at)} elapsed` : ""}${job.status === "queued" && queuePos[job.id] ? ` · position ${queuePos[job.id]} in queue` : ""}${job.input_names?.length ? ` · input: ${job.input_names.join(", ")}` : ""}` },
                   ]} />
                   {["running", "queued"].includes(job.status) && <Progress percent={job.progress} status="active" style={{ marginTop: 8 }} />}
                   {job.error && <Alert type="error" message={job.error} showIcon style={{ marginTop: 8 }} />}
@@ -889,36 +905,33 @@ export default function App() {
 
           {/* ------- Agent ------- */}
           <Col id="agent-panel" className="anchor-section" span={24}>
-            <Card title={<Space><RobotOutlined /> Oris — the model inside Antwan</Space>}
-              extra={<Tag color={agent.planner?.startsWith?.("llm") ? "blue" : "default"}>
-                planner: {agent.planner?.startsWith?.("llm") ? `LLM (${agent.model})` : "local rules (add a key in Credentials → gpt-4o → gpt-4o-mini → local)"}
+            <Card className="section-card" title={<Space><RobotOutlined /> Oris</Space>}
+              extra={<Tag color={agent.planner?.startsWith?.("llm") ? "processing" : "default"}>
+                {agent.planner?.startsWith?.("llm") ? `LLM · ${agent.model}` : "Local planner"}
               </Tag>}>
-              <Paragraph type="secondary">
-                Tell <strong>Oris</strong> (the model inside the Antwan app) what you want in plain words. Oris is our own agent, built in this
-                repo (MIT) with official <em>Deepy</em> as the reference — it follows Deepy’s everyday loop on the
-                WanGP models (it is not WanGP’s built-in Deepy). Attach a video/image, or just refer to a past
-                result (“the previous video”, “the frame at 2 seconds”). Tools: {(agent.tools || []).join(", ")}
+              <Paragraph type="secondary" style={{ marginBottom: 12 }}>
+                Tell <strong>Oris</strong> (the model inside Antwan) what you want in plain words — a single video or a
+                whole series. Attach media, or refer to a past result (“the previous video”, “the frame at 2 seconds”).
               </Paragraph>
               <Space wrap style={{ marginBottom: 12 }}>
-                <Tag color="blue">🔎 Discover model/template</Tag>
-                <Tag color="geekblue">✅ Validate (preflight)</Tag>
-                <Tag color="purple">🎬 Generate</Tag>
-                <Tag color="cyan">🔍 Inspect result</Tag>
-                <Tag color="magenta">♻️ Regenerate / refine here</Tag>
+                <Tag color="blue">Discover model / template</Tag>
+                <Tag color="geekblue">Validate (preflight)</Tag>
+                <Tag color="purple">Generate</Tag>
+                <Tag color="cyan">Inspect result</Tag>
+                <Tag color="magenta">Regenerate / refine here</Tag>
               </Space>
 
               {/* Simple UI: one video, or a whole series */}
-              <Segmented
+              <Segmented className="mode-segmented"
                 size="large" value={agentMode} onChange={setAgentMode}
                 options={[
-                  { label: "🎬 Single video", value: "single", icon: <VideoCameraOutlined /> },
-                  { label: "🎞️ Series (multi-shot)", value: "series", icon: <AppstoreOutlined /> },
+                  { label: "Single video", value: "single", icon: <VideoCameraOutlined /> },
+                  { label: "Series · multi-shot", value: "series", icon: <AppstoreOutlined /> },
                 ]}
                 style={{ marginBottom: 16 }}
               />
               {agentMode === "series" && (
-                <Card size="small" title="🎞️ Make a series — same simple flow, one job per shot, in order"
-                  style={{ marginBottom: 16, borderColor: "#6b4e12" }}>
+                <Card className="series-card" size="small" title="Make a series">
                   <Row gutter={12} align="bottom">
                     <Col xs={24} lg={10}>
                       <Text strong>Series topic</Text>
@@ -952,14 +965,14 @@ export default function App() {
                   {seriesFiles.length > 0 && (
                     <Space wrap style={{ marginTop: 8 }}>
                       {seriesFiles.map((f, i) => (
-                        <Tag key={f.name + i} closable onClose={() => setSeriesFiles(seriesFiles.filter((_, x) => x !== i))}>📎 {f.name}</Tag>
+                        <Tag key={f.name + i} closable onClose={() => setSeriesFiles(seriesFiles.filter((_, x) => x !== i))}>{f.name}</Tag>
                       ))}
                     </Space>
                   )}
                   <Paragraph type="secondary" style={{ margin: "10px 0 0" }}>
                     Uses the Mode / Model / Resolution / Length / Steps from the form on the left as the series template
                     (Recreate mode needs an attached reference video). Shots queue one-by-one and appear grouped
-                    under <b>Jobs → 🎞️ Series</b>. Or just chat: <i>“Make a series of 4 videos about…”</i>
+                    under <b>Jobs → Series</b>. Or just chat: <i>“Make a series of 4 videos about…”</i>
                   </Paragraph>
                   {seriesError && <Alert type="error" message={seriesError} showIcon style={{ marginTop: 10 }} />}
                 </Card>
@@ -1000,12 +1013,12 @@ export default function App() {
                   )}
                   <Prompts style={{ margin: "12px 0" }}
                     items={[
-                      { key: "make", icon: <SendOutlined />, label: "Make a video", description: "🎬 cat on the moon, 5 seconds" },
-                      { key: "plan", icon: <SyncOutlined />, label: "Plan 3 shots", description: "📋 storyboard for a coffee ad" },
-                      { key: "recreate", icon: <ReloadOutlined />, label: "Recreate attached video", description: "♻️ same motion, neon night" },
-                      { key: "check", icon: <RobotOutlined />, label: "Check latest job", description: "🔍 status report" },
-                      { key: "templates", icon: <ExperimentOutlined />, label: "Show templates", description: "🧩 model templates + this chat's default" },
-                      { key: "series", icon: <AppstoreOutlined />, label: "Make a series", description: "🎞️ 4 videos, one robot surfer" },
+                      { key: "make", icon: <SendOutlined />, label: "Make a video", description: "cat on the moon, 5 seconds" },
+                      { key: "plan", icon: <SyncOutlined />, label: "Plan 3 shots", description: "storyboard for a coffee ad" },
+                      { key: "recreate", icon: <ReloadOutlined />, label: "Recreate attached video", description: "same motion, neon night" },
+                      { key: "check", icon: <RobotOutlined />, label: "Check latest job", description: "status report" },
+                      { key: "templates", icon: <ExperimentOutlined />, label: "Show templates", description: "model templates + this chat's default" },
+                      { key: "series", icon: <AppstoreOutlined />, label: "Make a series", description: "4 videos, one robot surfer" },
                     ]}
                     onItemClick={(info) => {
                       const q = {
@@ -1023,7 +1036,7 @@ export default function App() {
                     <Space wrap style={{ marginBottom: 8 }}>
                       {agentFiles.map((f, i) => (
                         <Tag key={f.name + i} closable onClose={() => setAgentFiles(agentFiles.filter((_, x) => x !== i))}>
-                          📎 {f.name}
+                          {f.name}
                         </Tag>
                       ))}
                     </Space>
@@ -1033,7 +1046,7 @@ export default function App() {
                     onChange={setAgentInput}
                     onSubmit={(text) => sendToAgent(text)}
                     loading={agentSending}
-                    placeholder="e.g. Recreate the previous video as neon… / Make a vertical 5-second video of a surfer… (📎 attach media, or refer to a past result)"
+                    placeholder="e.g. Recreate the previous video as neon… / Make a vertical 5-second video of a surfer… (attach media, or refer to a past result)"
                     prefix={
                       <Upload multiple accept="video/*,image/*,audio/*" showUploadList={false}
                         beforeUpload={(file) => { setAgentFiles((prev) => [...prev, file]); return false; }}>
@@ -1042,19 +1055,19 @@ export default function App() {
                     }
                   />
                   <div ref={chatEndRef} />
-                  <Text type="secondary">
-                    Oris uses named model templates (Video Generator, Video Generator with Ref., VACE Edit…) — explicit requests win, and “always use VACE Edit for recreates” makes it this chat’s default. Try: “What templates do you have?”, “Recreate the previous video as neon”, “Use the frame at 2 seconds from the last video and animate it”, “Inspect the latest result”, “Regenerate it with a new seed”.
+                  <Text type="secondary" style={{ fontSize: 12.5 }}>
+                    Try: “What templates do you have?”, “Recreate the previous video as neon”, “Regenerate it with a new seed”.
                   </Text>
                 </Col>
               </Row>
             </Card>
           </Col>
         </Row>
-      </Content>
+        </div></Content>
 
-      <Footer style={{ textAlign: "center" }}>
-        Pipeline: this site → queue → WanGP (<code>python wgp.py --process settings.json</code>, in-process
-        <code> shared.api</code>, or the Colab GPU bridge). Set <code>WANGP_MODE=live|cli|api|colab</code> + <code>WANGP_ROOT</code>/<code>WANGP_COLAB_URL</code> on the server. See README.md.
+      <Footer className="app-footer">
+        Antwan studio · Queue → WanGP (<code>wgp.py --process</code> / in-process / Colab bridge) ·
+        Mode <code>WANGP_MODE=live|cli|api|colab</code> · Docs in README.md
       </Footer>
 
       {/* Mobile-app bottom tab bar (<=900px only, see index.css) */}

@@ -254,6 +254,12 @@ Frontend development: run the backend above, then `cd frontend && npm run dev`
 **Ant Design** (`antd` — Layout/Form/Upload/Progress/Tag/…) and **Ant Design X**
 (`@ant-design/x` — `Bubble` chat, `Sender`, `ThoughtChain` tool traces,
 `Conversations` sessions, `Prompts` quick actions) for Oris, dark theme.
+The visual design is one system (`frontend/src/main.jsx` theme tokens +
+`index.css`): deep-slate surfaces, a single indigo accent, max-width 1320px
+page, sticky blurred header with a compact status pill (live/Colab/WanGP
+ready), consistent `.section-card` panels, dashed full-width media slots,
+card-style jobs with hover lift, and plain copy (no emoji clutter); the API
+key + JSON passthrough live together under **Advanced**.
 On phones it behaves like an app: sticky compact header, a bottom tab bar
 (Create / Jobs / Oris / Setup, ≤900px), touch-sized targets, 16px inputs (no
 iOS focus zoom), safe-area padding. (A responsive web app — no PWA/install

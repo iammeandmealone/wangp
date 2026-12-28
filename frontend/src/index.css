@@ -1,37 +1,198 @@
-body { margin: 0; background: #0d1117; }
-.job-media { width: 100%; max-height: 360px; border-radius: 8px; background: #000; margin-top: 8px; }
-.agent-chat-box { max-height: 520px; overflow-y: auto; padding-right: 4px; }
+/* Antwan studio — design system
+   Deep-slate studio theme with one indigo accent. Layout classes are used
+   from App.jsx; component polish lives here so JSX stays semantic. */
+
+:root { color-scheme: dark; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  margin: 0;
+  color: #e8ebf3;
+  background:
+    radial-gradient(900px 480px at 12% -10%, rgba(99, 102, 241, 0.14), transparent 60%),
+    radial-gradient(800px 440px at 88% -12%, rgba(168, 85, 247, 0.10), transparent 55%),
+    #0b0e13;
+  background-attachment: fixed;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+* { -webkit-tap-highlight-color: transparent; }
+
+::selection { background: rgba(99, 102, 241, 0.45); }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #263048; border-radius: 8px; border: 2px solid #0b0e13; }
+::-webkit-scrollbar-track { background: transparent; }
+
+.ant-layout { background: transparent; }
+.ant-btn { font-weight: 600; }
+.ant-tag { border-radius: 999px; font-weight: 600; }
+.ant-form-item-label > label { font-weight: 600; color: #c3c9d8; font-size: 13.5px; }
+.ant-descriptions .ant-descriptions-item-label { color: #667085; }
+
+/* ---------- header ---------- */
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 200;
+  height: auto;
+  line-height: 1.4;
+  background: rgba(11, 14, 19, 0.85) !important;
+  border-bottom: 1px solid #1b2333;
+  backdrop-filter: blur(12px);
+}
+.header-inner {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 12px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.brand-mark {
+  width: 42px; height: 42px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 12px;
+  font-size: 20px; color: #fff;
+  background: linear-gradient(135deg, #6366f1, #a855f7 55%, #ec4899);
+  box-shadow: 0 8px 24px rgba(99, 102, 241, 0.35);
+}
+.brand-name { font-size: 21px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.15; }
+.brand-sub { color: #8b93a7; font-size: 12.5px; white-space: nowrap; }
+.status-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 7px 13px;
+  border: 1px solid #263048; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 13px; font-weight: 600; color: #d5dae6; white-space: nowrap;
+}
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.15); flex: none; }
+.status-dot.is-colab { background: #a78bfa; box-shadow: 0 0 0 4px rgba(167, 139, 250, 0.18); }
+.status-dot.warn { background: #fbbf24; box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.15); }
+
+/* ---------- page + cards ---------- */
+.page-wrap { max-width: 1320px; margin: 0 auto; padding: 24px 24px 16px; }
+.section-card.ant-card {
+  border-radius: 16px;
+  border: 1px solid #1e2635;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 140px), #12161f;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+}
+.section-card .ant-card-head { border-bottom: 1px solid #1b2333; min-height: 54px; }
+.section-card .ant-card-head-title { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+.card-sub { display: block; color: #8b93a7; font-size: 13px; margin-bottom: 14px; }
+.anchor-section { scroll-margin-top: 84px; }
+
+/* ---------- create form ---------- */
+.mode-segmented {
+  padding: 4px;
+  background: #0d1119 !important;
+  border: 1px solid #1e2635;
+  border-radius: 12px;
+}
+.mode-segmented .ant-segmented-item { border-radius: 8px; }
+.mode-segmented .ant-segmented-thumb { border-radius: 8px; background: #262d42; }
+.form-section-title {
+  display: flex; align-items: center; gap: 12px;
+  margin: 22px 0 12px;
+  color: #9aa3b8; font-size: 11px; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase;
+}
+.form-section-title::after { content: ""; flex: 1; height: 1px; background: #1e2635; }
+.form-section-title:first-child { margin-top: 0; }
+
+/* media slots: full-width dashed drop zones */
+.upload-slot { width: 100%; }
+.upload-slot .ant-upload-wrapper, .upload-slot .ant-upload-select { width: 100%; display: block; }
+.upload-slot .ant-btn {
+  width: 100%; height: auto; min-height: 54px;
+  border: 1.5px dashed #2b3852; border-radius: 12px;
+  background: rgba(99, 102, 241, 0.06); color: #c7cbf5;
+  font-weight: 600; font-size: 14px;
+}
+.upload-slot .ant-btn:hover { border-color: #6366f1 !important; color: #e0e3ff !important; background: rgba(99, 102, 241, 0.12); }
+.upload-slot .ant-upload-list { margin-top: 8px; }
+.upload-slot .ant-upload-list-item {
+  border: 1px solid #263048; border-radius: 10px; background: rgba(255, 255, 255, 0.03);
+  padding: 6px 10px; margin-top: 0;
+}
+.submit-btn {
+  height: 50px !important;
+  font-size: 16px !important; font-weight: 700 !important;
+  border-radius: 12px !important;
+  box-shadow: 0 10px 26px rgba(99, 102, 241, 0.35);
+}
+
+/* ---------- jobs ---------- */
+.job-card.ant-card {
+  border-radius: 14px;
+  border: 1px solid #1e2635;
+  background: #141926;
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+.job-card.ant-card:hover { border-color: #2e3a56; transform: translateY(-1px); }
+.prompt-text { font-size: 15px; line-height: 1.55; color: #e8ebf3; }
+.job-media {
+  display: block; width: 100%; max-height: 380px;
+  object-fit: contain;
+  border-radius: 12px; border: 1px solid #232c3f;
+  background: #000; margin-top: 10px;
+}
+.empty-state { padding: 36px 0 12px; }
+
+/* ---------- credentials / wangp panels ---------- */
+.credential-steps { margin: 0 0 16px; padding-left: 20px; color: #9aa3b8; font-size: 13.5px; line-height: 1.75; }
+.credential-steps strong { color: #d5dae6; }
+
+/* ---------- Oris chat ---------- */
+.agent-chat-box {
+  max-height: 520px; overflow-y: auto;
+  background: #0d1119;
+  border: 1px solid #1b2333; border-radius: 14px;
+  padding: 16px; margin-bottom: 4px;
+}
+.series-card.ant-card {
+  margin-bottom: 16px;
+  border: 1px solid #343a55 !important;
+  background: rgba(99, 102, 241, 0.05);
+  border-radius: 14px;
+}
 pre.tool-detail {
-  background: rgba(0,0,0,.35); border-radius: 8px; padding: 8px;
+  background: #0a0d13; border: 1px solid #1e2635; color: #a5b4cf;
+  border-radius: 10px; padding: 10px 12px;
   font-size: 12px; overflow-x: auto; white-space: pre-wrap; margin: 6px 0 0;
 }
 
-/* --- mobile-app shell: hidden on desktop, shown <=900px (see App.jsx) --- */
-* { -webkit-tap-highlight-color: transparent; }
+/* ---------- footer ---------- */
+.app-footer {
+  background: transparent !important;
+  border-top: 1px solid #161c28;
+  color: #667085; font-size: 12.5px; text-align: center;
+  padding: 18px 24px 28px;
+}
+.app-footer code { color: #9aa3b8; }
+
+/* ---------- mobile-app shell: hidden on desktop, shown <=900px ---------- */
 .mobile-tabbar { display: none; }
 .mobile-tab-spacer { display: none; }
 
 @media (max-width: 900px) {
-  /* compact, sticky app header */
-  .app-header {
-    position: sticky !important;
-    top: 0;
-    z-index: 100;
-    padding: 10px 14px !important;
-    backdrop-filter: blur(10px);
-    background: rgba(13, 17, 23, 0.92) !important;
-  }
-  .app-header h3 { font-size: 20px !important; }
-  .app-content { padding: 12px 12px 16px !important; }
-
-  /* anchored panels land below the sticky header, not under it */
+  .header-inner { padding: 10px 14px; }
+  .brand-name { font-size: 19px; }
+  .page-wrap { padding: 14px 12px 12px; }
   .anchor-section { scroll-margin-top: 76px; }
 
-  /* denser cards, touch-friendly targets */
-  .ant-card-body { padding: 14px; }
-  .ant-btn { min-height: 40px; }
-  .agent-chat-box { max-height: 60vh; }
-  .ant-segmented-item-label { font-size: 12px; }
+  .section-card .ant-card-body { padding: 16px 14px; }
+  .ant-btn { min-height: 42px; }
+  .submit-btn { min-height: 52px; }
+  .agent-chat-box { max-height: 60vh; padding: 12px; }
+  .mode-segmented .ant-segmented-item-label { font-size: 12px; }
   .job-media { max-height: 280px; }
 
   /* 16px inputs stop iOS Safari from auto-zooming on focus */
@@ -46,16 +207,16 @@ pre.tool-detail {
     position: fixed;
     left: 0; right: 0; bottom: 0;
     z-index: 1000;
-    background: rgba(13, 17, 23, 0.96);
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(11, 14, 19, 0.94);
+    border-top: 1px solid #1e2635;
     padding-bottom: env(safe-area-inset-bottom);
-    backdrop-filter: blur(10px);
+    backdrop-filter: blur(12px);
   }
   .mobile-tabbar button {
     flex: 1;
     background: none;
     border: 0;
-    color: #8b949e;
+    color: #8b93a7;
     min-height: 58px;
     display: flex;
     flex-direction: column;
@@ -63,9 +224,16 @@ pre.tool-detail {
     justify-content: center;
     gap: 2px;
     font-size: 11px;
+    font-weight: 600;
     cursor: pointer;
   }
-  .mobile-tabbar button.active { color: #f59e0b; }
+  .mobile-tabbar button:focus-visible { outline: 2px solid #6366f1; outline-offset: -2px; }
+  .mobile-tabbar button.active { color: #a5b4fc; }
   .mobile-tabbar .anticon { font-size: 20px; }
   .mobile-tab-spacer { display: block; height: 72px; }
+}
+
+@media (max-width: 560px) {
+  .brand-sub { display: none; }
+  .status-pill { font-size: 12px; padding: 6px 10px; }
 }
