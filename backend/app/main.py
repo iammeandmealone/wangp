@@ -111,7 +111,8 @@ def _require_mode_files(mode: str, saved: list[Path]) -> None:
 
 
 @app.get("/api/health")
-def health():
+def health(x_instance_id: Optional[str] = Header(default="default")):
+    clean_instance = "".join(ch for ch in (x_instance_id or "default") if ch.isalnum() or ch in "_-") or "default"
     oris_info = {
         "name": oris.AGENT_NAME,
         "reference": "built with official Deepy (docs/DEEPY.md) as reference — our own implementation",
@@ -122,6 +123,7 @@ def health():
     }
     return {
         "ok": True,
+        "instance_id": clean_instance,
         "mode": config.WANGP_MODE,
         "wangp_root": str(config.WANGP_ROOT),
         "wangp_found": (config.WANGP_ROOT / "wgp.py").exists(),
