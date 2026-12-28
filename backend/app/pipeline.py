@@ -11,18 +11,23 @@ is_cancelled() -> bool lets the worker stop a run.
    transforms a reference video (colour grade / B&W / sepia / mirror / speed /
    vertical crop...) into a NEW mp4. Works live anywhere. Not AI diffusion —
    for AI models use cli/api below.
-2) FakePipeline — simulates denoising, copies an uploaded video or renders a
-   text GIF (Pillow) as output. Fast CI/demo stub, kept for tests.
-3) CliPipeline  — the documented headless path:
+2) CliPipeline  — the documented headless path:
        python wgp.py --process settings.json --output-dir OUT
    We build the settings.json WanGP's "Export Settings" button produces,
    stream stdout, parse "[step/total]" progress, handle cancel/timeout.
-4) ApiPipeline  — the documented in-process path:
+3) ApiPipeline  — the documented in-process path:
        from shared.api import init
        session = init(root=WanGP_ROOT, output_dir=...)
        job = session.submit_task(settings, callbacks=...)
        result = job.result()   # result.success, result.generated_files
    Required when WanGP is *not* run as a subprocess (plugins, embedding).
+4) ColabPipeline — GPU without owning one: submits the same WanGP settings
+   (+ input files) over HTTP to a bridge running inside a Google Colab GPU
+   runtime (colab/wangp_colab_bridge.py), polls progress there, and
+   downloads the finished outputs. The runtime can be started by hand in
+   the Colab UI notebook, via the official Colab CLI (`colab new --gpu T4`
+   + `colab exec`), or provisioned via the official Colab API/MCP — the
+   bridge protocol is the same either way; only WANGP_COLAB_URL/token differ.
 """
 from __future__ import annotations
 
@@ -36,6 +41,10 @@ import sys
 import textwrap
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
 import zlib
 from collections import deque
 from pathlib import Path
@@ -107,81 +116,6 @@ def build_settings(job: dict, input_paths: list[Path]) -> dict:
     if isinstance(extra, dict):
         settings.update(extra)
     return settings
-
-
-# --------------------------------------------------------------------------- #
-# Fake pipeline (demo / CI)
-# --------------------------------------------------------------------------- #
-class FakePipeline:
-    def run(self, job, input_paths, output_dir: Path, progress_cb, is_cancelled):
-        output_dir.mkdir(parents=True, exist_ok=True)
-        total = max(config.FAKE_SECONDS, 0.5)
-        stages = [(5, "Loading model"), (15, "Encoding reference"), (80, "Denoising"), (95, "VAE decoding"), (100, "Done")]
-        start = time.monotonic()
-        while True:
-            if is_cancelled():
-                raise Cancelled()
-            elapsed = time.monotonic() - start
-            pct = min(99, int(elapsed / total * 100))
-            stage = next((s for limit, s in stages if pct <= limit), "Denoising")
-            progress_cb(pct, stage)
-            if elapsed >= total:
-                break
-            time.sleep(0.1)
-        if is_cancelled():
-            raise Cancelled()
-
-        video_inputs = [p for p in input_paths if p.suffix.lower() in VIDEO_EXTS]
-        if video_inputs:
-            # "Recreated" output: in fake mode we copy the reference so the
-            # player/download flow is exercised end-to-end.
-            dest = output_dir / f"recreated_{job['id'][:8]}{video_inputs[0].suffix.lower()}"
-            shutil.copyfile(video_inputs[0], dest)
-            progress_cb(100, "Done (fake pipeline)")
-            return [dest]
-
-        if job.get("mode") == "text_to_image":
-            dest = output_dir / f"generated_{job['id'][:8]}.png"
-            self._render_text_png(job.get("prompt", "WanGP"), dest)
-            progress_cb(100, "Done (fake pipeline)")
-            return [dest]
-
-        dest = output_dir / f"generated_{job['id'][:8]}.gif"
-        self._render_text_gif(job.get("prompt", "WanGP"), dest, is_cancelled)
-        progress_cb(100, "Done (fake pipeline)")
-        return [dest]
-
-    @staticmethod
-    def _render_text_png(prompt: str, dest: Path) -> None:
-        try:
-            from PIL import Image, ImageDraw
-        except ImportError as exc:  # pragma: no cover
-            raise PipelineError("Fake pipeline needs Pillow: pip install pillow") from exc
-        img = Image.new("RGB", (512, 320), (24, 32, 64))
-        d = ImageDraw.Draw(img)
-        d.ellipse([226, 110, 286, 170], fill=(255, 190, 60))
-        d.text((16, 280), (prompt or "generated image")[:70], fill=(255, 255, 255))
-        d.text((16, 16), "FAKE image (no GPU pipeline)", fill=(160, 200, 255))
-        img.save(dest)
-
-    @staticmethod
-    def _render_text_gif(prompt: str, dest: Path, is_cancelled) -> None:
-        try:
-            from PIL import Image, ImageDraw
-        except ImportError as exc:  # pragma: no cover
-            raise PipelineError("Fake pipeline needs Pillow: pip install pillow") from exc
-        frames, w, h = [], 320, 180
-        label = (prompt or "generated video")[:60]
-        for i in range(12):
-            if is_cancelled():
-                raise Cancelled()
-            img = Image.new("RGB", (w, h), (18 + i * 8, 24, 48 + i * 10))
-            d = ImageDraw.Draw(img)
-            d.ellipse([140 + i * 4, 60, 180 + i * 4, 100], fill=(255, 190, 60))
-            d.text((12, 140), label, fill=(255, 255, 255))
-            d.text((12, 12), f"FAKE  frame {i+1}/12", fill=(160, 200, 255))
-            frames.append(img)
-        frames[0].save(dest, save_all=True, append_images=frames[1:], duration=120, loop=0)
 
 
 # --------------------------------------------------------------------------- #
@@ -317,7 +251,7 @@ class ApiPipeline:
 
 
 # --------------------------------------------------------------------------- #
-# Live pipeline: REAL cpu video processing with ffmpeg (no GPU, no fake copy).
+# Live pipeline: REAL cpu video processing with ffmpeg (no GPU).
 # - text_to_video : procedurally renders an animated mp4 from the prompt
 # - text_to_image : renders a real PNG from the prompt
 # - image_to_video: animates a still image (zoompan + fades) into mp4
@@ -565,11 +499,134 @@ class LivePipeline:
         return [dest]
 
 
-_PIPELINES = {"fake": FakePipeline, "live": LivePipeline, "cli": CliPipeline, "api": ApiPipeline}
+# --------------------------------------------------------------------------- #
+# Colab GPU bridge pipeline: WanGP runs inside a Google Colab GPU runtime,
+# this adapter submits settings+files over HTTP, polls, downloads outputs.
+# Bridge: colab/wangp_colab_bridge.py — protocol:
+#   POST /bridge/jobs          multipart(settings JSON, files[]) -> {job_id}
+#   GET  /bridge/jobs/{id}     -> {status, progress, stage, error, outputs[]}
+#   POST /bridge/jobs/{id}/cancel
+#   GET  /bridge/jobs/{id}/outputs/{name}
+# --------------------------------------------------------------------------- #
+class ColabPipeline:
+    @property
+    def _base(self) -> str:
+        return (config.WANGP_COLAB_URL or "").rstrip("/")
+
+    def _request(self, method: str, path: str, body: bytes | None = None,
+                 content_type: str | None = None, timeout: float = 30) -> bytes:
+        req = urllib.request.Request(self._base + path, data=body, method=method)
+        if config.WANGP_COLAB_TOKEN:
+            req.add_header("X-Bridge-Token", config.WANGP_COLAB_TOKEN)
+        if content_type:
+            req.add_header("Content-Type", content_type)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as e:
+            detail = e.read()[:300].decode("utf-8", "replace") if hasattr(e, "read") else ""
+            raise PipelineError(f"Colab bridge HTTP {e.code} on {method} {path}: {detail}")
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise PipelineError(
+                f"Colab bridge unreachable at {self._base or '(WANGP_COLAB_URL unset)'} ({e}) — "
+                "is the Colab notebook/bridge still running, and is WANGP_COLAB_URL its current public URL?")
+
+    def _json(self, method: str, path: str, body: bytes | None = None,
+              content_type: str | None = None, timeout: float = 30) -> dict:
+        try:
+            return json.loads(self._request(method, path, body, content_type, timeout))
+        except PipelineError:
+            raise
+        except Exception as e:
+            raise PipelineError(f"Colab bridge returned invalid JSON on {method} {path}: {e}")
+
+    @staticmethod
+    def _multipart(settings_json: str, input_paths: list[Path]) -> tuple[bytes, str]:
+        boundary = "----wangp-colab-" + uuid.uuid4().hex
+        parts: list[bytes] = []
+        parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"settings\"\r\n\r\n{settings_json}\r\n".encode())
+        for p in input_paths:
+            fname = Path(p).name.replace('"', "_")
+            parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"{fname}\"\r\nContent-Type: application/octet-stream\r\n\r\n".encode())
+            parts.append(Path(p).read_bytes())
+            parts.append(b"\r\n")
+        parts.append(f"--{boundary}--\r\n".encode())
+        return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+    def run(self, job, input_paths, output_dir: Path, progress_cb, is_cancelled):
+        output_dir.mkdir(parents=True, exist_ok=True)
+        if not self._base:
+            raise PipelineError(
+                "WANGP_MODE=colab but WANGP_COLAB_URL is not set — start "
+                "colab/wangp_colab_bridge.py inside a Colab GPU runtime "
+                "(see README 'GPU on Colab') and set WANGP_COLAB_URL to its public URL"
+            )
+        # Settings carry basenames only: input files travel with the request
+        # and the bridge rewrites them to its local paths.
+        settings = build_settings(job, [Path(Path(p).name) for p in input_paths])
+        body, ctype = self._multipart(json.dumps(settings), list(input_paths))
+        progress_cb(3, "Submitting job to the Colab GPU bridge…")
+        submitted = self._json("POST", "/bridge/jobs", body, ctype, timeout=300)
+        bridge_id = str(submitted.get("job_id") or "")
+        if not bridge_id:
+            raise PipelineError(f"Colab bridge did not return a job_id: {submitted!r}")
+
+        started = time.monotonic()
+        last_pct = -1
+        while True:
+            if is_cancelled():
+                try:
+                    self._request("POST", f"/bridge/jobs/{bridge_id}/cancel", b"", timeout=10)
+                except Exception:
+                    pass
+                raise Cancelled()
+            if config.WANGP_TIMEOUT_SECONDS and time.monotonic() - started > config.WANGP_TIMEOUT_SECONDS:
+                try:
+                    self._request("POST", f"/bridge/jobs/{bridge_id}/cancel", b"", timeout=10)
+                except Exception:
+                    pass
+                raise PipelineError(f"Colab GPU job timed out after {config.WANGP_TIMEOUT_SECONDS}s")
+            st = self._json("GET", f"/bridge/jobs/{bridge_id}")
+            status = str(st.get("status") or "")
+            pct = st.get("progress")
+            pct = int(pct) if isinstance(pct, (int, float)) else 0
+            if pct != last_pct:
+                last_pct = pct
+                progress_cb(max(3, min(97, pct)), str(st.get("stage") or "Generating on Colab GPU…")[:160])
+            if status == "succeeded":
+                break
+            if status == "failed":
+                raise PipelineError(f"Colab GPU job failed: {st.get('error') or 'unknown error'}")
+            if status == "cancelled":
+                raise Cancelled()
+            time.sleep(max(0.05, float(config.WANGP_COLAB_POLL_SECONDS or 2)))
+
+        outputs: list[Path] = []
+        for name in st.get("outputs") or []:
+            safe = Path(str(name)).name
+            if not safe:
+                continue
+            data = self._request("GET", f"/bridge/jobs/{bridge_id}/outputs/{urllib.parse.quote(safe)}", timeout=300)
+            if not data:
+                raise PipelineError(f"Colab bridge returned an empty output file: {safe}")
+            dest = output_dir / safe
+            n = 1
+            while dest.exists():
+                dest = output_dir / f"{dest.stem}_{n}{dest.suffix}"
+                n += 1
+            dest.write_bytes(data)
+            outputs.append(dest)
+        if not outputs:
+            raise PipelineError("Colab GPU job succeeded but produced no downloadable outputs")
+        progress_cb(100, "Done (Colab GPU bridge)")
+        return outputs
+
+
+_PIPELINES = {"live": LivePipeline, "cli": CliPipeline, "api": ApiPipeline, "colab": ColabPipeline}
 
 
 def get_pipeline():
     cls = _PIPELINES.get(config.WANGP_MODE)
     if cls is None:
-        raise PipelineError(f"Unknown WANGP_MODE={config.WANGP_MODE!r} (use fake|live|cli|api)")
+        raise PipelineError(f"Unknown WANGP_MODE={config.WANGP_MODE!r} (use live|cli|api|colab)")
     return cls()

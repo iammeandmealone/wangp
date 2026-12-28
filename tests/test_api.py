@@ -1,4 +1,4 @@
-"""End-to-end test with the fake pipeline (no GPU / no WanGP needed).
+"""End-to-end API tests with the real live pipeline (ffmpeg, no GPU needed).
 
 Run: pip install -r backend/requirements.txt pytest httpx
      python -m pytest tests/ -q
@@ -9,12 +9,30 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-os.environ.setdefault("WANGP_MODE", "fake")
-os.environ.setdefault("WANGP_FAKE_SECONDS", "1")
+os.environ.setdefault("WANGP_MODE", "live")
 os.environ.setdefault("DATA_DIR", str(Path(__file__).resolve().parents[1] / "data" / "test"))
 
 from fastapi.testclient import TestClient  # noqa: E402
 from app.main import app  # noqa: E402
+
+
+_TINY_MP4: bytes | None = None
+
+
+def _tiny_mp4() -> bytes:
+    """A real 0.5s mp4 generated with ffmpeg (live pipeline needs real media)."""
+    global _TINY_MP4
+    if _TINY_MP4 is None:
+        import subprocess
+        import tempfile
+        from imageio_ffmpeg import get_ffmpeg_exe
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "ref.mp4"
+            subprocess.run([get_ffmpeg_exe(), "-y", "-f", "lavfi", "-i",
+                            "color=c=red:s=160x90:d=0.5:r=12", "-pix_fmt", "yuv420p", str(p)],
+                           check=True, capture_output=True)
+            _TINY_MP4 = p.read_bytes()
+    return _TINY_MP4
 
 
 def wait_for(client, job_id, timeout=30):
@@ -29,7 +47,7 @@ def wait_for(client, job_id, timeout=30):
 
 def test_health_and_text_to_video():
     with TestClient(app) as client:
-        assert client.get("/api/health").json()["mode"] == "fake"
+        assert client.get("/api/health").json()["mode"] == "live"
         r = client.post("/api/jobs", data={
             "mode": "text_to_video", "prompt": "a cat on the moon",
             "model_type": "ltx2_22B_distilled",
@@ -42,15 +60,19 @@ def test_health_and_text_to_video():
         assert f.status_code == 200 and len(f.content) > 0
 
 
-def test_video_recreate_copies_reference_in_fake_mode():
+def test_video_recreate_transforms_reference_in_live_mode():
     with TestClient(app) as client:
+        original = _tiny_mp4()
         r = client.post("/api/jobs", data={
             "mode": "video_recreate", "prompt": "same motion, neon night",
-        }, files=[("files", ("ref.mp4", b"\x00\x00fake-mp4-bytes", "video/mp4"))])
+        }, files=[("files", ("ref.mp4", original, "video/mp4"))])
         assert r.status_code == 201, r.text
         job = wait_for(client, r.json()["id"])
         assert job["status"] == "succeeded", job
         assert job["output_names"][0].endswith(".mp4")
+        out = client.get(f"/api/jobs/{job['id']}/files/{job['output_names'][0]}")
+        # live mode really transforms: new mp4 bytes, not a copy of the upload
+        assert out.status_code == 200 and out.content[4:8] == b"ftyp" and out.content != original
 
 
 def test_build_settings_uses_official_wangp_keys():

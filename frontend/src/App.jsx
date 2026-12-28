@@ -233,7 +233,6 @@ export default function App() {
   }
 
   const agent = health?.oris || health?.agent || {};  // Oris (health.agent kept as alias)
-  const pipelineFake = health?.mode === "fake";
 
   const bubbleItems = agentMessages.map((m) => ({
     key: m.id,
@@ -300,10 +299,10 @@ export default function App() {
         </div>
         {health ? (
           <Space wrap>
-            <Badge status={pipelineFake ? "warning" : "success"} />
-            <Tag color={pipelineFake ? "warning" : "success"}>
-              {pipelineFake ? "DEMO pipeline (fake) — set WANGP_MODE=live|cli|api"
-                : health.mode === "live" ? "🔴 LIVE pipeline — real video processing right now (CPU/ffmpeg; cli/api = AI models)"
+            <Badge status="success" />
+            <Tag color="success">
+              {health.mode === "live" ? "🔴 LIVE pipeline — real video processing right now (CPU/ffmpeg; cli/api/colab = AI models)"
+                : health.mode === "colab" ? "☁️ Colab GPU pipeline — jobs run on your Colab runtime via the bridge (AI models; keep the notebook running)"
                 : `WanGP pipeline: ${health.mode}${health.wangp_found ? "" : " (WanGP not found!)"}`}
             </Tag>
           </Space>
@@ -622,8 +621,8 @@ export default function App() {
       </Content>
 
       <Footer style={{ textAlign: "center" }}>
-        Pipeline: this site → queue → WanGP (<code>python wgp.py --process settings.json</code> or in-process
-        <code> shared.api</code>). Set <code>WANGP_MODE=fake|cli|api</code> + <code>WANGP_ROOT</code> on the server. See README.md.
+        Pipeline: this site → queue → WanGP (<code>python wgp.py --process settings.json</code>, in-process
+        <code> shared.api</code>, or the Colab GPU bridge). Set <code>WANGP_MODE=live|cli|api|colab</code> + <code>WANGP_ROOT</code>/<code>WANGP_COLAB_URL</code> on the server. See README.md.
       </Footer>
     </Layout>
   );

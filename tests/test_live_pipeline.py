@@ -1,8 +1,8 @@
 """Live pipeline tests: REAL ffmpeg-rendered/transformed video, no GPU.
 
-Unlike fake mode (which copies the upload), live mode must produce a brand
-new mp4 — text-to-video renders frames, recreate applies real filters.
-These tests monkeypatch WANGP_MODE=live (the worker reads it at run time).
+Live mode must produce a brand new mp4 — text-to-video renders frames,
+recreate applies real filters. These tests monkeypatch WANGP_MODE=live
+(the worker reads it at run time).
 """
 import os
 import subprocess
@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-os.environ.setdefault("WANGP_MODE", "fake")  # other tests; live patched per-test below
+os.environ.setdefault("WANGP_MODE", "live")
 os.environ.setdefault("DATA_DIR", str(Path(__file__).resolve().parents[1] / "data" / "test"))
 
 import pytest  # noqa: E402
@@ -82,7 +82,7 @@ def test_live_recreate_actually_transforms_video():
         assert job["status"] == "succeeded", job
         out = client.get(f"/api/jobs/{job['id']}/files/{job['output_names'][0]}").content
         assert is_mp4(out)
-        assert out != original  # transformed, NOT a copy (fake mode would copy)
+        assert out != original  # transformed, NOT a copy of the upload
 
 
 def test_live_image_to_video_and_text_to_image():

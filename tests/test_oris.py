@@ -1,4 +1,4 @@
-"""Tests for Oris — our own agent (backend/app/oris.py) with the fake pipeline.
+"""Tests for Oris — our own agent (backend/app/oris.py) with the real live pipeline.
 
 Oris is built with official Deepy as reference; /api/oris/* and
 /api/deepy/* remain working aliases of /api/oris/*.
@@ -9,12 +9,30 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-os.environ.setdefault("WANGP_MODE", "fake")
-os.environ.setdefault("WANGP_FAKE_SECONDS", "1")
+os.environ.setdefault("WANGP_MODE", "live")
 os.environ.setdefault("DATA_DIR", str(Path(__file__).resolve().parents[1] / "data" / "test"))
 
 from fastapi.testclient import TestClient  # noqa: E402
 from app.main import app  # noqa: E402
+
+
+_TINY_MP4: bytes | None = None
+
+
+def _tiny_mp4() -> bytes:
+    """A real 0.5s mp4 generated with ffmpeg (live pipeline needs real media)."""
+    global _TINY_MP4
+    if _TINY_MP4 is None:
+        import subprocess
+        import tempfile
+        from imageio_ffmpeg import get_ffmpeg_exe
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "ref.mp4"
+            subprocess.run([get_ffmpeg_exe(), "-y", "-f", "lavfi", "-i",
+                            "color=c=red:s=160x90:d=0.5:r=12", "-pix_fmt", "yuv420p", str(p)],
+                           check=True, capture_output=True)
+            _TINY_MP4 = p.read_bytes()
+    return _TINY_MP4
 
 
 def wait_for(client, job_id, timeout=30):
@@ -142,9 +160,9 @@ def test_agent_recreate_needs_attached_video():
         out = send(client, sid, "Recreate this video as a rainy neon night scene")
         gen = [s for s in out["steps"] if s["tool"] == "generate_video"]
         assert gen and gen[0]["status"] == "needs_input", out["steps"]
-        # with the video attached it queues a recreate job (fake mode copies it)
+        # with the video attached it queues a recreate job (live mode transforms it)
         out2 = send(client, sid, "Recreate this video as a rainy neon night scene",
-                    files=[("files", ("ref.mp4", b"\x00\x00fake-mp4", "video/mp4"))])
+                    files=[("files", ("ref.mp4", _tiny_mp4(), "video/mp4"))])
         gen2 = [s for s in out2["steps"] if s["tool"] == "generate_video"][0]
         assert gen2["status"] == "queued", gen2
         job = wait_for(client, gen2["job_id"])
@@ -212,7 +230,7 @@ def test_agent_spoken_model_name_steers_generation():
     with TestClient(app) as client:
         sid = new_session(client)
         out = send(client, sid, "Use VACE to recreate this as a rainy neon night",
-                   files=[("files", ("ref.mp4", b"\x00\x00fake-mp4", "video/mp4"))])
+                   files=[("files", ("ref.mp4", _tiny_mp4(), "video/mp4"))])
         gen = [s for s in out["steps"] if s["tool"] == "generate_video"][0]
         assert gen["status"] == "queued", gen
         job = wait_for(client, gen["job_id"])
@@ -228,7 +246,7 @@ def test_agent_templates_preflight_inspect_and_regenerate():
         sid = new_session(client)
         # template + auto-preflight ride along on generation steps
         out = send(client, sid, "Use VACE to recreate this as a rainy neon night",
-                   files=[("files", ("ref.mp4", b"\x00\x00fake-mp4", "video/mp4"))])
+                   files=[("files", ("ref.mp4", _tiny_mp4(), "video/mp4"))])
         gen = [s for s in out["steps"] if s["tool"] == "generate_video"][0]
         assert "VACE Edit" in gen["summary"], gen
         assert gen["preflight"]["ok"] is True and gen["preflight"]["template"] == "VACE Edit", gen
@@ -271,7 +289,7 @@ def test_oris_lists_templates_and_remembers_default_template():
 
         # ...which now steers a recreate that doesn't name a model
         out3 = send(client, sid, "Recreate this video as a rainy neon night scene",
-                    files=[("files", ("ref.mp4", b"\x00\x00fake-mp4", "video/mp4"))])
+                    files=[("files", ("ref.mp4", _tiny_mp4(), "video/mp4"))])
         gen = [s for s in out3["steps"] if s["tool"] == "generate_video"][0]
         assert "VACE Edit" in gen["summary"] and gen["preflight"]["template"] == "VACE Edit", gen
         job = wait_for(client, gen["job_id"])
@@ -281,7 +299,7 @@ def test_oris_lists_templates_and_remembers_default_template():
         out4 = send(client, sid, "Forget my default template")
         assert [s for s in out4["steps"] if s["tool"] == "clear_default_template"][0]["status"] == "done"
         out5 = send(client, sid, "Recreate this video as a rainy neon night scene",
-                    files=[("files", ("ref.mp4", b"\x00\x00fake-mp4", "video/mp4"))])
+                    files=[("files", ("ref.mp4", _tiny_mp4(), "video/mp4"))])
         gen5 = [s for s in out5["steps"] if s["tool"] == "generate_video"][0]
         assert "VACE Edit" not in gen5["summary"], gen5
         assert wait_for(client, gen5["job_id"])["model_type"] == "bernini"

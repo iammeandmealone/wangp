@@ -15,6 +15,7 @@ WanGP/
 
 .venv/
 data/test/
+bridge_data/
 
 frontend/node_modules/
 frontend/dist/

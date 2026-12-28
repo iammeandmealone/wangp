@@ -4,10 +4,10 @@ services:
     ports:
       - "8000:8000"
     environment:
-      # fake = demo only. For real videos on a GPU host:
-      #   WANGP_MODE: cli   (or api)
+      # live (default) = real CPU ffmpeg processing. For WanGP AI models:
+      #   WANGP_MODE: cli   (or api / colab with WANGP_COLAB_URL+TOKEN)
       #   WANGP_ROOT: /opt/WanGP
-      WANGP_MODE: ${WANGP_MODE:-fake}
+      WANGP_MODE: ${WANGP_MODE:-live}
       WANGP_ROOT: ${WANGP_ROOT:-/opt/WanGP}
       WANGP_PYTHON: python3
       DATA_DIR: /app/data

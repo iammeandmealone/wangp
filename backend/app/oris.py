@@ -897,7 +897,7 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
     return results
 
 
-_VIDEO_OUT_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".gif"}  # gif = fake-mode t2v output
+_VIDEO_OUT_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".gif"}  # WanGP may also return gifs
 _IMAGE_OUT_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
 

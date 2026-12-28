@@ -65,6 +65,7 @@ This website wraps the first two; the third is documented for agents/tools:
 | **A. Headless CLI** ✅ used here (`WANGP_MODE=cli`) | `python wgp.py --process settings.json --output-dir ./out --verbose 1` (or a saved queue `.zip`) | Isolated process, easy cancel/timeout, survives website restarts, no import side-effects. `--dry-run` validates a file without generating. | Cold start per job; settings keys are model-specific. |
 | **B. Python API** ✅ used here (`WANGP_MODE=api`) | `from shared.api import init; s=init(root=..., output_dir=...); job=s.submit_task(settings, callbacks=...); job.result()` | Structured callbacks (`on_status`/`on_progress`), `get_default_settings(model)`, `get_model_schema()` discovery, cancel via `job.cancel()`. | Runs in your process — version coupling, must not also run the Gradio UI. |
 | **C. MCP server** (alternative) | `python wgp.py --mcp --mcp-transport streamable-http --mcp-port 8000 --mcp-api-version 2.1` | Great for LLM agents (Claude etc.) calling generation as tools. | Extra protocol/dependency for a normal website; async needs `--mcp-async`. |
+| **Colab GPU bridge** ✅ (`WANGP_MODE=colab`) | A bridge (`colab/wangp_colab_bridge.py`) runs WanGP's CLI inside a Google Colab GPU runtime; this site submits settings+files, polls, and downloads outputs over HTTP | Real AI models on a rented/free Colab GPU without owning one; runtime itself can be started in the Colab UI, via the official Colab CLI, or provisioned via the official Colab API/MCP | You supply the Google account/OAuth + keep the session alive; tunnel URL changes per run; models re-download per fresh runtime |
 | **Live CPU pipeline** ✅ default here (`WANGP_MODE=live`) | Real ffmpeg processing in this repo: renders animated video from a prompt, animates a still (zoompan), and really transforms a reference video (neon/B&W/sepia/mirror/speed/vertical...) into a new mp4 | Works live anywhere with no GPU; honest classical processing | Not AI diffusion — for WanGP AI models use cli/api on a GPU host |
 | — Gradio UI directly | `python wgp.py --listen --server-port 7860` | Zero code. | It's a desktop tool UI, not a product site: no per-user jobs API, upload/queue handling is manual. Fine for local use, wrong thing to build a business site on. |
 
@@ -72,7 +73,7 @@ This website wraps the first two; the third is documented for agents/tools:
 you can timeout/kill, and WanGP upgrades don't break your imports. Use B when
 embedding inside a WanGP plugin or needing progress callbacks. This repo
 implements both behind one interface (`backend/app/pipeline.py`), switchable
-by env var, plus a built-in **live CPU pipeline** (below) and `fake` for fast CI tests.
+by env var, plus a built-in **live CPU pipeline** (the default) and a **Colab GPU bridge** mode.
 
 ### How "recreating a video" maps to WanGP settings
 
@@ -116,7 +117,7 @@ FastAPI backend (backend/app/)
    ├── main.py        REST: POST/GET /api/jobs, cancel, retry, delete, file download
    ├── db.py          SQLite job store (queue, progress, inputs/outputs)
    ├── queue_worker.py  single FIFO worker — one GPU job at a time
-   ├── pipeline.py    Live (ffmpeg) | Fake (CI) | Cli (wgp.py --process) | Api (shared.api) adapters
+   ├── pipeline.py    Live (ffmpeg) | Cli (wgp.py --process) | Api (shared.api) | Colab (bridge) adapters
    └── oris.py        🤖 Oris (our own agent; Deepy as reference): sessions, model/template tools, planner → jobs above
    models_catalog.py  verified WanGP model ids shared by API + Oris
    │
@@ -155,7 +156,7 @@ sandbox, web search, scheduler, plugins). **We did not build Deepy** — this re
 has **Oris**, our own independent agent (`backend/app/oris.py`, chat panel
 at the bottom of the site) that works *on the WanGP models* with the same loop
 Deepy uses — discover a model → check it → generate → inspect — through this
-site's queue + pipeline adapters (fake/cli/api), MIT-licensed:
+site's queue + pipeline adapters (live/cli/api/colab), MIT-licensed:
 
 ```
 your message (+ 📎 attach a video/image)
@@ -248,7 +249,7 @@ Live mode really renders/transforms video with ffmpeg: prompt→animated mp4,
 still image→zoompan mp4, reference video→keyword-graded mp4 (neon night, B&W,
 sepia, mirror, slow/fast, vertical...), prompt→PNG. It is classical processing,
 not AI diffusion — switch to `cli`/`api` on a GPU machine for WanGP models.
-(`fake` mode remains as a fast CI stub: simulated progress + copy/GIF.) Tests:
+There is deliberately no simulated/fake pipeline mode anywhere — every mode does real work. Tests:
 
 ```bash
 pip install pytest httpx
@@ -276,6 +277,38 @@ cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000
 In the UI: choose **Video Recreate / Edit**, upload the reference video, paste
 its exact `model_type` (and any model-specific keys in Advanced JSON), set
 resolution/length/steps, **Create job**, then play/download the result.
+
+### 2b. GPU on Colab (`WANGP_MODE=colab`) — no GPU of your own
+
+Google's official Colab API (Nov 2026) can provision runtimes and execute
+code headlessly (`CreateRuntime`, MCP `execute_code`, OAuth 2.0 — you enable
+`colaboratory.googleapis.com` in your own Google Cloud project), and the
+official Colab CLI (`colab new -s wangp --gpu T4` … `colab exec`) does the
+same from a terminal. Both need **your** Google credentials, which only you
+can supply. Either way, the thing that actually runs WanGP on the GPU is our
+bridge inside the runtime — this site speaks the same tiny protocol to it
+however the runtime was started:
+
+```bash
+# 1) In Colab (GPU runtime): open colab/WanGP_Colab.ipynb from this repo and
+#    run the cells: clone WanGP in /content/WanGP, set TOKEN, start the
+#    tunnel (prints a https://…trycloudflare.com URL), run the bridge cell.
+#    Or headlessly with the Colab CLI: provision a GPU session and exec/run
+#    the same steps — the bridge then listens on the runtime's port 8001.
+
+# 2) Point this site at the bridge (its public tunnel URL + your token):
+export WANGP_MODE=colab
+export WANGP_COLAB_URL=https://your-session.trycloudflare.com
+export WANGP_COLAB_TOKEN=the-token-from-the-notebook
+cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Jobs then generate with real WanGP AI models on the Colab GPU; progress and
+downloads flow through the normal Jobs UI. **Limits to expect:** Colab
+sessions end (idle/max-duration rules) — a dead bridge shows as an
+"unreachable" job error, fix by restarting the notebook and updating
+`WANGP_COLAB_URL`; the tunnel URL changes each run; first jobs on a fresh
+runtime re-download model weights. Use it interactively within Colab's terms.
 
 ### 3. Docker / docker-compose
 
@@ -326,7 +359,7 @@ recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`
 - **Accounts/billing, object storage (S3), Redis queue, multi-GPU workers** —
   swap `db.py`/`queue_worker.py` behind the same interfaces when you outgrow
   one GPU box. Put the backend behind a TLS reverse proxy; never expose
-  `fake`/open mode publicly.
+  open mode publicly (always set `WANGP_API_KEY`).
 - **Model list** — `/api/models` is a starting point; populate it from
   `session.list_model_metadata(main_output="video", inputs="video")` (API mode)
   or from your WanGP install's definitions.
@@ -341,7 +374,8 @@ recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`
 ```
 backend/app/{main,config,db,pipeline,queue_worker,oris,models_catalog}.py  API, config, SQLite, pipeline adapters, GPU queue, Oris agent, model catalog  (+ agent.py/deepy.py shims)
 frontend/src/{main,App}.jsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Oris chat (Vite → dist/)
-tests/{test_api,test_oris,test_live_pipeline}.py       end-to-end tests (fake-mode API/Oris + real live ffmpeg pipeline)
+tests/{test_api,test_oris,test_live_pipeline,test_colab_pipeline}.py  end-to-end tests (real live ffmpeg pipeline + real Colab bridge over HTTP)
+colab/                                             WanGP_Colab.ipynb + wangp_colab_bridge.py (runs inside a Colab GPU runtime)
 Dockerfile, docker-compose.yml, .env.example
 data/                                                    uploads/, outputs/, wangp.db (git-ignored)
 ```
