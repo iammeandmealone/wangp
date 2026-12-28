@@ -65,13 +65,14 @@ This website wraps the first two; the third is documented for agents/tools:
 | **A. Headless CLI** ✅ used here (`WANGP_MODE=cli`) | `python wgp.py --process settings.json --output-dir ./out --verbose 1` (or a saved queue `.zip`) | Isolated process, easy cancel/timeout, survives website restarts, no import side-effects. `--dry-run` validates a file without generating. | Cold start per job; settings keys are model-specific. |
 | **B. Python API** ✅ used here (`WANGP_MODE=api`) | `from shared.api import init; s=init(root=..., output_dir=...); job=s.submit_task(settings, callbacks=...); job.result()` | Structured callbacks (`on_status`/`on_progress`), `get_default_settings(model)`, `get_model_schema()` discovery, cancel via `job.cancel()`. | Runs in your process — version coupling, must not also run the Gradio UI. |
 | **C. MCP server** (alternative) | `python wgp.py --mcp --mcp-transport streamable-http --mcp-port 8000 --mcp-api-version 2.1` | Great for LLM agents (Claude etc.) calling generation as tools. | Extra protocol/dependency for a normal website; async needs `--mcp-async`. |
+| **Live CPU pipeline** ✅ default here (`WANGP_MODE=live`) | Real ffmpeg processing in this repo: renders animated video from a prompt, animates a still (zoompan), and really transforms a reference video (neon/B&W/sepia/mirror/speed/vertical...) into a new mp4 | Works live anywhere with no GPU; honest classical processing | Not AI diffusion — for WanGP AI models use cli/api on a GPU host |
 | — Gradio UI directly | `python wgp.py --listen --server-port 7860` | Zero code. | It's a desktop tool UI, not a product site: no per-user jobs API, upload/queue handling is manual. Fine for local use, wrong thing to build a business site on. |
 
 **Recommendation:** A (CLI) for a deployed website — each job is a subprocess
 you can timeout/kill, and WanGP upgrades don't break your imports. Use B when
 embedding inside a WanGP plugin or needing progress callbacks. This repo
 implements both behind one interface (`backend/app/pipeline.py`), switchable
-by env var, plus `fake` for demos/CI.
+by env var, plus a built-in **live CPU pipeline** (below) and `fake` for fast CI tests.
 
 ### How "recreating a video" maps to WanGP settings
 
@@ -115,7 +116,7 @@ FastAPI backend (backend/app/)
    ├── main.py        REST: POST/GET /api/jobs, cancel, retry, delete, file download
    ├── db.py          SQLite job store (queue, progress, inputs/outputs)
    ├── queue_worker.py  single FIFO worker — one GPU job at a time
-   ├── pipeline.py    Fake | Cli (wgp.py --process) | Api (shared.api) adapters
+   ├── pipeline.py    Live (ffmpeg) | Fake (CI) | Cli (wgp.py --process) | Api (shared.api) adapters
    └── agent.py       🤖 Studio Agent (ours, not Deepy): sessions, model tools, planner → jobs above
    models_catalog.py  verified WanGP model ids shared by API + agent
    │
@@ -170,7 +171,16 @@ api mode) · `plan_shots` · `build_settings` (preview official settings) ·
 `generate_video` (text/image-to-video, **recreate** with attached video) ·
 `generate_image` · `generate_series` · `check_job` · `list_jobs`.
 Spoken model names steer generation (“use VACE…”, “with LTX…”, “which models can
-recreate?”) via the shared catalog in `models_catalog.py`. Default templates map mode→model
+recreate?”) via the shared catalog in `models_catalog.py`.
+Following official Deepy's everyday loop (re-checked 2026-12-28,
+docs/DEEPY.md "Tool templates and defaults" / "Everyday workflow"), the agent
+also has **named templates** (`Video Generator`, `Video Generator with Ref.`,
+`VACE Edit`, `Image-to-Video`, `Image Generator`...: model + defaults, explicit
+requests/templates win), an automatic **preflight** on every generation
+(`validate_settings` tool: missing inputs, unknown/mismatched model, distilled
+step counts, live caps — warnings ride along on the queued job), an
+**`inspect_media`** tool (dimensions/fps/duration/size of a job's output), and
+**`regenerate_job`** for a fresh-seed take — review, refine, compare, in chat. Default templates map mode→model
 (`text_to_video→ltx2_25_22B_distilled` (8 steps), `image_to_video→i2v_2_2`,
 `video_recreate→bernini`, `text_to_image→krea2_turbo`); the manual form's
 model/resolution/length/steps/seed act as agent defaults, like templates.
@@ -202,14 +212,14 @@ image inspection/vision, audio/3D/world tools, external MCP agents.
 
 ## Run it
 
-### 1. Demo mode (no GPU, no WanGP) — works anywhere
+### 1. Live mode (no GPU, no WanGP) — works anywhere, real processing
 
 ```bash
 # Frontend (Ant Design UI — React + Vite): build once, backend serves dist/
 cd frontend && npm install && npm run build && cd ..
 
 pip install -r backend/requirements.txt
-cd backend && WANGP_MODE=fake uvicorn app.main:app --host 0.0.0.0 --port 8000
+cd backend && WANGP_MODE=live uvicorn app.main:app --host 0.0.0.0 --port 8000   # default is also live
 # open http://localhost:8000
 ```
 
@@ -219,9 +229,11 @@ Frontend development: run the backend above, then `cd frontend && npm run dev`
 (`@ant-design/x` — `Bubble` chat, `Sender`, `ThoughtChain` tool traces,
 `Conversations` sessions, `Prompts` quick actions) for Studio Agent, dark theme.
 
-Fake mode simulates denoising progress, copies an uploaded reference video as
-the "recreated" output, or renders a text GIF for text-only prompts — so the
-full upload→queue→progress→player→download flow can be tested. Tests:
+Live mode really renders/transforms video with ffmpeg: prompt→animated mp4,
+still image→zoompan mp4, reference video→keyword-graded mp4 (neon night, B&W,
+sepia, mirror, slow/fast, vertical...), prompt→PNG. It is classical processing,
+not AI diffusion — switch to `cli`/`api` on a GPU machine for WanGP models.
+(`fake` mode remains as a fast CI stub: simulated progress + copy/GIF.) Tests:
 
 ```bash
 pip install pytest httpx
@@ -314,7 +326,7 @@ recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`
 ```
 backend/app/{main,config,db,pipeline,queue_worker,agent,models_catalog}.py  API, config, SQLite, pipeline adapters, GPU queue, Studio Agent, model catalog
 frontend/src/{main,App}.jsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Deepy chat (Vite → dist/)
-tests/{test_api,test_agent}.py                          fake-mode end-to-end tests (incl. Studio Agent)
+tests/{test_api,test_agent,test_live_pipeline}.py       end-to-end tests (fake-mode API/agent + real live ffmpeg pipeline)
 Dockerfile, docker-compose.yml, .env.example
 data/                                                    uploads/, outputs/, wangp.db (git-ignored)
 ```

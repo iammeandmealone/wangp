@@ -56,6 +56,62 @@ MODEL_ALIASES = [
 ]
 
 
+# Named templates, mirroring official Deepy's per-tool templates
+# (Video Generator / Video Generator with Ref. / Image Generator ...):
+# a template is a saved model + generation defaults. Explicit requests
+# (named model/template in chat, params) take priority over templates.
+NAMED_TEMPLATES = [
+    {"name": "Video Generator", "mode": "text_to_video", "model_type": "ltx2_25_22B_distilled",
+     "defaults": {"resolution": "832x480", "video_length": 81, "num_inference_steps": 8, "seed": -1},
+     "aliases": ["ltx fast", "fast video", "distilled"]},
+    {"name": "Video Generator with Ref.", "mode": "video_recreate", "model_type": "bernini",
+     "defaults": {"resolution": "832x480", "video_length": 81, "num_inference_steps": 30, "seed": -1},
+     "aliases": ["bernini", "reference video", "video with ref"]},
+    {"name": "VACE Edit", "mode": "video_recreate", "model_type": "vace_14B",
+     "defaults": {"resolution": "832x480", "video_length": 81, "num_inference_steps": 30, "seed": -1},
+     "aliases": ["vace", "masked edit", "outpaint"]},
+    {"name": "H3 Reference", "mode": "video_recreate", "model_type": "minimax_h3_ref2va_pruned",
+     "defaults": {"resolution": "832x480", "video_length": 81, "num_inference_steps": 30, "seed": -1},
+     "aliases": ["h3 ref", "ref2va", "h3 reference"]},
+    {"name": "Image-to-Video", "mode": "image_to_video", "model_type": "i2v_2_2",
+     "defaults": {"resolution": "832x480", "video_length": 81, "num_inference_steps": 30, "seed": -1},
+     "aliases": ["animate image", "image to video", "i2v"]},
+    {"name": "Wan Text-to-Video", "mode": "text_to_video", "model_type": "t2v_2_2",
+     "defaults": {"resolution": "832x480", "video_length": 81, "num_inference_steps": 30, "seed": -1},
+     "aliases": ["wan t2v", "wan text"]},
+    {"name": "Image Generator", "mode": "text_to_image", "model_type": "krea2_turbo",
+     "defaults": {"resolution": "832x480", "video_length": 81, "num_inference_steps": 8, "seed": -1},
+     "aliases": ["image generator", "krea"]},
+]
+
+
+def find_template(name: str | None):
+    if not name:
+        return None
+    n = str(name).lower()
+    return next((t for t in NAMED_TEMPLATES
+                 if t["name"].lower() == n or n in t["name"].lower()
+                 or any(a in n or n in a for a in t["aliases"])), None)
+
+
+def template_for(model_type: str | None = None, mode: str | None = None):
+    if model_type:
+        hit = next((t for t in NAMED_TEMPLATES if t["model_type"] == model_type), None)
+        if hit:
+            return hit
+    if mode:
+        return next((t for t in NAMED_TEMPLATES if t["mode"] == mode), None)
+    return None
+
+
+def template_by_alias(text: str | None):
+    low = (text or "").lower()
+    for t in NAMED_TEMPLATES:
+        if any(a in low for a in t["aliases"]) or t["model_type"].lower() in low:
+            return t
+    return None
+
+
 def find_model(model_type: str):
     return next((m for m in DEFAULT_MODELS if m["model_type"] == model_type), None)
 

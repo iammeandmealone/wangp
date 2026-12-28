@@ -229,6 +229,7 @@ def serve_file(job_id: str, filename: str):
 @app.get("/api/deepy/tools")  # alias
 def agent_tools():
     return {"tools": agent.TOOL_DEFS, "templates": agent.TEMPLATES,
+            "named_templates": agent.NAMED_TEMPLATES,
             "planner": "llm" if config.DEEPY_LLM_MODEL else "local"}
 
 
@@ -320,6 +321,7 @@ async def agent_generate_series(
     mode: str = Form("text_to_video"),
     model_type: str = Form(""),
     style_prompt: str = Form(""),
+    template: str = Form(""),
     resolution: str = Form("832x480"),
     video_length: int = Form(81),
     num_inference_steps: int = Form(30),
@@ -359,6 +361,7 @@ async def agent_generate_series(
     result = agent.generate_series_jobs(session_id, {
         "topic": topic.strip(), "shot_count": shot_count, "mode": mode,
         "model_type": model_type or agent.TEMPLATES.get(mode, {}).get("model_type", ""),
+        "template": template,
         "style_prompt": style_prompt, "resolution": resolution,
         "video_length": video_length, "num_inference_steps": num_inference_steps, "seed": seed,
     }, attachments)

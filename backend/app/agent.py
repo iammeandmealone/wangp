@@ -28,13 +28,14 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import time
 import urllib.request
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import config, db
-from .models_catalog import detect_model_alias, find_model, models_for_mode
+from .models_catalog import NAMED_TEMPLATES, detect_model_alias, find_model, find_template, models_for_mode, template_by_alias, template_for
 from .pipeline import build_settings
 
 # --------------------------------------------------------------------------
@@ -55,7 +56,7 @@ CREATE TABLE IF NOT EXISTS deepy_messages (
 );
 """
 
-TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_image", "generate_series", "check_job", "list_jobs", "list_models", "model_info"}
+TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_image", "generate_series", "check_job", "list_jobs", "list_models", "model_info", "validate_settings", "inspect_media", "regenerate_job"}
 MODES = {"text_to_video", "image_to_video", "video_recreate", "text_to_image"}
 
 TOOL_DEFS = [
@@ -77,6 +78,12 @@ TOOL_DEFS = [
      "params": ["mode", "query"]},
     {"name": "model_info", "description": "Inspect one model_type: catalog role, and in api mode its live schema/defaults/availability from WanGP.",
      "params": ["model_type"]},
+    {"name": "validate_settings", "description": "Preflight-check mode/model/prompt/attachments and preview effective WanGP settings (no generation).",
+     "params": ["mode", "model_type", "template", "prompt"]},
+    {"name": "inspect_media", "description": "Inspect a job's output media: dimensions, fps, duration, size (like Deepy's media info).",
+     "params": ["job_id"]},
+    {"name": "regenerate_job", "description": "Create a new take of a job with a new seed, keeping its prompt/model/inputs.",
+     "params": ["job_id", "seed"]},
 ]
 
 # Default templates (our equivalent of Deepy tool templates): model + steps per mode.
@@ -214,6 +221,26 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
                          "Ask 'check latest job' anytime for status.",
                 "steps": []}
 
+    jm_early = re.search(r"[a-f0-9]{32}", msg)
+    # regenerate a take (Deepy's refine-in-conversation loop)
+    if _has(msg, "regenerate", "redo", "another take", "new seed", "try again") and (_has(msg, "job", "take", "seed", "again", "it", "last", "latest") or jm_early):
+        return {"reply": "Making a new take of that job with a fresh seed — compare them in Jobs.",
+                "steps": [{"tool": "regenerate_job", "params": {"job_id": jm_early.group(0) if jm_early else "latest"}}]}
+    # inspect a result's media details
+    if _has(msg, "inspect", "dimensions", "duration", "how long is", "resolution of", "details of") and _has(msg, "result", "video", "job", "media", "output", "latest", "last"):
+        return {"reply": "Inspecting that result for you.",
+                "steps": [{"tool": "inspect_media", "params": {"job_id": jm_early.group(0) if jm_early else "latest"}}]}
+    # preflight validation
+    if _has(msg, "validate", "preflight", "check settings", "will this work", "is this valid"):
+        v_mode = ("video_recreate" if _has(msg, "recreate", "edit", "restyle")
+                  else "image_to_video" if _has(msg, "animate", "image")
+                  else "text_to_image" if _has(msg, "image", "picture")
+                  else "text_to_video")
+        return {"reply": "Running a preflight check on those settings (nothing will generate):",
+                "steps": [{"tool": "validate_settings", "params": {
+                    "mode": v_mode, "prompt": prompt,
+                    "model_type": context.get("model_type") or detect_model_alias(message) or ""}}]}
+
     # status checks
     jm = re.search(r"[a-f0-9]{32}", msg)
     if _has(msg, "status", "check", "result", "finished", "done?") and (_has(msg, "job") or jm):
@@ -262,13 +289,15 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
         mode, model = "video_recreate", context.get("model_type") or TEMPLATES["video_recreate"]["model_type"]
 
     # Spoken model names steer the job ("use VACE...", "with LTX..."), like
-    # picking a Deepy template. An explicit form/context model still wins.
+    # picking a template. An explicit form/context model still wins.
+    template_name = (template_for(model, mode) or {}).get("name", "")
     if not context.get("model_type") and alias_id:
         entry = find_model(alias_id)
         explicit_mode_words = _has(msg, "recreate", "restyle", "remake", "edit", "animate", "image", "photo", "picture")
         if entry and not explicit_mode_words and entry.get("mode") not in (None, "text_to_video"):
             mode = entry["mode"]  # e.g. bare "use Bernini" -> recreate needs a reference video
         model = alias_id
+        template_name = (template_for(model, mode) or {}).get("name", "") or template_name
 
     seconds = re.search(r"(\d+)\s*(?:s\b|sec|seconds)", msg)
     if seconds:
@@ -280,12 +309,12 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
 
     if wants_gen and is_series:
         steps.append({"tool": "generate_series", "params": {
-            "topic": prompt, "shot_count": max(shot_count, 2), "mode": mode, "model_type": model,
+            "topic": prompt, "shot_count": max(shot_count, 2), "mode": mode, "model_type": model, "template": template_name,
             "style_prompt": str(context.get("style_prompt") or ""), **gen,
             "num_inference_steps": int(context.get("num_inference_steps") or TEMPLATES[mode]["num_inference_steps"])}})
     elif wants_gen:
         steps.append({"tool": "generate_video", "params": {
-            "mode": mode, "model_type": model, "prompt": prompt, **gen,
+            "mode": mode, "model_type": model, "template": template_name, "prompt": prompt, **gen,
             "num_inference_steps": int(context.get("num_inference_steps") or TEMPLATES[mode]["num_inference_steps"])}})
     reply = ("Here's my plan:" if wants_plan and not wants_gen else
              "On it — generating now:" if wants_gen else "Here's my plan:")
@@ -319,6 +348,9 @@ def _llm_plan(message, attachments, history, context) -> dict | None:
         f"Attachments in this message (extensions): {kinds or 'none'}. "
         "video_recreate requires an attached video; image_to_video requires an attached image. "
         "When unsure which model fits, use list_models first; use model_info to inspect a model_type. "
+        "Prefer validate_settings before risky generation, inspect_media after a job to report details, "
+        "and regenerate_job for a new take. You may set params.template to one of: "
+        + ", ".join(t["name"] for t in NAMED_TEMPLATES) + ". "
         "Model ids available: bernini, vace_14B, minimax_h3_control_pruned, t2v_2_2, i2v_2_2, "
         "ltx2_25_22B_distilled, krea2_turbo. Keep steps valid; never invent job ids."
     )
@@ -408,13 +440,13 @@ def generate_series_jobs(session_id: str, params: dict, attachments: list[Path])
     Returns {"status": "queued"|"needs_input", "series_id", "shots":[{shot,prompt,job_id}]}.
     Jobs carry series_id/shot_index so the UI can group them as one series.
     """
+    params = _effective_params(params)
     topic = str(params.get("topic") or params.get("prompt") or "").strip()
     mode = params.get("mode") if params.get("mode") in MODES else "text_to_video"
-    need = _needs_input(mode, attachments)
-    if need:
-        return {"status": "needs_input", "summary": need, "series_id": "", "shots": []}
-    if not topic:
-        return {"status": "needs_input", "summary": "Give the series a topic/prompt.", "series_id": "", "shots": []}
+    preflight = _preflight(mode, {**params, "prompt": topic}, attachments)
+    if not preflight["ok"]:
+        return {"status": "needs_input", "summary": " ".join(preflight["errors"]),
+                "preflight": preflight, "series_id": "", "shots": []}
     shots = _shots_for(topic, _params_int(params, "shot_count", 3), str(params.get("style_prompt") or ""))
     series_id = uuid.uuid4().hex
     out_shots = []
@@ -427,7 +459,7 @@ def generate_series_jobs(session_id: str, params: dict, attachments: list[Path])
         else:
             job = _queue_job(session_id, mode, job_params, attachments)
         out_shots.append({**shot, "job_id": job["id"]})
-    return {"status": "queued", "series_id": series_id,
+    return {"status": "queued", "series_id": series_id, "preflight": preflight,
             "summary": f"Queued series of {len(out_shots)} shot(s) for: {topic} — watch them in Jobs, in order.",
             "shots": out_shots}
 
@@ -511,7 +543,133 @@ def _model_info(params: dict) -> dict:
     return {"tool": "model_info", "status": "done", "model_type": model_type, "summary": summary, **info}
 
 
-def execute_steps(session_id: str, steps: list[dict], attachments: list[Path]) -> list[dict]:
+def _resolve_template(params: dict, context: dict | None = None):
+    """Template resolution like official Deepy: explicit template/model in the
+    request wins, otherwise the mode's default template."""
+    context = context or {}
+    tpl = find_template(params.get("template") or context.get("template"))
+    if tpl is None and params.get("prompt"):
+        tpl = template_by_alias(params.get("prompt"))
+    if tpl is None:
+        tpl = template_for(params.get("model_type") or context.get("model_type"),
+                           params.get("mode") or context.get("mode"))
+    return tpl
+
+
+def _effective_params(params: dict, context: dict | None = None) -> dict:
+    """Merge template defaults -> form context -> explicit params.
+
+    Precedence mirrors Deepy's "template defaults first" for the model's own
+    generation defaults (esp. steps for distilled models), while anything
+    the user actually asked for in this request (explicit params, values the
+    planner derived from the message) always wins.
+    """
+    context = context or {}
+    params = dict(params or {})
+    tpl = _resolve_template(params, context)
+    merged: dict = {}
+    if tpl:
+        merged.update(tpl["defaults"])
+        merged.setdefault("mode", tpl["mode"])
+        merged.setdefault("model_type", tpl["model_type"])
+        merged["template"] = tpl["name"]
+    # form/agent defaults fill gaps (resolution/length/seed), not steps:
+    # a template's steps (e.g. 8 for distilled) beat a stale form value.
+    for k in ("resolution", "video_length", "seed"):
+        if merged.get(k) is None and context.get(k) is not None:
+            merged[k] = context[k]
+    for k, v in params.items():
+        if v is not None and v != "":
+            merged[k] = v
+    if tpl:  # template identity survives unless user named another explicitly
+        merged.setdefault("template", tpl["name"])
+    return merged
+
+
+def _preflight(mode: str, params: dict, attachments: list[Path]) -> dict:
+    """Validate a generation request before queueing (Deepy-style preflight)."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    need = _needs_input(mode, attachments)
+    if need:
+        errors.append(need)
+    if mode not in MODES:
+        errors.append(f"Unknown mode '{mode}' (use {sorted(MODES)}).")
+    model_type = str(params.get("model_type") or "")
+    entry = find_model(model_type) if model_type else None
+    if not model_type:
+        warnings.append("No model_type set — the pipeline/WanGP default model will be used.")
+    elif entry is None:
+        warnings.append(f"'{model_type}' is not in the verified catalog (free-text ids are allowed; exact id comes from your WanGP install).")
+    elif entry.get("mode") and mode in MODES and entry["mode"] != mode and mode != "text_to_video":
+        warnings.append(f"Catalog mode for {model_type} is '{entry['mode']}', but request mode is '{mode}' — inputs may not match this model.")
+    if mode in {"text_to_video", "text_to_image"} and not str(params.get("prompt") or "").strip():
+        errors.append("A prompt is required for text generation.")
+    res = str(params.get("resolution") or "")
+    m = re.match(r"(\d+)x(\d+)$", res)
+    if m and (int(m.group(1)) > 1920 or int(m.group(2)) > 1920):
+        warnings.append(f"Resolution {res} is very large — expect high VRAM/time on real models.")
+    frames = params.get("video_length")
+    try:
+        if frames is not None and int(frames) > 240 and config.WANGP_MODE == "live":
+            warnings.append(f"Live CPU pipeline caps frames at 240 (requested {frames}).")
+    except Exception:
+        pass
+    if model_type == "ltx2_25_22B_distilled" and params.get("num_inference_steps") not in (None, 8):
+        warnings.append(f"LTX 2.5 Distilled is an 8-step model (requested {params.get('num_inference_steps')} steps).")
+    return {"ok": not errors, "errors": errors, "warnings": warnings,
+            "mode": mode, "model_type": model_type, "template": params.get("template")}
+
+
+def _resolve_job(params: dict) -> dict | None:
+    wanted = str(params.get("job_id") or "latest")
+    job = None
+    if wanted != "latest":
+        job = db.get_job(wanted)
+        if job is None:
+            job = next((j for j in db.list_jobs(200) if j["id"].startswith(wanted)), None)
+    if job is None:
+        jobs = db.list_jobs(1)
+        job = jobs[0] if jobs else None
+    return job
+
+
+def _probe_media(path: Path) -> str:
+    """Human media details: dimensions/fps/duration/size (graceful fallback)."""
+    try:
+        size = path.stat().st_size
+    except Exception:
+        return "file missing"
+    size_s = f"{size/1024:.0f} KB" if size < 1024*1024 else f"{size/1024/1024:.1f} MB"
+    if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+        try:
+            from PIL import Image
+            with Image.open(path) as im:
+                return f"{im.size[0]}x{im.size[1]} image · {size_s}"
+        except Exception:
+            return f"image · {size_s}"
+    try:
+        import subprocess as _sp
+        from .pipeline import _ffmpeg_exe
+        r = _sp.run([_ffmpeg_exe(), "-i", str(path)], capture_output=True, text=True, timeout=20)
+        err = r.stderr or ""
+        dur_m = _DUR_RE.search(err) if (_DUR_RE := re.compile(r"Duration:\s*(\d+):(\d+):([\d.]+)")) else None
+        dur = (f" · {int(dur_m.group(1))*3600 + int(dur_m.group(2))*60 + float(dur_m.group(3)):.1f}s"
+               if dur_m else "")
+        # skip codec hex tags like 0x31637661; require a Video: stream line first
+        lines = err.splitlines()
+        vline = next((ln for ln in lines if "Video:" in ln), err)
+        cand = [(int(a), int(b)) for a, b in re.findall(r"(\d{2,4})x(\d{2,4})", vline)
+                if 16 <= int(a) <= 7680 and 16 <= int(b) <= 7680]
+        fm = re.search(r"([\d.]+)\s*fps", err)
+        dims = (f"{cand[0][0]}x{cand[0][1]} · {fm.group(1)}fps" if cand and fm
+                else f"{cand[0][0]}x{cand[0][1]}" if cand else "video")
+        return f"{dims}{dur} · {size_s}"
+    except Exception:
+        return f"video · {size_s}"
+
+
+def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], context: dict | None = None) -> list[dict]:
     results = []
     for st in steps:
         tool, params = st.get("tool"), st.get("params") or {}
@@ -530,27 +688,81 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path]) -
                 results.append({"tool": tool, "status": "done", "summary": "Settings preview (nothing generated)",
                                 "settings": settings})
             elif tool == "generate_video":
+                params = _effective_params(params, context or {})
                 mode = params.get("mode") if params.get("mode") in MODES else "text_to_video"
-                if mode == "video_recreate" and not any(p.suffix.lower() in {".mp4", ".mov", ".webm", ".mkv", ".avi"} for p in attachments):
-                    results.append({"tool": tool, "status": "needs_input",
-                                    "summary": "Attach the reference video to continue (recreate needs a source video)."})
-                    continue
-                if mode == "image_to_video" and not any(p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} for p in attachments):
-                    results.append({"tool": tool, "status": "needs_input",
-                                    "summary": "Attach a start image to continue (image-to-video needs one)."})
+                preflight = _preflight(mode, params, attachments)
+                if not preflight["ok"]:
+                    results.append({"tool": tool, "status": "needs_input", "preflight": preflight,
+                                    "summary": " ".join(preflight["errors"])})
                     continue
                 job = _queue_job(session_id, mode, params, attachments)
-                results.append({"tool": tool, "status": "queued", "job_id": job["id"],
-                                "summary": f"Queued job {job['id'][:8]}… · {mode} · {job['model_type'] or 'default model'} · '{job['prompt'][:60]}' — watch it in Jobs."})
+                warn = f" ⚠️ {'; '.join(preflight['warnings'])}" if preflight["warnings"] else ""
+                results.append({"tool": tool, "status": "queued", "job_id": job["id"], "preflight": preflight,
+                                "summary": f"Queued job {job['id'][:8]}… · {mode} · {job['model_type'] or 'default model'} · template '{params.get('template', '')}' · '{job['prompt'][:60]}' — watch it in Jobs.{warn}"})
             elif tool == "generate_image":
+                params = _effective_params({**params, "mode": "text_to_image"}, context or {})
+                preflight = _preflight("text_to_image", params, attachments)
+                if not preflight["ok"]:
+                    results.append({"tool": tool, "status": "needs_input", "preflight": preflight,
+                                    "summary": " ".join(preflight["errors"])})
+                    continue
                 job = _queue_job(session_id, "text_to_image", params, [])
-                results.append({"tool": tool, "status": "queued", "job_id": job["id"],
+                results.append({"tool": tool, "status": "queued", "job_id": job["id"], "preflight": preflight,
                                 "summary": f"Queued image job {job['id'][:8]}… · {job['model_type']} — watch it in Jobs."})
             elif tool == "generate_series":
+                params = _effective_params(params, context or {})
                 res = generate_series_jobs(session_id, params, attachments)
                 results.append({"tool": tool, "status": res["status"], "series_id": res.get("series_id", ""),
+                                "preflight": res.get("preflight"),
                                 "job_ids": [s["job_id"] for s in res.get("shots", [])],
                                 "summary": res.get("summary", ""), "shots": res.get("shots", [])})
+            elif tool == "validate_settings":
+                params = _effective_params(params, context or {})
+                mode = params.get("mode") if params.get("mode") in MODES else "text_to_video"
+                preflight = _preflight(mode, params, attachments)
+                demo_job = {"mode": mode, "prompt": params.get("prompt", ""), "model_type": params.get("model_type", ""),
+                            "resolution": params.get("resolution", "832x480"), "video_length": _params_int(params, "video_length", 81),
+                            "num_inference_steps": _params_int(params, "num_inference_steps", 30),
+                            "seed": _params_int(params, "seed", -1), "settings": {}}
+                settings = build_settings(demo_job, attachments)
+                bits = ["✅ ready"] if preflight["ok"] else ["❌ " + " ".join(preflight["errors"])]
+                if preflight["warnings"]:
+                    bits.append("⚠️ " + "; ".join(preflight["warnings"]))
+                results.append({"tool": tool, "status": "done" if preflight["ok"] else "error",
+                                "summary": f"Preflight for {mode} · {params.get('model_type') or 'default model'}"
+                                           f" · template '{params.get('template', '')}': " + " ".join(bits),
+                                "preflight": preflight, "settings": settings})
+            elif tool == "inspect_media":
+                job = _resolve_job(params)
+                if job is None:
+                    results.append({"tool": tool, "status": "error", "summary": "No job to inspect yet."})
+                elif job["status"] != "succeeded" or not job.get("outputs"):
+                    results.append({"tool": tool, "status": "done", "job_id": job["id"],
+                                    "summary": f"Job {job['id'][:8]}… is {job['status']} — nothing to inspect yet."})
+                else:
+                    outs = []
+                    for p in job.get("outputs", []):
+                        pp = Path(p)
+                        outs.append(f"{pp.name} ({_probe_media(pp)})" if pp.exists() else f"{pp.name} (missing)")
+                    results.append({"tool": tool, "status": "done", "job_id": job["id"],
+                                    "summary": f"Inspected job {job['id'][:8]}… ({job['mode']}, {job['model_type'] or 'default'}): " + "; ".join(outs)})
+            elif tool == "regenerate_job":
+                old = _resolve_job(params)
+                if old is None:
+                    results.append({"tool": tool, "status": "error", "summary": "No job to regenerate yet."})
+                else:
+                    new_seed = _params_int(params, "seed", int(time.time()) % 100000)
+                    new_params = {
+                        "prompt": old.get("prompt", ""), "negative_prompt": old.get("negative_prompt", ""),
+                        "model_type": old.get("model_type", ""), "resolution": old.get("resolution", "832x480"),
+                        "video_length": old.get("video_length", 81), "num_inference_steps": old.get("num_inference_steps", 30),
+                        "seed": new_seed, "_series_id": old.get("series_id", ""), "_series_title": old.get("series_title", ""),
+                        "shot_index": old.get("shot_index", 0), "shot_count": old.get("shot_count", 0),
+                    }
+                    old_inputs = [Path(p) for p in old.get("inputs", []) if Path(p).exists()]
+                    job = _queue_job(session_id, old.get("mode", "text_to_video"), new_params, old_inputs)
+                    results.append({"tool": tool, "status": "queued", "job_id": job["id"],
+                                    "summary": f"New take of job {old['id'][:8]}… queued as {job['id'][:8]}… (seed {new_seed}) — compare them in Jobs."})
             elif tool == "list_models":
                 r = _list_models(params)
                 results.append({"tool": tool, "status": r["status"], "summary": r["summary"], "models": r["models"]})
@@ -601,7 +813,7 @@ def handle_message(session_id: str, message: str, attachments: list[Path] | None
                          (message.strip()[:60] or "New chat", session_id))
     user_msg = _add_message(session_id, "user", message, attachments=attachments)
     plan, planner = make_plan(message, attachments, history, context or {})
-    results = execute_steps(session_id, plan.get("steps") or [], attachments)
+    results = execute_steps(session_id, plan.get("steps") or [], attachments, context or {})
     reply = plan.get("reply") or "On it."
     job_ids = [r["job_id"] for r in results if r.get("job_id")]
     for r in results:

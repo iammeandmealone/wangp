@@ -40,7 +40,8 @@ def test_tools_and_health():
         names = {t["name"] for t in client.get("/api/agent/tools").json()["tools"]}
         assert names == {"plan_shots", "build_settings", "generate_video",
                          "generate_image", "generate_series", "check_job", "list_jobs",
-                         "list_models", "model_info"}
+                         "list_models", "model_info", "validate_settings",
+                         "inspect_media", "regenerate_job"}
         h = client.get("/api/health").json()
         assert h["agent"]["planner"] == "local"  # no AGENT_LLM_MODEL/DEEPY_LLM_MODEL in tests
 
@@ -160,6 +161,37 @@ def test_agent_spoken_model_name_steers_generation():
         assert gen2["status"] == "needs_input", gen2
 
 
+def test_agent_templates_preflight_inspect_and_regenerate():
+    with TestClient(app) as client:
+        sid = new_session(client)
+        # template + auto-preflight ride along on generation steps
+        out = send(client, sid, "Use VACE to recreate this as a rainy neon night",
+                   files=[("files", ("ref.mp4", b"\x00\x00fake-mp4", "video/mp4"))])
+        gen = [s for s in out["steps"] if s["tool"] == "generate_video"][0]
+        assert "VACE Edit" in gen["summary"], gen
+        assert gen["preflight"]["ok"] is True and gen["preflight"]["template"] == "VACE Edit", gen
+        first_job = wait_for(client, gen["job_id"])
+        assert first_job["status"] == "succeeded", first_job
+
+        # standalone preflight without the required reference video -> clear error, no job
+        out_v = send(client, sid, "Validate settings for a VACE recreate video")
+        val = [s for s in out_v["steps"] if s["tool"] == "validate_settings"][0]
+        assert val["status"] == "error" and "reference video" in val["summary"], val
+        assert val["preflight"]["template"] == "VACE Edit", val
+
+        # inspect the finished result (media details in the summary)
+        out_i = send(client, sid, "Inspect the latest result")
+        ins = [s for s in out_i["steps"] if s["tool"] == "inspect_media"][0]
+        assert ins["status"] == "done" and first_job["output_names"][0] in ins["summary"], ins
+
+        # regenerate = a new take with a fresh seed, same job otherwise
+        out_r = send(client, sid, "Regenerate the latest job with a new seed")
+        reg = [s for s in out_r["steps"] if s["tool"] == "regenerate_job"][0]
+        assert reg["status"] == "queued" and reg["job_id"] != first_job["id"], reg
+        take2 = wait_for(client, reg["job_id"])
+        assert take2["status"] == "succeeded" and take2["prompt"] == first_job["prompt"], take2
+
+
 def test_agent_local_planner_modes():
     from app.agent import local_plan
     # image attached + animate -> image_to_video
@@ -170,4 +202,5 @@ def test_agent_local_planner_modes():
     plan = local_plan("hello there friend", [])
     assert all(s["tool"] in {"plan_shots", "build_settings", "generate_video",
                              "generate_image", "generate_series", "check_job", "list_jobs",
-                             "list_models", "model_info"} for s in plan["steps"])
+                             "list_models", "model_info", "validate_settings",
+                         "inspect_media", "regenerate_job"} for s in plan["steps"])

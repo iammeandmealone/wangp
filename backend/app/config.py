@@ -1,7 +1,9 @@
 """Configuration via environment variables.
 
 Modes (WANGP_MODE):
-  fake  - simulated pipeline, no GPU/WanGP needed. Default, for demos/tests.
+  live  - REAL cpu processing with ffmpeg (render/animate/transform video).
+          Default. No GPU needed; not AI diffusion — use cli/api for that.
+  fake  - simulated pipeline, no GPU/WanGP needed. Fast stub for CI/tests.
   cli   - subprocess:  python wgp.py --process settings.json --output-dir ...
   api   - in-process:  from shared.api import init; session.submit_task(...)
 See README.md "Which pipeline should you use?" for trade-offs.
@@ -27,7 +29,7 @@ UPLOAD_DIR = DATA_DIR / "uploads"
 OUTPUT_DIR = DATA_DIR / "outputs"
 DB_PATH = DATA_DIR / "wangp.db"
 
-WANGP_MODE = os.environ.get("WANGP_MODE", "fake").lower()  # fake | cli | api
+WANGP_MODE = os.environ.get("WANGP_MODE", "live").lower()  # live | fake | cli | api
 WANGP_ROOT = _path_from_env("WANGP_ROOT", REPO_ROOT / "WanGP")  # a WanGP checkout
 WANGP_PYTHON = os.environ.get("WANGP_PYTHON", "python3")
 WANGP_CLI_ARGS = os.environ.get("WANGP_CLI_ARGS", "").split()  # e.g. "--attention sdpa"

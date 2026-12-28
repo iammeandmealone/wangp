@@ -14,7 +14,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend ./backend
 COPY --from=web /web/dist ./frontend/dist
 WORKDIR /app/backend
-ENV WANGP_MODE=fake DATA_DIR=/app/data
+ENV WANGP_MODE=live DATA_DIR=/app/data
 VOLUME ["/app/data"]
 # For real generation mount a WanGP checkout and set WANGP_MODE=cli|api, e.g.
 # docker run -e WANGP_MODE=cli -e WANGP_ROOT=/opt/WanGP -v /path/to/WanGP:/opt/WanGP:ro -v wangp-data:/app/data -p 8000:8000 ...

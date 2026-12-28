@@ -188,7 +188,10 @@ export default function App() {
       fd.set("message", value);
       fd.set("context", JSON.stringify({
         model_type: modelType || undefined, resolution,
-        video_length: videoLength, num_inference_steps: steps, seed,
+        // only send non-defaults so model templates keep their own steps/length/seed
+        ...(videoLength !== 81 ? { video_length: videoLength } : {}),
+        ...(steps !== 30 ? { num_inference_steps: steps } : {}),
+        ...(seed !== -1 ? { seed } : {}),
       }));
       agentFiles.forEach((f) => fd.append("files", f));
       await apiJson(`/api/agent/sessions/${sid}/messages`, { method: "POST", body: fd, headers: authHeaders() });
@@ -251,6 +254,7 @@ export default function App() {
                   {s.shots?.length && s.shots[0].job_id
                     ? s.shots.map((sh) => `Shot ${sh.shot}: ${sh.prompt}  [job ${String(sh.job_id).slice(0, 8)}…]`).join("\n")
                     : s.shots ? JSON.stringify(s.shots, null, 1)
+                    : s.preflight ? JSON.stringify(s.preflight, null, 1)
                     : s.live && Object.keys(s.live).length ? JSON.stringify(s.live, null, 1)
                     : s.settings ? JSON.stringify(s.settings, null, 1)
                     : s.summary || ""}
@@ -297,7 +301,8 @@ export default function App() {
           <Space wrap>
             <Badge status={pipelineFake ? "warning" : "success"} />
             <Tag color={pipelineFake ? "warning" : "success"}>
-              {pipelineFake ? "DEMO pipeline (fake) — set WANGP_MODE=cli/api on a GPU server"
+              {pipelineFake ? "DEMO pipeline (fake) — set WANGP_MODE=live|cli|api"
+                : health.mode === "live" ? "🔴 LIVE pipeline — real video processing right now (CPU/ffmpeg; cli/api = AI models)"
                 : `WanGP pipeline: ${health.mode}${health.wangp_found ? "" : " (WanGP not found!)"}`}
             </Tag>
           </Space>
@@ -597,7 +602,7 @@ export default function App() {
                   />
                   <div ref={chatEndRef} />
                   <Text type="secondary">
-                    Studio Agent uses the Model/Resolution/etc. values from the form above as its defaults (like model templates). Try: “Which models can recreate a video?”, “Tell me about the VACE model”, “Use VACE to recreate this…”
+                    Studio Agent uses named model templates (Video Generator, Video Generator with Ref., VACE Edit…) — explicit requests win. Try: “Which models can recreate a video?”, “Validate settings for VACE”, “Inspect the latest result”, “Regenerate it with a new seed”.
                   </Text>
                 </Col>
               </Row>
