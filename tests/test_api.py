@@ -111,6 +111,17 @@ def test_models_endpoint_lists_verified_official_ids():
             "t2v_2_2", "i2v_2_2", "ltx2_25_22B_distilled"} <= ids
 
 
+def test_templates_endpoint_lists_named_templates():
+    with TestClient(app) as client:
+        names = {t["name"] for t in client.get("/api/oris/templates").json()["templates"]}
+        assert {"Video Generator", "VACE Edit", "Image-to-Video", "Image Generator"} <= names
+        # former-name alias serves the same catalog
+        assert client.get("/api/antwan/templates").json()["templates"]
+        tpl = next(t for t in client.get("/api/oris/templates").json()["templates"]
+                   if t["name"] == "Video Generator")
+        assert tpl["model_type"] == "ltx2_25_22B_distilled" and tpl["defaults"]["num_inference_steps"] == 8
+
+
 def test_wangp_checkout_endpoint():
     with TestClient(app) as client:
         health = client.get("/api/health").json()

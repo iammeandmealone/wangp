@@ -37,6 +37,8 @@ export default function App() {
   const [health, setHealth] = useState(null);
   const [wangpInfo, setWangpInfo] = useState(null);
   const [models, setModels] = useState([]);
+  const [templates, setTemplates] = useState([]);
+  const [templateName, setTemplateName] = useState("");
   const [jobs, setJobs] = useState([]);
   const [wangpValidating, setWangpValidating] = useState(false);
   const [wangpResult, setWangpResult] = useState(null);
@@ -108,6 +110,10 @@ export default function App() {
     try { setModels((await apiJson("/api/models")).models || []); } catch { setModels([]); }
   }, []);
 
+  const loadTemplates = useCallback(async () => {
+    try { setTemplates((await apiJson("/api/oris/templates")).templates || []); } catch { setTemplates([]); }
+  }, []);
+
   const loadWangp = useCallback(async () => {
     try { setWangpInfo(await apiJson("/api/wangp")); } catch { setWangpInfo(null); }
   }, []);
@@ -129,10 +135,24 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadHealth(); loadModels(); loadJobs(); loadWangp(); loadCredentials();
+    loadHealth(); loadModels(); loadJobs(); loadWangp(); loadCredentials(); loadTemplates();
     const t = setInterval(loadJobs, 2000);
     return () => clearInterval(t);
-  }, [loadHealth, loadModels, loadJobs, loadWangp, loadCredentials]);
+  }, [loadHealth, loadModels, loadJobs, loadWangp, loadCredentials, loadTemplates]);
+
+  function applyTemplate(name) {
+    setTemplateName(name || "");
+    const t = templates.find((x) => x.name === name);
+    if (!t) return;
+    setMode(t.mode);
+    setModelType(t.model_type || "");
+    const d = t.defaults || {};
+    if (d.resolution) setResolution(d.resolution);
+    if (d.video_length) setVideoLength(d.video_length);
+    if (d.num_inference_steps) setSteps(d.num_inference_steps);
+    if (d.seed !== undefined) setSeed(d.seed);
+    message.success(`Template applied: ${t.name} (${t.model_type}) — adjust anything below.`);
+  }
 
   // ---------------- create job / validate (shared form handling) ----------------
   // Both actions submit the same form fields; parse + pack them in one place.
@@ -459,6 +479,11 @@ export default function App() {
           <Col id="create-panel" className="anchor-section" xs={24} lg={10}>
             <Card title="Create a job" extra={<Tag color="orange">Ant Design UI</Tag>}>
               <Form layout="vertical" onFinish={submitJob}>
+                <Form.Item label="Template — one-tap starter (optional)" tooltip="Same named templates Oris uses in chat. Picking one fills mode, model, resolution, length and steps — change anything after.">
+                  <Select value={templateName || undefined} onChange={applyTemplate} allowClear
+                    placeholder="Choose a template…"
+                    options={templates.map((t) => ({ value: t.name, label: `${t.name} — ${t.model_type}` }))} />
+                </Form.Item>
                 <Form.Item label="Mode">
                   <Select value={mode} onChange={setMode} options={MODE_OPTIONS} />
                 </Form.Item>

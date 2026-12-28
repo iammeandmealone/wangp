@@ -349,6 +349,15 @@ def agent_tools():
             "planner": f"llm:{config.ORIS_LLM_MODEL}" if config.ORIS_LLM_MODEL else "local"}
 
 
+@app.get("/api/antwan/templates")
+@app.get("/api/oris/templates")
+@app.get("/api/agent/templates")
+@app.get("/api/deepy/templates")  # alias
+def agent_templates():
+    """Named model templates (same catalog Oris chat uses) for UI pickers."""
+    return {"templates": oris.NAMED_TEMPLATES}
+
+
 @app.get("/api/antwan/sessions")
 @app.get("/api/oris/sessions")
 @app.get("/api/agent/sessions")

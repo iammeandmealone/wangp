@@ -61,6 +61,12 @@ def _tiny_mp4(dest: Path) -> Path:
     return dest
 
 
+def _tiny_png(dest: Path) -> Path:
+    from PIL import Image
+    Image.new("RGB", (832, 480), (70, 110, 180)).save(dest)
+    return dest
+
+
 def _dry_run(settings: dict, tmp_path: Path) -> subprocess.CompletedProcess:
     settings_path = tmp_path / "settings.json"
     settings_path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
@@ -89,6 +95,30 @@ def test_real_wangp_validates_video_recreate_settings(tmp_path):
          "video_length": 81, "num_inference_steps": 30, "seed": -1,
          "negative_prompt": "", "settings": {}}, [ref])
     assert settings["video_guide"] == str(ref) and settings["video_prompt_type"] == "V"
+    result = _dry_run(settings, tmp_path)
+    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+    assert "[OK]" in result.stdout and "1/1 task(s) valid" in result.stdout
+
+
+def test_real_wangp_validates_image_to_video_settings(tmp_path):
+    start = _tiny_png(tmp_path / "start.png")
+    settings = build_settings(
+        {"mode": "image_to_video", "prompt": "camera slowly pushes in",
+         "model_type": "i2v_2_2", "resolution": "832x480",
+         "video_length": 81, "num_inference_steps": 30, "seed": -1,
+         "negative_prompt": "", "settings": {}}, [start])
+    assert settings["image_start"] == str(start) and settings["image_prompt_type"] == "S"
+    result = _dry_run(settings, tmp_path)
+    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+    assert "[OK]" in result.stdout and "1/1 task(s) valid" in result.stdout
+
+
+def test_real_wangp_validates_text_to_image_settings(tmp_path):
+    settings = build_settings(
+        {"mode": "text_to_image", "prompt": "a lighthouse at sunset",
+         "model_type": "krea2_turbo", "resolution": "832x480",
+         "video_length": 81, "num_inference_steps": 8, "seed": -1,
+         "negative_prompt": "", "settings": {}}, [])
     result = _dry_run(settings, tmp_path)
     assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
     assert "[OK]" in result.stdout and "1/1 task(s) valid" in result.stdout
