@@ -9,10 +9,10 @@ import {
 const { Text } = Typography;
 
 const STARTERS = [
+  "What Antwan presets do you have?",
   "Make a 5-second video of a cat walking on the moon",
   "Plan a 3-shot storyboard for a coffee brand ad",
   "Check my latest job status",
-  "What templates do you have?",
 ];
 
 export default function OrisView({
