@@ -61,6 +61,7 @@ def connect() -> sqlite3.Connection:
         "series_title": "TEXT NOT NULL DEFAULT ''",
         "shot_index": "INTEGER NOT NULL DEFAULT 0",
         "shot_count": "INTEGER NOT NULL DEFAULT 0",
+        "instance_id": "TEXT NOT NULL DEFAULT 'default'",
     }.items():
         if col not in cols:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {ddl}")
@@ -105,17 +106,29 @@ def get_job(job_id: str) -> dict | None:
     return _row_to_job(row) if row else None
 
 
-def status_counts() -> dict:
+def status_counts(instance_id: str | None = None) -> dict:
     with _lock, connect() as conn:
-        rows = conn.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status").fetchall()
+        if instance_id:
+            rows = conn.execute(
+                "SELECT status, COUNT(*) FROM jobs WHERE instance_id = ? GROUP BY status",
+                (instance_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status").fetchall()
     return {r[0]: r[1] for r in rows}
 
 
-def list_jobs(limit: int = 100) -> list[dict]:
+def list_jobs(limit: int = 100, instance_id: str | None = None) -> list[dict]:
     with _lock, connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,)
-        ).fetchall()
+        if instance_id:
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE instance_id = ? ORDER BY created_at DESC LIMIT ?",
+                (instance_id, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
     return [_row_to_job(r) for r in rows]
 
 
