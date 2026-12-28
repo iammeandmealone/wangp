@@ -239,6 +239,12 @@ that order. Agent behaviour is composed OpenCode-style from one registry:
 (`general` = everything, `media` = the read-only librarian, `creator` =
 generation-focused) selectable per chat via the `agent_profile` context key.
 Tools compose through `call_tool()` — one registered tool in, result dict out.
+The chat endpoint streams (`POST /api/oris/sessions/{id}/messages/stream`):
+SSE `data:` frames — `thought` (the model's reasoning for the next call),
+`tool` (each completed step), `final` (the reply), `done` (persisted
+messages + planner label) — so the Oris tab renders thinking and tool steps
+live, with the one-shot endpoint kept as fallback. The same messages are
+persisted either way.
 
 ```bash
 export ORIS_LLM_API_KEY=sk-...   # or OPENAI_API_KEY — that's all it takes: chain defaults to gpt-4o -> gpt-4o-mini -> local

@@ -73,3 +73,9 @@ def test_agent_profile_picker_and_loop_thoughts():
     assert "Media (read-only)" in app and '"creator"' in app
     # Agent-loop thoughts render above each tool step
     assert "step-thought" in app and "s.thought" in app and ".step-thought" in css
+
+
+def test_agent_chat_streams_via_sse_with_fallback():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "messages/stream" in app and "getReader" in app
+    assert "liveTurn" in app and "thoughtItems" in app

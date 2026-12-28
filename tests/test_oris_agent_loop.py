@@ -148,3 +148,19 @@ def test_call_tool_is_the_composition_primitive():
     assert r["status"] == "done" and len(r["shots"]) == 2
     bad = oris.call_tool(sid, "nope_tool", {}, [])
     assert bad["status"] == "error" and "nope_tool" in bad["summary"]
+
+
+def test_loop_emits_thought_and_tool_events_in_order(scripted):
+    scripted(
+        _tool("list_templates"),
+        _tool("list_jobs"),
+        _final("All done."),
+    )
+    sid = _session()
+    events = []
+    reply, steps, _ = oris.run_agent_loop(
+        sid, "templates and jobs please", [], [], {}, on_event=events.append)
+    assert [e["type"] for e in events] == ["thought", "tool", "thought", "tool", "thought"]
+    assert events[1]["step"]["tool"] == "list_templates"
+    assert events[3]["step"]["tool"] == "list_jobs"
+    assert reply == "All done." and len(steps) == 2

@@ -1085,7 +1085,8 @@ def _resolve_reference(session_id: str, message: str,
 
 
 def run_agent_loop(session_id: str, message: str, attachments: list[Path], history,
-                   context: dict | None, profile: str = "general", max_steps: int = 6):
+                   context: dict | None, profile: str = "general", max_steps: int = 6,
+                   on_event=None):
     """Claude-style iterative tool-use loop: think -> tool -> observe -> ...
 
     The model chooses ONE tool call, sees the real result, then chooses the
@@ -1101,6 +1102,13 @@ def run_agent_loop(session_id: str, message: str, attachments: list[Path], histo
         return None
     if profile not in AGENT_PROFILES:
         profile = "general"
+
+    def _emit(ev):
+        if on_event is not None:
+            try:
+                on_event(ev)
+            except Exception:
+                pass
     allowed = AGENT_PROFILES[profile]["tools"]
     kinds = [p.suffix.lower().lstrip(".") for p in attachments]
     system = (
@@ -1144,6 +1152,8 @@ def run_agent_loop(session_id: str, message: str, attachments: list[Path], histo
         decision = llm.extract_json_object(content)
         if decision is None:
             break
+        if decision.get("thought"):
+            _emit({"type": "thought", "text": str(decision["thought"])[:300]})
         final = str(decision.get("final") or "").strip()
         if final:
             final_text = final
@@ -1161,6 +1171,7 @@ def run_agent_loop(session_id: str, message: str, attachments: list[Path], histo
             if decision.get("thought"):
                 result["thought"] = str(decision["thought"])[:300]
             steps.append(result)
+            _emit({"type": "tool", "step": result})
             consecutive_errors += 1
             convo.append({"role": "user", "content":
                           f"Tool result for {tool} (status error): {result['summary']}\n"
@@ -1173,6 +1184,7 @@ def run_agent_loop(session_id: str, message: str, attachments: list[Path], histo
         if decision.get("thought"):
             result["thought"] = str(decision["thought"])[:300]
         steps.append(result)
+        _emit({"type": "tool", "step": result})
         if result.get("status") == "needs_input":
             final_text = result.get("summary") or "I need one more input to continue."
             break
@@ -1192,7 +1204,7 @@ def run_agent_loop(session_id: str, message: str, attachments: list[Path], histo
 
 
 def handle_message(session_id: str, message: str, attachments: list[Path] | None = None,
-                   context: dict | None = None) -> dict:
+                   context: dict | None = None, on_event=None) -> dict:
     session = get_session(session_id)
     if session is None:
         raise KeyError(session_id)
@@ -1211,12 +1223,18 @@ def handle_message(session_id: str, message: str, attachments: list[Path] | None
     # Claude way first: iterative tool-use loop (think -> tool -> observe)
     # when an LLM is configured; single-shot planners remain the fallback.
     profile = ctx.get("agent_profile") if ctx.get("agent_profile") in AGENT_PROFILES else "general"
-    looped = run_agent_loop(session_id, message, attachments, history, ctx, profile)
+    looped = run_agent_loop(session_id, message, attachments, history, ctx, profile, on_event=on_event)
     if looped is not None:
         reply, results, planner = looped
     else:
         plan, planner = make_plan(message, attachments, history, ctx)
         results = execute_steps(session_id, plan.get("steps") or [], attachments, ctx)
+        if on_event is not None:
+            for _r in results:
+                try:
+                    on_event({"type": "tool", "step": _r})
+                except Exception:
+                    pass
         reply = plan.get("reply") or "On it."
     if ref_notes:
         reply = " ".join(ref_notes) + " " + reply
@@ -1225,6 +1243,11 @@ def handle_message(session_id: str, message: str, attachments: list[Path] | None
         job_ids.extend(r.get("job_ids") or [])
     if job_ids:
         reply += f" Job(s) started: {', '.join(j[:8] + '…' for j in job_ids)} (see Jobs panel)."
+    if on_event is not None:
+        try:
+            on_event({"type": "final", "text": reply})
+        except Exception:
+            pass
     assistant_msg = _add_message(session_id, "assistant", reply, steps=results)
     return {"user_message": user_msg, "assistant_message": assistant_msg,
             "planner": planner, "steps": results}

@@ -420,6 +420,32 @@ def agent_delete_session(session_id: str, x_api_key: str | None = Header(default
     return JSONResponse(status_code=204, content=None)
 
 
+async def _save_agent_uploads(session_id: str, files) -> list[Path]:
+    """Persist chat attachments (shared by one-shot + streaming endpoints)."""
+    upload_dir = oris.oris_upload_dir(session_id)
+    attachments: list[Path] = []
+    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
+    for f in files or []:
+        if not f.filename:
+            continue
+        ext = Path(f.filename).suffix.lower()
+        if ext not in config.ALLOWED_EXTENSIONS:
+            raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
+        dest = upload_dir / _safe_name(f.filename)
+        if dest.exists():  # keep both versions
+            dest = upload_dir / f"{uuid.uuid4().hex[:6]}_{_safe_name(f.filename)}"
+        size = 0
+        with dest.open("wb") as out:
+            while chunk := await f.read(1024 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    dest.unlink(missing_ok=True)
+                    raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
+                out.write(chunk)
+        attachments.append(dest)
+    return attachments
+
+
 @app.post("/api/antwan/sessions/{session_id}/messages")
 @app.post("/api/oris/sessions/{session_id}/messages")
 @app.post("/api/agent/sessions/{session_id}/messages")
@@ -442,31 +468,71 @@ async def agent_send_message(
             raise ValueError()
     except Exception:
         raise HTTPException(422, "context must be a JSON object")
-    upload_dir = oris.oris_upload_dir(session_id)
-    attachments: list[Path] = []
-    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
-    for f in files or []:
-        if not f.filename:
-            continue
-        ext = Path(f.filename).suffix.lower()
-        if ext not in config.ALLOWED_EXTENSIONS:
-            raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
-        dest = upload_dir / _safe_name(f.filename)
-        if dest.exists():  # keep both versions
-            dest = upload_dir / f"{uuid.uuid4().hex[:6]}_{_safe_name(f.filename)}"
-        size = 0
-        with dest.open("wb") as out:
-            while chunk := await f.read(1024 * 1024):
-                size += len(chunk)
-                if size > max_bytes:
-                    dest.unlink(missing_ok=True)
-                    raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
-                out.write(chunk)
-        attachments.append(dest)
+    attachments = await _save_agent_uploads(session_id, files)
     try:
         return oris.handle_message(session_id, message, attachments, ctx)
     except KeyError:
         raise HTTPException(404, "session not found")
+
+
+@app.post("/api/antwan/sessions/{session_id}/messages/stream")
+@app.post("/api/oris/sessions/{session_id}/messages/stream")
+@app.post("/api/agent/sessions/{session_id}/messages/stream")
+@app.post("/api/deepy/sessions/{session_id}/messages/stream")  # alias
+async def agent_send_message_stream(
+    session_id: str,
+    message: str = Form(""),
+    context: str = Form("{}"),
+    files: list[UploadFile] = File(default=[]),
+    x_api_key: str | None = Header(default=None),
+):
+    """Streaming twin of agent_send_message: SSE `data:` frames as Oris works —
+    {"type": "thought"|"tool"|"final"|"done"|"error", ...}. The blocking chat
+    runs in a thread; its events bridge back via call_soon_threadsafe."""
+    _check_key(x_api_key)
+    if not agent.get_session(session_id):
+        raise HTTPException(404, "session not found")
+    if not message.strip() and not files:
+        raise HTTPException(422, "message is empty")
+    try:
+        ctx = json.loads(context or "{}")
+        if not isinstance(ctx, dict):
+            raise ValueError()
+    except Exception:
+        raise HTTPException(422, "context must be a JSON object")
+    attachments = await _save_agent_uploads(session_id, files)
+
+    async def gen():
+        q: asyncio.Queue = asyncio.Queue()
+        running_loop = asyncio.get_running_loop()
+
+        def emit(ev):
+            running_loop.call_soon_threadsafe(q.put_nowait, ev)
+
+        async def run():
+            try:
+                out = await asyncio.to_thread(
+                    oris.handle_message, session_id, message, attachments, ctx, emit)
+                emit({"type": "done", "planner": out["planner"], "steps": out["steps"],
+                      "user_message": out["user_message"],
+                      "assistant_message": out["assistant_message"]})
+            except Exception as exc:  # surface failures, never hang the stream
+                emit({"type": "error", "message": str(exc)[:300]})
+            finally:
+                emit(None)  # same thread-safe path as events: arrives last, in order
+
+        task = asyncio.create_task(run())
+        try:
+            while True:
+                ev = await q.get()
+                if ev is None:
+                    break
+                yield f"data: {json.dumps(ev, ensure_ascii=False, default=str)}\n\n"
+        finally:
+            task.cancel()
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.post("/api/antwan/sessions/{session_id}/series", status_code=201)

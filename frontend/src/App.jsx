@@ -98,6 +98,7 @@ export default function App() {
   const [agentFiles, setAgentFiles] = useState([]);
   const [agentSending, setAgentSending] = useState(false);
   const [agentProfile, setAgentProfile] = useState("general"); // Oris agent bundle (general/media/creator)
+  const [liveTurn, setLiveTurn] = useState(null); // streamed reply in flight: {thoughts, steps, reply}
   const [agentError, setAgentError] = useState("");
 
   // Simple UI: Single video vs Series (multi-shot) — Agent panel switch
@@ -411,6 +412,7 @@ export default function App() {
     const value = (text ?? agentInput).trim();
     if (!value && agentFiles.length === 0) return;
     setAgentError(""); setAgentSending(true);
+    setLiveTurn({ thoughts: [], steps: [], reply: "" });
     try {
       let sid = sessionId;
       if (!sid) {
@@ -430,11 +432,38 @@ export default function App() {
         ...(agentProfile !== "general" ? { agent_profile: agentProfile } : {}),
       }));
       agentFiles.forEach((f) => fd.append("files", f));
-      await apiJson(`/api/oris/sessions/${sid}/messages`, { method: "POST", body: fd, headers: authHeaders() });
+      // Streamed reply: thoughts + tool steps appear live (SSE data frames);
+      // if streaming is unavailable, fall back to the one-shot endpoint.
+      let streamRes = null;
+      try { streamRes = await fetch(`/api/oris/sessions/${sid}/messages/stream`, { method: "POST", body: fd, headers: authHeaders() }); }
+      catch { streamRes = null; }
+      if (!streamRes || !streamRes.ok || !streamRes.body) {
+        await apiJson(`/api/oris/sessions/${sid}/messages`, { method: "POST", body: fd, headers: authHeaders() });
+      } else {
+        const reader = streamRes.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const { done, value: chunk } = await reader.read();
+          if (done) break;
+          buf += dec.decode(chunk, { stream: true });
+          let idx;
+          while ((idx = buf.indexOf("\n\n")) >= 0) {
+            const frame = buf.slice(0, idx); buf = buf.slice(idx + 2);
+            const line = frame.split("\n").find((l) => l.startsWith("data:"));
+            if (!line) continue;
+            const ev = JSON.parse(line.slice(5).trim());
+            if (ev.type === "thought") setLiveTurn((t) => t && { ...t, thoughts: [...t.thoughts, ev.text] });
+            else if (ev.type === "tool") setLiveTurn((t) => t && { ...t, steps: [...t.steps, ev.step] });
+            else if (ev.type === "final") setLiveTurn((t) => t && { ...t, reply: ev.text });
+            else if (ev.type === "error") throw new Error(ev.message || "Oris failed");
+          }
+        }
+      }
       setAgentInput(""); setAgentFiles([]);
       await loadMessages(sid); await loadSessions(); loadJobs();
     } catch (e) { setAgentError(e.message); }
-    finally { setAgentSending(false); }
+    finally { setAgentSending(false); setLiveTurn(null); }
   }
 
   async function generateSeries() {
@@ -470,6 +499,24 @@ export default function App() {
 
   const agent = health?.oris || health?.antwan || health?.agent || {};  // Oris, the model inside Antwan (former-name aliases kept)
 
+  const thoughtItems = (steps) => (steps || []).map((s, i) => ({
+    key: String(i),
+    title: `${s.tool} — ${s.status}`,
+    description: s.job_id ? `job ${s.job_id.slice(0, 8)}…` : undefined,
+    content: (
+      <>{s.thought && <div className="step-thought">💭 {s.thought}</div>}<pre className="tool-detail">
+        {s.shots?.length && s.shots[0].job_id
+          ? s.shots.map((sh) => `Shot ${sh.shot}: ${sh.prompt}  [job ${String(sh.job_id).slice(0, 8)}…]`).join("\n")
+          : s.shots ? JSON.stringify(s.shots, null, 1)
+          : s.tool === "list_templates" ? (s.summary || "")
+          : s.preflight ? JSON.stringify(s.preflight, null, 1)
+          : s.live && Object.keys(s.live).length ? JSON.stringify(s.live, null, 1)
+          : s.settings ? JSON.stringify(s.settings, null, 1)
+          : s.summary || ""}
+      </pre></>
+    ),
+  }));
+
   const bubbleItems = agentMessages.map((m) => ({
     key: m.id,
     role: m.role,
@@ -480,28 +527,32 @@ export default function App() {
         {m.role === "assistant" && m.steps?.length > 0 && (
           <ThoughtChain
             style={{ marginTop: 8 }}
-            items={m.steps.map((s, i) => ({
-              key: String(i),
-              title: `${s.tool} — ${s.status}`,
-              description: s.job_id ? `job ${s.job_id.slice(0, 8)}…` : undefined,
-              content: (
-                <>{s.thought && <div className="step-thought">💭 {s.thought}</div>}<pre className="tool-detail">
-                  {s.shots?.length && s.shots[0].job_id
-                    ? s.shots.map((sh) => `Shot ${sh.shot}: ${sh.prompt}  [job ${String(sh.job_id).slice(0, 8)}…]`).join("\n")
-                    : s.shots ? JSON.stringify(s.shots, null, 1)
-                    : s.tool === "list_templates" ? (s.summary || "")
-                    : s.preflight ? JSON.stringify(s.preflight, null, 1)
-                    : s.live && Object.keys(s.live).length ? JSON.stringify(s.live, null, 1)
-                    : s.settings ? JSON.stringify(s.settings, null, 1)
-                    : s.summary || ""}
-                </pre></>
-              ),
-            }))}
+            items={thoughtItems(m.steps)}
           />
         )}
       </div>
     ),
   }));
+
+  if (liveTurn) {
+    bubbleItems.push({
+      key: "live",
+      role: "assistant",
+      content: (
+        <div>
+          {liveTurn.reply
+            ? <div style={{ whiteSpace: "pre-wrap" }}>{liveTurn.reply}</div>
+            : <Text type="secondary">Oris is thinking…</Text>}
+          {liveTurn.thoughts.length > liveTurn.steps.length && (
+            <div className="step-thought" style={{ marginTop: 6 }}>
+              💭 {liveTurn.thoughts[liveTurn.thoughts.length - 1]}
+            </div>)}
+          {liveTurn.steps.length > 0 && (
+            <ThoughtChain style={{ marginTop: 8 }} items={thoughtItems(liveTurn.steps)} />)}
+        </div>
+      ),
+    });
+  }
 
   // Group series jobs (shared series_id) into ordered shot lists for display
   const seriesGroups = [];
