@@ -71,6 +71,7 @@ export default function App() {
   const [apiKey, setApiKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [jobFilter, setJobFilter] = useState("all");
+  const [jobSort, setJobSort] = useState("new"); // new = newest first (API order), old = reversed
   const [jobSearch, setJobSearch] = useState("");
   const [galleryType, setGalleryType] = useState("all"); // all | video | image
   const [lightbox, setLightbox] = useState(null); // {job, name} open in the viewer
@@ -659,8 +660,9 @@ export default function App() {
   const jobCounts = jobs.reduce((acc, j) => ({ ...acc, [j.status]: (acc[j.status] || 0) + 1 }), {});
   const countLabel = (label, v) => jobCounts[v] ? `${label} (${jobCounts[v]})` : label;
 
-  const displaySingleJobs = singleJobs.filter(matchesJobFilter);
-  const displaySeriesGroups = seriesGroups.map((shots) => shots.filter(matchesJobFilter)).filter((shots) => shots.length > 0);
+  const sortJobs = (arr) => (jobSort === "old" ? [...arr].reverse() : arr);
+  const displaySingleJobs = sortJobs(singleJobs).filter(matchesJobFilter);
+  const displaySeriesGroups = sortJobs(seriesGroups.map((shots) => shots.filter(matchesJobFilter)).filter((shots) => shots.length > 0));
   const galleryItems = jobs.flatMap((j) => (j.output_names || [])
     .filter((name) => /\.(mp4|webm|mov|gif|png|jpe?g|webp)$/i.test(name))
     .map((name) => ({ job: j, name })));
@@ -984,6 +986,10 @@ export default function App() {
                 ]} />
                 <Input allowClear prefix={<SearchOutlined />} placeholder="Search jobs…" value={jobSearch}
                   onChange={(e) => setJobSearch(e.target.value)} style={{ width: 220 }} />
+                <Segmented size="small" value={jobSort} onChange={setJobSort} options={[
+                  { label: "Newest first", value: "new" },
+                  { label: "Oldest first", value: "old" },
+                ]} />
               </Space>
               {jobs.length === 0 ? (
                 <Empty className="empty-state" description="No jobs yet — your creations will appear here.">

@@ -177,3 +177,9 @@ def test_settings_json_can_apply_to_form():
 def test_oris_transcript_export():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
     assert "exportTranscript" in app and "oris-chat.md" in app and "Export chat" in app
+
+
+def test_jobs_sort_toggle():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "jobSort" in app and "Newest first" in app and "Oldest first" in app
+    assert "sortJobs" in app
