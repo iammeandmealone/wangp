@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import config
 
-MODES = {"live", "cli", "api", "colab"}
+MODES = {"cli", "api", "colab"}  # AI only — no procedural demo mode
 _DEFAULT_LLM_BASE_URL = "https://api.openai.com/v1"
 
 
@@ -123,7 +123,7 @@ def save_credentials(payload: dict) -> dict:
         mode = str(payload.get("mode") or "").strip().lower()
         if mode:
             if mode not in MODES:
-                raise ValueError(f"Unknown mode {mode!r} (use live|cli|api|colab)")
+                raise ValueError(f"Unknown mode {mode!r} (use cli|api|colab)")
             saved["mode"] = mode
 
     if "colab_url" in payload:

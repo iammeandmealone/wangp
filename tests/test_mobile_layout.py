@@ -121,7 +121,7 @@ def test_rice_polish_present():
 def test_create_panel_seed_seconds_and_json_feedback():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
     assert 'aria-label="Random seed"' in app
-    assert "at 24fps (live timing)" in app
+    assert "at 24fps" in app and "(live timing)" not in app
     assert "settingsJsonState" in app and "Valid JSON — merged over the fields above." in app
 
 
@@ -203,16 +203,17 @@ def test_download_buttons_use_short_labels():
     assert "download>{name}</Button>" not in app  # no more giant filename pills
 
 
-def test_live_mode_labeled_as_demo_not_ai():
+def test_ai_only_no_procedural_demo_mode():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
-    assert "Demo · CPU preview (not AI)" in app
-    assert "procedural CPU preview, NOT AI generation" in app
-    assert "Live · CPU pipeline" not in app
+    assert "Demo · CPU preview" not in app
+    assert "procedural CPU preview" not in app
+    assert 'value: "live"' not in app
+    assert "Colab GPU · AI" in app
 
 
 def test_demo_mode_points_to_colab_setup():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
-    assert "Demo mode — these renders are procedural previews, not AI." in app
+    assert "Demo mode" not in app  # AI-only: no procedural demo renders
     assert "colab.research.google.com/github/iammeandmealone/wangp" in app
     assert "Open the notebook in Colab" in app
 

@@ -50,7 +50,7 @@ export default function App() {
 
   // Credentials panel: Colab bridge + Oris LLM creds, saved server-side only
   const [credStatus, setCredStatus] = useState(null);
-  const [credMode, setCredMode] = useState("live");
+  const [credMode, setCredMode] = useState("colab");
   const [credColabUrl, setCredColabUrl] = useState("");
   const [credColabToken, setCredColabToken] = useState("");
   const [credLlmKey, setCredLlmKey] = useState("");
@@ -191,7 +191,7 @@ export default function App() {
     try {
       const s = await apiJson("/api/credentials");
       setCredStatus(s);
-      setCredMode(s.mode || "live");
+      setCredMode(s.mode === "live" ? "colab" : s.mode || "colab");
       setCredColabUrl(s.colab_url || "");
       setCredLlmBase(s.llm_base_url || "https://api.openai.com/v1");
       setCredLlmModel(s.llm_model || "");
@@ -930,9 +930,7 @@ export default function App() {
             <Space wrap size={8}>
               <span className="status-pill">
                 <span className={`status-dot ${health.mode === "colab" ? "is-colab" : ""}`} />
-                {health.mode === "live" ? "Demo · CPU preview (not AI)"
-                  : health.mode === "colab" ? "Colab GPU pipeline"
-                  : `WanGP · ${health.mode}`}
+                {health.mode === "colab" ? "Colab GPU · AI" : "WanGP · AI"}
               </span>
               {health.wangp_found
                 ? <Tag className="header-wangp-tag" color="geekblue">WanGP ready</Tag>
@@ -958,11 +956,7 @@ export default function App() {
 <>
               <Col id="create-panel" className="anchor-section" xs={24} lg={12}>
 <Card className="section-card" title="Create a job">
-              {health?.mode === "live" ? (
-                <Alert type="warning" showIcon style={{ marginBottom: 14 }}
-                  message="Demo mode — these renders are procedural previews, not AI."
-                  description={<span>For real WanGP generation, connect your Colab GPU in <Button type="link" size="small" style={{ padding: 0 }} onClick={() => setPage("setup")}>Setup</Button> (about 2 minutes).</span>} />
-              ) : health?.mode === "colab" && credStatus && !credStatus.colab_url_set ? (
+              {health?.mode === "colab" && credStatus && !credStatus.colab_url_set ? (
                 <Alert type="error" showIcon style={{ marginBottom: 14 }}
                   message="Colab mode is on, but no bridge URL is saved — jobs will fail."
                   description={<span>Paste the URL + token from your notebook in <Button type="link" size="small" style={{ padding: 0 }} onClick={() => setPage("setup")}>Setup</Button>, then Test Colab bridge.</span>} />
@@ -1038,8 +1032,8 @@ export default function App() {
                     </Form.Item>
                   </Col>
                   <Col xs={12} md={8}>
-                    <Form.Item label="Video length (frames)" tooltip="How many frames. ~24fps in live mode; WanGP models use their own timing (81 ≈ 5 seconds is typical)."
-                      extra={"≈ " + ((Number(videoLength) || 0) / 24).toFixed(1) + "s at 24fps (live timing)"}><InputNumber min={1} max={2000} value={videoLength} onChange={setVideoLength} style={{ width: "100%" }} /></Form.Item>
+                    <Form.Item label="Video length (frames)" tooltip="How many frames. ~24fps; WanGP models use their own timing (81 ≈ 5 seconds is typical)."
+                      extra={"≈ " + ((Number(videoLength) || 0) / 24).toFixed(1) + "s at 24fps"}><InputNumber min={1} max={2000} value={videoLength} onChange={setVideoLength} style={{ width: "100%" }} /></Form.Item>
                   </Col>
                   <Col xs={12} md={8}>
                     <Form.Item label="Inference steps" tooltip="More steps = slower but finer detail. Distilled models: 8. Standard models: 30."><InputNumber min={1} max={200} value={steps} onChange={setSteps} style={{ width: "100%" }} /></Form.Item>
@@ -1115,13 +1109,12 @@ export default function App() {
                 <>
                   <Paragraph type="secondary" style={{ marginBottom: 12 }}>
                     The downloaded WanGP checkout used for <Text code>cli</Text>/<Text code>api</Text> generation and
-                    real dry-run validation. Current mode: <Text code>{wangpInfo.mode}</Text> — <Text code>live</Text> here
-                    is real CPU ffmpeg processing, not AI diffusion.
+                    real dry-run validation. Current mode: <Text code>{wangpInfo.mode}</Text> — generation is always
+                    WanGP AI (on a GPU here, or your Colab GPU via the bridge).
                   </Paragraph>
                   <div className="pipeline-quick">
                     <Text className="pipeline-quick-label">Pipeline mode — WanGP core</Text>
                     <Select value={credMode} onChange={setCredMode} style={{ width: "100%" }} options={[
-                      { value: "live", label: "live — demo only: procedural CPU preview, NOT AI generation" },
                       { value: "cli", label: "cli — downloaded WanGP on this machine (GPU)" },
                       { value: "api", label: "api — WanGP in-process (GPU)" },
                       { value: "colab", label: "colab — WanGP on your Colab GPU (URL + token in Credentials)" },
@@ -1598,9 +1591,8 @@ export default function App() {
                 Open the notebook in Colab ↗
               </Button>
               <Form layout="vertical">
-                <Form.Item label="Pipeline mode" tooltip="live = CPU here now · cli/api = downloaded WanGP on a GPU machine · colab = your Colab GPU via the bridge below">
+                <Form.Item label="Pipeline mode" tooltip="cli/api = downloaded WanGP on a GPU machine · colab = your Colab GPU via the bridge below (default)">
                   <Select value={credMode} onChange={setCredMode} options={[
-                    { value: "live", label: "live — demo only: procedural CPU preview, NOT AI generation" },
                     { value: "cli", label: "cli — downloaded WanGP on this machine (needs GPU)" },
                     { value: "api", label: "api — WanGP in-process (needs GPU)" },
                     { value: "colab", label: "colab — WanGP on your Colab GPU (needs URL + token below)" },
@@ -1703,7 +1695,7 @@ export default function App() {
 
       <Footer className="app-footer">
         Antwan studio · Queue → WanGP (<code>wgp.py --process</code> / in-process / Colab bridge) ·
-        Mode <code>WANGP_MODE=live|cli|api|colab</code> · Docs in README.md
+        Mode <code>WANGP_MODE=cli|api|colab</code> — AI only · Docs in README.md
       </Footer>
 
       <Drawer

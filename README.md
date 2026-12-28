@@ -4,7 +4,7 @@
 **What it is now:** a complete website that handles everything around WanGP —
 upload a reference video/image → write a prompt → queue the job → run the
 WanGP pipeline → show progress live → play/download the recreated video —
-with a built-in live CPU pipeline that runs with no GPU at all, plus optional GPU modes (cli/api/colab).
+every generation runs real WanGP AI models — on a Colab GPU by default, or a local GPU via cli/api.
 
 Upstream WanGP: <https://github.com/deepbeepmeep/WanGP> (Wan 2.1/2.2, LTX,
 Hunyuan, MiniMax H3, … video/image/audio models, runs locally from ~4 GB VRAM).
@@ -66,14 +66,13 @@ This website wraps the first two; the third is documented for agents/tools:
 | **B. Python API** ✅ used here (`WANGP_MODE=api`) | `from shared.api import init; s=init(root=..., output_dir=...); job=s.submit_task(settings, callbacks=...); job.result()` | Structured callbacks (`on_status`/`on_progress`), `get_default_settings(model)`, `get_model_schema()` discovery, cancel via `job.cancel()`. | Runs in your process — version coupling, must not also run the Gradio UI. |
 | **C. MCP server** (alternative) | `python wgp.py --mcp --mcp-transport streamable-http --mcp-port 8000 --mcp-api-version 2.1` | Great for LLM agents (Claude etc.) calling generation as tools. | Extra protocol/dependency for a normal website; async needs `--mcp-async`. |
 | **Colab GPU bridge** ✅ (`WANGP_MODE=colab`) | A bridge (`colab/wangp_colab_bridge.py`) runs WanGP's CLI inside a Google Colab GPU runtime; this site submits settings+files, polls, and downloads outputs over HTTP | Real AI models on a rented/free Colab GPU without owning one; runtime itself can be started in the Colab UI, via the official Colab CLI, or provisioned via the official Colab API/MCP | You supply the Google account/OAuth + keep the session alive; tunnel URL changes per run; models re-download per fresh runtime |
-| **Live CPU pipeline** ✅ default here (`WANGP_MODE=live`) | Real ffmpeg processing in this repo: renders animated video from a prompt, animates a still (zoompan), and really transforms a reference video (neon/B&W/sepia/mirror/speed/vertical...) into a new mp4 | Works live anywhere with no GPU; honest classical processing | Not AI diffusion — for WanGP AI models use cli/api on a GPU host |
 | — Gradio UI directly | `python wgp.py --listen --server-port 7860` | Zero code. | It's a desktop tool UI, not a product site: no per-user jobs API, upload/queue handling is manual. Fine for local use, wrong thing to build a business site on. |
 
 **Recommendation:** A (CLI) for a deployed website — each job is a subprocess
 you can timeout/kill, and WanGP upgrades don't break your imports. Use B when
 embedding inside a WanGP plugin or needing progress callbacks. This repo
 implements both behind one interface (`backend/app/pipeline.py`), switchable
-by env var, plus a built-in **live CPU pipeline** (the default) and a **Colab GPU bridge** mode.
+by env var, with the **Colab GPU bridge** as the default.
 
 ### How "recreating a video" maps to WanGP settings
 
@@ -166,7 +165,7 @@ sandbox, web search, scheduler, plugins). **We did not build Deepy** — this re
 has **Oris**, our own independent agent (`backend/app/oris.py`, chat panel
 at the bottom of the site) that works *on the WanGP models* with the same loop
 Deepy uses — discover a model → check it → generate → inspect — through this
-site's queue + pipeline adapters (live/cli/api/colab), MIT-licensed:
+site's queue + pipeline adapters (cli/api/colab), MIT-licensed:
 
 ```
 your message (+ 📎 attach a video/image)
@@ -272,7 +271,7 @@ image inspection/vision, audio/3D/world tools, external MCP agents.
 cd frontend && npm install && npm run build && cd ..
 
 pip install -r backend/requirements.txt
-cd backend && WANGP_MODE=live uvicorn app.main:app --host 0.0.0.0 --port 8000   # default is also live
+cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000   # default mode: colab (paste bridge URL/token in Setup)
 # open http://localhost:8000
 ```
 
@@ -283,8 +282,7 @@ Frontend development: run the backend above, then `cd frontend && npm run dev`
 `Conversations` sessions, `Prompts` quick actions) for Oris, dark theme.
 The visual design is one system (`frontend/src/main.jsx` theme tokens +
 `index.css`): deep-slate surfaces, a single indigo accent, max-width 1320px
-page, sticky blurred header with a compact status pill (live/Colab/WanGP
-ready), consistent `.section-card` panels, dashed full-width media slots,
+page, sticky blurred header with a compact status pill (Colab GPU · AI / WanGP ready), consistent `.section-card` panels, dashed full-width media slots,
 card-style jobs with hover lift, and plain copy (no emoji clutter); the API
 key + JSON passthrough live together under **Advanced**. The WanGP core is in
 the UI itself: a pipeline-mode switch + save in the WanGP card (same state as

@@ -163,7 +163,7 @@ def wangp_checkout_info() -> dict:
         "counts": {name: _entry_count(root / name)
                    for name in ("models", "defaults", "profiles", "docs", "shared")},
         "note": ("Downloaded WanGP checkout used by cli/api modes and dry-run validation. "
-                 "Full AI generation still needs a GPU + model weights; live mode is CPU ffmpeg."),
+                 "AI generation needs a GPU + model weights here, or the Colab bridge."),
     }
 
 
@@ -857,11 +857,13 @@ class ColabPipeline:
         return outputs
 
 
+# NOTE: "live" (CPU ffmpeg) remains registered ONLY as an automated-test fixture;
+# it is not a product mode — not the default, not in the UI, not accepted by credentials.
 _PIPELINES = {"live": LivePipeline, "cli": CliPipeline, "api": ApiPipeline, "colab": ColabPipeline}
 
 
 def get_pipeline():
     cls = _PIPELINES.get(config.WANGP_MODE)
     if cls is None:
-        raise PipelineError(f"Unknown WANGP_MODE={config.WANGP_MODE!r} (use live|cli|api|colab)")
+        raise PipelineError(f"Unknown WANGP_MODE={config.WANGP_MODE!r} (use cli|api|colab)")
     return cls()
