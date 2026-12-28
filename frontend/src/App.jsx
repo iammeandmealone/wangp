@@ -7,7 +7,7 @@ import {
 import {
   CloudUploadOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, FileImageOutlined, FolderOpenOutlined, PaperClipOutlined, PictureOutlined,
   AppstoreOutlined, ExperimentOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, RobotOutlined, SendOutlined,
-  SearchOutlined, SettingOutlined, SyncOutlined, UnorderedListOutlined, UserOutlined, VideoCameraOutlined, EyeOutlined,
+  SearchOutlined, SettingOutlined, SyncOutlined, UnorderedListOutlined, UserOutlined, VideoCameraOutlined, EyeOutlined, QuestionCircleOutlined,
 } from "@ant-design/icons";
 import { Bubble, Conversations, Prompts, Sender, ThoughtChain, Welcome } from "@ant-design/x";
 
@@ -80,6 +80,7 @@ export default function App() {
   const [jobDetail, setJobDetail] = useState(null); // job snapshot shown in the details drawer
   const [gallerySelected, setGallerySelected] = useState(() => new Set()); // "jobId/name" keys picked for ZIP
   const [galleryZipBusy, setGalleryZipBusy] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [formError, setFormError] = useState("");
 
   // create-job form state (also used as Agent "template" defaults)
@@ -896,6 +897,21 @@ export default function App() {
   const goToPanel = (tab) => setPage(tab.key);
   useEffect(() => { window.scrollTo({ top: 0, behavior: "smooth" }); }, [page]);
 
+  // "?" opens shortcut help; 1-5 switch tabs. Never hijack keys while typing.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target;
+      const typing = !!t && (t.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(t.tagName || ""));
+      if (e.key === "?" && !typing) { e.preventDefault(); setShortcutsOpen(true); return; }
+      if (typing || shortcutsOpen) return;
+      const pages = { "1": "create", "2": "jobs", "3": "gallery", "4": "agent", "5": "setup" };
+      if (pages[e.key]) setPage(pages[e.key]);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [shortcutsOpen]);
+
   return (
     <Layout style={{ minHeight: "100vh" }}>
       <Header className="app-header">
@@ -911,6 +927,8 @@ export default function App() {
             onClick={() => setPage("agent")}>
             Ask Oris
           </Button>
+          <Button icon={<QuestionCircleOutlined />} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"
+            onClick={() => setShortcutsOpen(true)} />
           {health ? (
             <Space wrap size={8}>
               <span className="status-pill">
@@ -1755,6 +1773,20 @@ export default function App() {
           </Space>
         </>)}
       </Drawer>
+
+      <Modal open={shortcutsOpen} onCancel={() => setShortcutsOpen(false)}
+        title="Shortcuts & gestures" footer={null} destroyOnClose>
+        <Descriptions size="small" column={1} items={[
+          { key: "submit", label: "Submit in Create", children: (<Space><Tag>Ctrl</Tag>+<Tag>Enter</Tag><Text type="secondary">or Cmd + Enter</Text></Space>) },
+          { key: "tabs", label: "Switch tabs", children: (<Space wrap><Tag>1</Tag><span>Create</span><Tag>2</Tag><span>Jobs</span><Tag>3</Tag><span>Gallery</span><Tag>4</Tag><span>Oris</span><Tag>5</Tag><span>Setup</span></Space>) },
+          { key: "paste", label: "Attach files", children: "Paste copied files/images, or drop files anywhere on Create (media slots) or Oris (chat attachments)." },
+          { key: "help", label: "This help", children: (<Space><Tag>?</Tag><Text type="secondary">outside a text field</Text></Space>) },
+          { key: "esc", label: "Close dialogs", children: <Tag>Esc</Tag> },
+        ]} />
+        <Text type="secondary" style={{ display: "block", marginTop: 10, fontSize: 12.5 }}>
+          Number keys do nothing while you are typing, and the help dialog can also be opened with the ? button in the header.
+        </Text>
+      </Modal>
 
       {/* Mobile-app bottom tab bar (<=900px only, see index.css) */}
       {(dragOver && (page === "create" || page === "agent")) && (

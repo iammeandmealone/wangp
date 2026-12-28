@@ -277,3 +277,12 @@ def test_gallery_selected_zip_ui():
     assert "ZIP selected" in app
     assert "Select for ZIP" in app
     assert "Select shown" in app
+
+
+def test_shortcut_help_and_tab_keys():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "Shortcuts & gestures" in app
+    assert "Keyboard shortcuts (?)" in app
+    assert '"1": "create"' in app
+    assert '"5": "setup"' in app
+    assert "isContentEditable" in app
