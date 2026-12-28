@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS oris_preferences (
     session_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (session_id, key)
 );
+CREATE INDEX IF NOT EXISTS idx_oris_messages_session ON oris_messages(session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_oris_sessions_updated ON oris_sessions(updated_at);
 """
 
 TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_image", "generate_series", "check_job", "list_jobs", "list_models", "model_info", "validate_settings", "inspect_media", "regenerate_job", "list_templates", "set_default_template", "clear_default_template", "cancel_job", "delete_job"}
