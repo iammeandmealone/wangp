@@ -243,3 +243,10 @@ def test_gallery_output_can_be_reused_in_create():
     assert "setRefVideo(file)" in app
     assert "setRefImages((prev) => [...prev, file])" in app
     assert "setStartImage(file)" in app
+
+
+def test_jobs_outputs_open_in_gallery():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert app.count("View in Gallery") == 2
+    assert "function openInGallery(job, name)" in app
+    assert 'setPage("gallery")' in app

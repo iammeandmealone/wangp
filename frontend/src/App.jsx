@@ -417,6 +417,13 @@ export default function App() {
     }
   }
 
+  function openInGallery(job, name) {
+    if (!name) return;
+    setGalleryType("all");
+    setLightbox({ job, name });
+    setPage("gallery");
+  }
+
   function reuseJob(job) {
     setMode(job.mode); setPrompt(job.prompt || ""); setNegativePrompt(job.negative_prompt || "");
     setModelType(job.model_type || ""); setTemplateName("");
@@ -1095,6 +1102,9 @@ export default function App() {
                               <Space wrap style={{ marginTop: 8 }}>
                                 <Button size="small" onClick={() => reuseJob(job)}>Reuse settings</Button>
 <Button size="small" onClick={() => copyJobSettings(job)}>Copy settings</Button>
+                                {(job.output_names || []).length > 0 && (
+                                  <Button size="small" onClick={() => openInGallery(job, job.output_names[0])}>View in Gallery</Button>
+                                )}
                                 {(job.output_names || []).map((name, i) => (
                                   <Button key={name} size="small" icon={<DownloadOutlined />} title={name}
                                     href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name.split(".").pop().toUpperCase()}{(job.output_names || []).length > 1 ? ` ${i + 1}` : ""}</Button>
@@ -1140,6 +1150,9 @@ export default function App() {
                   <Space wrap style={{ marginTop: 10 }}>
                     <Button size="small" onClick={() => reuseJob(job)}>Reuse settings</Button>
 <Button size="small" onClick={() => copyJobSettings(job)}>Copy settings</Button>
+                    {(job.output_names || []).length > 0 && (
+                      <Button size="small" onClick={() => openInGallery(job, job.output_names[0])}>View in Gallery</Button>
+                    )}
                     {(job.output_names || []).map((name, i) => (
                       <Button key={name} size="small" icon={<DownloadOutlined />} title={name}
                         href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name.split(".").pop().toUpperCase()}{(job.output_names || []).length > 1 ? ` ${i + 1}` : ""}</Button>
