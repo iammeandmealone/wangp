@@ -73,3 +73,24 @@ def test_pause_step_disabled_never_prompts():
     def boom(prompt):
         raise AssertionError("should not prompt")
     cr.pause_step(False, "x", input_fn=boom)
+
+
+def test_ollama_helpers_and_ready_box():
+    assert cr.ollama_pull_command() == ["ollama", "pull", "llama3.1"]
+    assert cr.ollama_env()["OLLAMA_HOST"] == "127.0.0.1:11434"
+    box = cr.ready_box("https://b.trycloudflare.com", "tok", "NVIDIA L4",
+                       ollama_url="https://o.trycloudflare.com")
+    assert "https://o.trycloudflare.com/v1" in box and "llama3.1" in box
+    assert "Ollama" not in cr.ready_box("https://b.trycloudflare.com", "tok", "L4")
+
+
+def test_credentials_payload_for_automated_push():
+    payload = cr.credentials_payload("https://b.trycloudflare.com", "tok",
+                                     "https://o.trycloudflare.com/")
+    assert payload["mode"] == "colab" and payload["colab_url"] == "https://b.trycloudflare.com"
+    assert payload["colab_token"] == "tok"
+    assert payload["llm_base_url"] == "https://o.trycloudflare.com/v1"
+    assert payload["llm_model"] == "llama3.1" and payload["llm_fallback_model"] == ""
+    assert "llm_api_key" not in payload  # keyless Ollama: never send one
+    bare = cr.credentials_payload("https://b.trycloudflare.com", "tok")
+    assert "llm_base_url" not in bare
