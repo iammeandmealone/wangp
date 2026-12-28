@@ -20,6 +20,12 @@ jobs:
           pip install -r backend/requirements.txt pytest
       - name: Tests
         run: python -m pytest tests/ -q
+      - name: Surface failure summary (annotations)
+        if: failure()
+        continue-on-error: true
+        run: |
+          python -m pytest tests/ -q --tb=line 2>&1 | grep -E "^(FAILED|ERROR)" | head -10 \
+            | while IFS= read -r line; do echo "::error::$line"; done; true
 
   frontend:
     runs-on: ubuntu-latest
