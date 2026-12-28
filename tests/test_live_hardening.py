@@ -56,8 +56,17 @@ def test_t2v_cancel_during_frame_writing_is_prompt(monkeypatch, tmp_path):
     job = {"id": "b" * 32, "mode": "text_to_video", "prompt": "cancel me mid-render",
            "resolution": "1280x720", "video_length": 240, "seed": 7}
     t0 = time.monotonic()
+    flip = {}
+
+    def is_cancelled():
+        if time.monotonic() - t0 > 1:
+            flip.setdefault("t", time.monotonic())
+            return True
+        return False
+
     with pytest.raises(Cancelled):
-        LivePipeline().run(job, [], tmp_path / "out", lambda p, s: None,
-                           lambda: time.monotonic() - t0 > 1)
-    # Old behaviour stalled ~10s waiting on a stdin-starved ffmpeg.
-    assert time.monotonic() - t0 < 8
+        LivePipeline().run(job, [], tmp_path / "out", lambda p, s: None, is_cancelled)
+    # Old behaviour stalled ~10s AFTER the cancel flag, waiting on a
+    # stdin-starved ffmpeg. Measure only post-flag teardown: render speed
+    # (slow CI runners) must not flake this, the 10s stall still fails it.
+    assert time.monotonic() - flip["t"] < 5
