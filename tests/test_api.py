@@ -111,6 +111,22 @@ def test_models_endpoint_lists_verified_official_ids():
             "t2v_2_2", "i2v_2_2", "ltx2_25_22B_distilled"} <= ids
 
 
+def test_wangp_checkout_endpoint():
+    with TestClient(app) as client:
+        health = client.get("/api/health").json()
+        info = client.get("/api/wangp").json()
+        # The website works against a downloaded WanGP checkout at WANGP_ROOT;
+        # /api/wangp reports exactly the same presence as /api/health.
+        assert info["present"] is health["wangp_found"]
+        assert info["wgp_py"].endswith("wgp.py")
+        assert "counts" in info and "python" in info
+        # validate endpoint applies the same mode/file requirements as jobs
+        assert client.post("/api/wangp/validate", data={
+            "mode": "video_recreate", "prompt": "x"}).status_code == 422
+        assert client.post("/api/wangp/validate", data={
+            "mode": "nope"}).status_code == 422
+
+
 def test_validation():
     with TestClient(app) as client:
         # recreate without a video must be rejected

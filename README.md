@@ -122,7 +122,9 @@ FastAPI backend (backend/app/)
    models_catalog.py  verified WanGP model ids shared by API + Oris
    │
    ▼  data/uploads/<job>/…   data/outputs/<job>/…
-WanGP checkout (WANGP_ROOT) — only needed for cli/api modes
+WanGP checkout (WANGP_ROOT, defaults to ./WanGP) — downloaded locally so the
+website can work against the real thing: cli/api generation, plus dry-run
+validation of job settings (see "Downloaded WanGP checkout" panel in the UI)
 ```
 
 Everything the site handles for you: file-type/size validation, per-job upload

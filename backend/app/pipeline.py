@@ -119,6 +119,119 @@ def build_settings(job: dict, input_paths: list[Path]) -> dict:
 
 
 # --------------------------------------------------------------------------- #
+# Downloaded WanGP checkout: status + real dry-run validation from the website
+# --------------------------------------------------------------------------- #
+def _entry_count(path: Path) -> int:
+    try:
+        return sum(1 for _ in path.iterdir()) if path.is_dir() else 0
+    except OSError:
+        return 0
+
+
+def _short_git_commit(root: Path) -> str | None:
+    if not (root / ".git").exists():
+        return None
+    try:
+        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
+                             capture_output=True, text=True, timeout=5, check=False)
+        value = out.stdout.strip()
+        return value or None if out.returncode == 0 else None
+    except Exception:
+        return None
+
+
+def wangp_checkout_info() -> dict:
+    """Describe the downloaded WanGP checkout the website works against.
+
+    The checkout defaults to <repo>/WanGP (see config.WANGP_ROOT); it is a
+    local working copy for cli/api generation and dry-run validation, never
+    something this repo vendors/commits.
+    """
+    root = Path(config.WANGP_ROOT)
+    present = (root / "wgp.py").exists()
+    return {
+        "present": present,
+        "root": str(root),
+        "wgp_py": str(root / "wgp.py"),
+        "commit": _short_git_commit(root) if present else None,
+        "python": getattr(config, "WANGP_DRYRUN_PYTHON", config.WANGP_PYTHON),
+        "mode": config.WANGP_MODE,
+        "has_requirements": (root / "requirements.txt").exists(),
+        "has_models_doc": (root / "docs" / "MODELS.md").exists(),
+        "has_settings_doc": (root / "docs" / "SETTINGS.md").exists(),
+        "counts": {name: _entry_count(root / name)
+                   for name in ("models", "defaults", "profiles", "docs", "shared")},
+        "note": ("Downloaded WanGP checkout used by cli/api modes and dry-run validation. "
+                 "Full AI generation still needs a GPU + model weights; live mode is CPU ffmpeg."),
+    }
+
+
+def validate_settings_with_wangp(job: dict, input_paths: list[Path]) -> dict:
+    """Run settings built by build_settings() through the REAL downloaded
+    WanGP: `wgp.py --process settings.json --dry-run --offline`.
+
+    This validates the settings contract against WanGP itself (no generation,
+    no downloads). On a GPU-less box wgp.py still hard-queries the CUDA
+    capability at startup, so the throwaway wrapper below patches only that
+    probe when CUDA is unavailable — the validation itself is WanGP's own.
+    """
+    root = Path(config.WANGP_ROOT)
+    wgp = root / "wgp.py"
+    if not wgp.exists():
+        raise PipelineError(
+            f"WanGP not found at {wgp}. Clone it there or set WANGP_ROOT=/path/to/WanGP")
+    python = getattr(config, "WANGP_DRYRUN_PYTHON", config.WANGP_PYTHON)
+    settings = build_settings(job, [Path(p) for p in input_paths])
+
+    probe = subprocess.run([python, "-c", "import torch"],
+                           capture_output=True, text=True, timeout=120)
+    if probe.returncode != 0:
+        detail = (probe.stderr or probe.stdout or "").strip()
+        return {
+            "ok": False, "valid": False, "returncode": probe.returncode, "python": python,
+            "settings": settings, "output": detail[-2000:],
+            "detail": (f"Python {python} cannot import torch — install WanGP's requirements "
+                       "in that environment or set WANGP_DRYRUN_PYTHON=/path/to/python"),
+        }
+
+    work = config.OUTPUT_DIR / "wangp_validation" / uuid.uuid4().hex
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        settings_path = work / "settings.json"
+        settings_path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+        wrapper = work / "run_dryrun.py"
+        wrapper.write_text(textwrap.dedent("""
+            import runpy, sys
+            import torch
+            if not torch.cuda.is_available():
+                torch.cuda.get_device_capability = lambda device=None: (8, 6)
+            sys.argv = ["wgp.py", "--process", sys.argv[1], "--dry-run", "--offline"]
+            runpy.run_path("wgp.py", run_name="__main__")
+            """), encoding="utf-8")
+        timeout = int(getattr(config, "WANGP_VALIDATE_TIMEOUT_SECONDS", 300) or 300)
+        try:
+            result = subprocess.run([python, str(wrapper), str(settings_path)],
+                                    cwd=str(root), capture_output=True, text=True,
+                                    timeout=timeout)
+            output = (result.stdout or "") + (("\n" + result.stderr) if result.stderr else "")
+            code = result.returncode
+        except subprocess.TimeoutExpired as exc:
+            def _tail(value) -> str:
+                if isinstance(value, bytes):
+                    return value.decode("utf-8", "replace")
+                return value or ""
+
+            output = _tail(exc.stdout) + _tail(exc.stderr)
+            code = -1
+            output += f"\nWanGP dry-run timed out after {timeout}s"
+        valid = code == 0 and "[OK]" in output
+        return {"ok": valid, "valid": valid, "returncode": code, "python": python,
+                "settings": settings, "output": output[-4000:]}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------- #
 # CLI pipeline: python wgp.py --process settings.json --output-dir OUT
 # --------------------------------------------------------------------------- #
 class CliPipeline:

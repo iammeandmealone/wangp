@@ -4,6 +4,7 @@ Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000   (from backend/)
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import mimetypes
 import re
@@ -22,6 +23,7 @@ from . import config, db, oris
 antwan = oris  # compat alias (app name; app.antwan/app.agent/app.deepy shims too)
 agent = oris  # compat alias
 from .models_catalog import DEFAULT_MODELS
+from .pipeline import PipelineError, validate_settings_with_wangp, wangp_checkout_info
 from .queue_worker import request_cancel, start_worker, stop_worker
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -77,6 +79,84 @@ def health():
 @app.get("/api/models")
 def models():
     return {"models": DEFAULT_MODELS, "note": "model_type is free text — copy it from WanGP Export Settings"}
+
+
+@app.get("/api/wangp")
+def wangp_info():
+    """Status of the downloaded WanGP checkout this website works against."""
+    return wangp_checkout_info()
+
+
+@app.post("/api/wangp/validate")
+async def wangp_validate(
+    prompt: str = Form(""),
+    negative_prompt: str = Form(""),
+    mode: str = Form("text_to_video"),
+    model_type: str = Form(""),
+    resolution: str = Form("832x480"),
+    video_length: int = Form(81),
+    num_inference_steps: int = Form(30),
+    seed: int = Form(-1),
+    settings: str = Form("{}"),
+    files: list[UploadFile] = File(default=[]),
+    x_api_key: str | None = Header(default=None),
+):
+    """Build WanGP settings from these fields/files and dry-run them through
+    the REAL downloaded WanGP (`wgp.py --process … --dry-run --offline`).
+
+    Validation only: no job is queued and no generation/downloads happen.
+    """
+    _check_key(x_api_key)
+    if mode not in {"text_to_video", "image_to_video", "video_recreate", "text_to_image"}:
+        raise HTTPException(422, f"Unknown mode {mode!r}")
+    if mode != "text_to_video" and not prompt.strip() and not files:
+        raise HTTPException(422, "Provide a prompt and/or a reference file")
+    try:
+        extra = json.loads(settings or "{}")
+        if not isinstance(extra, dict):
+            raise ValueError()
+    except Exception:
+        raise HTTPException(422, "settings must be a JSON object")
+
+    work = config.OUTPUT_DIR / "wangp_validation_uploads" / uuid.uuid4().hex
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        saved: list[Path] = []
+        max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
+        for f in files or []:
+            if not f.filename:
+                continue
+            ext = Path(f.filename).suffix.lower()
+            if ext not in config.ALLOWED_EXTENSIONS:
+                raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
+            dest = work / _safe_name(f.filename)
+            size = 0
+            with dest.open("wb") as out:
+                while chunk := await f.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > max_bytes:
+                        dest.unlink(missing_ok=True)
+                        raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
+                    out.write(chunk)
+            saved.append(dest)
+
+        if mode == "image_to_video" and not any(p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} for p in saved):
+            raise HTTPException(422, "image_to_video needs an image upload (start frame)")
+        if mode == "video_recreate" and not any(p.suffix.lower() in {".mp4", ".mov", ".webm", ".mkv", ".avi"} for p in saved):
+            raise HTTPException(422, "video_recreate needs a reference video upload")
+
+        job = {
+            "mode": mode, "prompt": prompt, "negative_prompt": negative_prompt,
+            "model_type": model_type, "resolution": resolution,
+            "video_length": video_length, "num_inference_steps": num_inference_steps,
+            "seed": seed, "settings": extra,
+        }
+        try:
+            return await asyncio.to_thread(validate_settings_with_wangp, job, saved)
+        except PipelineError as e:
+            raise HTTPException(400, detail=str(e))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def _public_job(job: dict) -> dict:

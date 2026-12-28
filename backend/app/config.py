@@ -35,6 +35,11 @@ DB_PATH = DATA_DIR / "wangp.db"
 WANGP_MODE = os.environ.get("WANGP_MODE", "live").lower()  # live | cli | api | colab
 WANGP_ROOT = _path_from_env("WANGP_ROOT", REPO_ROOT / "WanGP")  # a WanGP checkout
 WANGP_PYTHON = os.environ.get("WANGP_PYTHON", "python3")
+# Python used only for POST /api/wangp/validate (real wgp.py --dry-run). Point it
+# at the environment where WanGP's requirements (torch etc.) are installed when
+# that differs from the backend's own interpreter; falls back to WANGP_PYTHON.
+WANGP_DRYRUN_PYTHON = os.environ.get("WANGP_DRYRUN_PYTHON", "").strip() or WANGP_PYTHON
+WANGP_VALIDATE_TIMEOUT_SECONDS = int(os.environ.get("WANGP_VALIDATE_TIMEOUT_SECONDS", "300") or 300)
 WANGP_CLI_ARGS = os.environ.get("WANGP_CLI_ARGS", "").split()  # e.g. "--attention sdpa"
 WANGP_TIMEOUT_SECONDS = int(os.environ.get("WANGP_TIMEOUT_SECONDS", "0") or 0)  # 0 = no timeout
 

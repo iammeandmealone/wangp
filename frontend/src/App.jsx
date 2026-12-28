@@ -5,7 +5,7 @@ import {
   Row, Segmented, Select, Space, Tag, Typography, Upload,
 } from "antd";
 import {
-  CloudUploadOutlined, DeleteOutlined, DownloadOutlined, PaperClipOutlined,
+  CloudUploadOutlined, DeleteOutlined, DownloadOutlined, FolderOpenOutlined, PaperClipOutlined,
   AppstoreOutlined, ExperimentOutlined, PlusOutlined, ReloadOutlined, RobotOutlined, SendOutlined,
   SyncOutlined, UserOutlined, VideoCameraOutlined,
 } from "@ant-design/icons";
@@ -35,8 +35,11 @@ async function apiJson(url, options = {}) {
 export default function App() {
   const { message } = AntApp.useApp();
   const [health, setHealth] = useState(null);
+  const [wangpInfo, setWangpInfo] = useState(null);
   const [models, setModels] = useState([]);
   const [jobs, setJobs] = useState([]);
+  const [wangpValidating, setWangpValidating] = useState(false);
+  const [wangpResult, setWangpResult] = useState(null);
   const [apiKey, setApiKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
@@ -86,15 +89,19 @@ export default function App() {
     try { setModels((await apiJson("/api/models")).models || []); } catch { setModels([]); }
   }, []);
 
+  const loadWangp = useCallback(async () => {
+    try { setWangpInfo(await apiJson("/api/wangp")); } catch { setWangpInfo(null); }
+  }, []);
+
   const loadJobs = useCallback(async () => {
     try { setJobs((await apiJson("/api/jobs")).jobs || []); } catch { /* keep old list */ }
   }, []);
 
   useEffect(() => {
-    loadHealth(); loadModels(); loadJobs();
+    loadHealth(); loadModels(); loadJobs(); loadWangp();
     const t = setInterval(loadJobs, 2000);
     return () => clearInterval(t);
-  }, [loadHealth, loadModels, loadJobs]);
+  }, [loadHealth, loadModels, loadJobs, loadWangp]);
 
   // ---------------- create job ----------------
   async function submitJob() {
@@ -117,6 +124,30 @@ export default function App() {
       loadJobs();
     } catch (e) { setFormError(e.message); }
     finally { setSubmitting(false); }
+  }
+
+  async function validateWithWangp() {
+    setFormError("");
+    let extra = {};
+    if (settingsText.trim()) {
+      try { extra = JSON.parse(settingsText); } catch { setFormError("Advanced settings is not valid JSON."); return; }
+    }
+    setWangpValidating(true);
+    setWangpResult(null);
+    try {
+      const fd = new FormData();
+      fd.set("mode", mode); fd.set("prompt", prompt); fd.set("negative_prompt", negativePrompt);
+      fd.set("model_type", modelType); fd.set("resolution", resolution);
+      fd.set("video_length", String(videoLength)); fd.set("num_inference_steps", String(steps));
+      fd.set("seed", String(seed)); fd.set("settings", JSON.stringify(extra));
+      files.forEach((f) => fd.append("files", f));
+      const res = await apiJson("/api/wangp/validate", { method: "POST", body: fd, headers: authHeaders() });
+      setWangpResult(res);
+      if (res.valid) message.success("Real WanGP accepted these settings ([OK] dry-run).");
+      else message.warning("WanGP dry-run did not pass — see the details below.");
+    } catch (e) {
+      setWangpResult({ ok: false, valid: false, output: [e.message, e.detail].filter(Boolean).join("\n") });
+    } finally { setWangpValidating(false); }
   }
 
   async function jobAction(job, action) {
@@ -305,6 +336,7 @@ export default function App() {
                 : health.mode === "colab" ? "☁️ Colab GPU pipeline — jobs run on your Colab runtime via the bridge (AI models; keep the notebook running)"
                 : `WanGP pipeline: ${health.mode}${health.wangp_found ? "" : " (WanGP not found!)"}`}
             </Tag>
+            {health.wangp_found && <Tag color="geekblue">⬇️ WanGP downloaded</Tag>}
           </Space>
         ) : <Tag>checking pipeline…</Tag>}
       </Header>
@@ -379,6 +411,55 @@ export default function App() {
                   Create job
                 </Button>
               </Form>
+            </Card>
+
+            <Card
+              title={<Space><FolderOpenOutlined /> Downloaded WanGP checkout</Space>}
+              extra={wangpInfo ? <Tag color={wangpInfo.present ? "geekblue" : "error"}>{wangpInfo.present ? "present" : "missing"}</Tag> : <Tag>checking…</Tag>}
+              style={{ marginTop: 16 }}
+            >
+              {wangpInfo ? (
+                <>
+                  <Paragraph type="secondary" style={{ marginBottom: 8 }}>
+                    WanGP is downloaded in this workspace and the website works against it — for{" "}
+                    <Text code>cli</Text>/<Text code>api</Text> generation and for the real dry-run validation below.
+                    Current generation mode: <Text code>{wangpInfo.mode}</Text>. Full AI generation still needs a GPU
+                    + model weights (Colab, or set <Text code>WANGP_MODE=cli|api</Text> on a GPU machine);
+                    <Text code> live</Text> here is real CPU ffmpeg processing.
+                  </Paragraph>
+                  <Descriptions size="small" column={1} items={[
+                    { key: "status", label: "Status", children: wangpInfo.present ? "Downloaded — wgp.py found" : `Missing — clone WanGP to ${wangpInfo.root} or set WANGP_ROOT` },
+                    { key: "root", label: "Checkout", children: <Text code>{wangpInfo.root}</Text> },
+                    { key: "commit", label: "Commit", children: wangpInfo.commit || "—" },
+                    { key: "python", label: "Dry-run Python", children: <Text code>{wangpInfo.python}</Text> },
+                    { key: "contents", label: "Contents", children: Object.entries(wangpInfo.counts || {}).map(([k, v]) => `${k}: ${v}`).join(" · ") },
+                    { key: "docs", label: "Docs/deps", children: `requirements.txt ${wangpInfo.has_requirements ? "✓" : "✗"} · docs/MODELS.md ${wangpInfo.has_models_doc ? "✓" : "✗"} · docs/SETTINGS.md ${wangpInfo.has_settings_doc ? "✓" : "✗"}` },
+                  ]} />
+                  <Button type="default" block icon={<ExperimentOutlined />} loading={wangpValidating}
+                    onClick={validateWithWangp} style={{ marginTop: 12 }}>
+                    Validate current form in real WanGP (dry-run)
+                  </Button>
+                  {wangpResult && (
+                    <>
+                      <Alert
+                        type={wangpResult.valid ? "success" : "error"}
+                        showIcon
+                        style={{ marginTop: 12 }}
+                        message={wangpResult.valid
+                          ? "Real WanGP dry-run: [OK] — these settings are accepted by the downloaded WanGP."
+                          : "Real WanGP dry-run did not pass — see the output below."}
+                      />
+                      {wangpResult.output && (
+                        <pre className="tool-detail" style={{ maxHeight: 240, overflow: "auto", marginTop: 8 }}>
+                          {wangpResult.output}
+                        </pre>
+                      )}
+                    </>
+                  )}
+                </>
+              ) : (
+                <Text type="secondary">Checking the downloaded WanGP checkout…</Text>
+              )}
             </Card>
           </Col>
 
