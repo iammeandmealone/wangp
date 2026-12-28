@@ -1,6 +1,6 @@
 """WanGP model catalog: verified model_type ids (official docs/MODELS.md).
 
-Shared by the REST API (/api/models) and Studio Agent's model tools
+Shared by the REST API (/api/models) and Oris's model tools
 (list_models / model_info / alias detection), so the agent and the UI
 always agree on which models exist and which mode each one serves.
 """

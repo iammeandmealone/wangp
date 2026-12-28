@@ -6,7 +6,7 @@ import {
 } from "antd";
 import {
   CloudUploadOutlined, DeleteOutlined, DownloadOutlined, PaperClipOutlined,
-  AppstoreOutlined, PlusOutlined, ReloadOutlined, RobotOutlined, SendOutlined,
+  AppstoreOutlined, ExperimentOutlined, PlusOutlined, ReloadOutlined, RobotOutlined, SendOutlined,
   SyncOutlined, UserOutlined, VideoCameraOutlined,
 } from "@ant-design/icons";
 import { Bubble, Conversations, Prompts, Sender, ThoughtChain, Welcome } from "@ant-design/x";
@@ -134,7 +134,7 @@ export default function App() {
   // ---------------- Agent ----------------
   const loadSessions = useCallback(async (selectFirst = false) => {
     try {
-      const { sessions: list } = await apiJson("/api/agent/sessions");
+      const { sessions: list } = await apiJson("/api/oris/sessions");
       setSessions(list || []);
       if (selectFirst || !sessionId) {
         const first = (list || [])[0];
@@ -145,7 +145,7 @@ export default function App() {
 
   const loadMessages = useCallback(async (sid) => {
     if (!sid) { setAgentMessages([]); return; }
-    try { setAgentMessages((await apiJson(`/api/agent/sessions/${sid}`)).messages || []); }
+    try { setAgentMessages((await apiJson(`/api/oris/sessions/${sid}`)).messages || []); }
     catch { setAgentMessages([]); }
   }, []);
 
@@ -155,7 +155,7 @@ export default function App() {
 
   async function newSession() {
     try {
-      const s = await apiJson("/api/agent/sessions", {
+      const s = await apiJson("/api/oris/sessions", {
         method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}",
       });
       setSessionId(s.id);
@@ -166,7 +166,7 @@ export default function App() {
   async function deleteSession() {
     if (!sessionId) return;
     try {
-      await fetch(`/api/agent/sessions/${sessionId}`, { method: "DELETE", headers: authHeaders() });
+      await fetch(`/api/oris/sessions/${sessionId}`, { method: "DELETE", headers: authHeaders() });
       setSessionId(null); setAgentMessages([]);
       await loadSessions(true);
     } catch (e) { setAgentError(e.message); }
@@ -179,7 +179,7 @@ export default function App() {
     try {
       let sid = sessionId;
       if (!sid) {
-        const s = await apiJson("/api/agent/sessions", {
+        const s = await apiJson("/api/oris/sessions", {
           method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}",
         });
         sid = s.id; setSessionId(sid);
@@ -194,7 +194,7 @@ export default function App() {
         ...(seed !== -1 ? { seed } : {}),
       }));
       agentFiles.forEach((f) => fd.append("files", f));
-      await apiJson(`/api/agent/sessions/${sid}/messages`, { method: "POST", body: fd, headers: authHeaders() });
+      await apiJson(`/api/oris/sessions/${sid}/messages`, { method: "POST", body: fd, headers: authHeaders() });
       setAgentInput(""); setAgentFiles([]);
       await loadMessages(sid); await loadSessions(); loadJobs();
     } catch (e) { setAgentError(e.message); }
@@ -208,7 +208,7 @@ export default function App() {
     try {
       let sid = sessionId;
       if (!sid) {
-        const s = await apiJson("/api/agent/sessions", {
+        const s = await apiJson("/api/oris/sessions", {
           method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}",
         });
         sid = s.id; setSessionId(sid);
@@ -224,7 +224,7 @@ export default function App() {
       fd.set("num_inference_steps", String(steps));
       fd.set("seed", String(seed));
       seriesFiles.forEach((f) => fd.append("files", f));
-      const result = await apiJson(`/api/agent/sessions/${sid}/series`, { method: "POST", body: fd, headers: authHeaders() });
+      const result = await apiJson(`/api/oris/sessions/${sid}/series`, { method: "POST", body: fd, headers: authHeaders() });
       message.success(`🎞️ Series queued: ${result.shots.length} shots (see Jobs)`);
       setSeriesFiles([]);
       await loadMessages(sid); await loadSessions(); loadJobs();
@@ -232,7 +232,7 @@ export default function App() {
     finally { setSeriesBusy(false); }
   }
 
-  const agent = health?.agent || {};
+  const agent = health?.oris || health?.agent || {};  // Oris (health.agent kept as alias)
   const pipelineFake = health?.mode === "fake";
 
   const bubbleItems = agentMessages.map((m) => ({
@@ -254,6 +254,7 @@ export default function App() {
                   {s.shots?.length && s.shots[0].job_id
                     ? s.shots.map((sh) => `Shot ${sh.shot}: ${sh.prompt}  [job ${String(sh.job_id).slice(0, 8)}…]`).join("\n")
                     : s.shots ? JSON.stringify(s.shots, null, 1)
+                    : s.tool === "list_templates" ? (s.summary || "")
                     : s.preflight ? JSON.stringify(s.preflight, null, 1)
                     : s.live && Object.keys(s.live).length ? JSON.stringify(s.live, null, 1)
                     : s.settings ? JSON.stringify(s.settings, null, 1)
@@ -457,16 +458,23 @@ export default function App() {
 
           {/* ------- Agent ------- */}
           <Col span={24}>
-            <Card title={<Space><RobotOutlined /> Studio Agent — our own agent</Space>}
+            <Card title={<Space><RobotOutlined /> Oris — our own agent</Space>}
               extra={<Tag color={agent.planner?.startsWith?.("llm") ? "blue" : "default"}>
-                planner: {agent.planner?.startsWith?.("llm") ? `LLM (${agent.model})` : "local rules (set AGENT_LLM_MODEL for an LLM brain)"}
+                planner: {agent.planner?.startsWith?.("llm") ? `LLM (${agent.model})` : "local rules (set ORIS_LLM_MODEL for an LLM brain)"}
               </Tag>}>
               <Paragraph type="secondary">
-                Tell Studio Agent what you want in plain words. It works on the WanGP models the way
-                Deepy does — discover a model, check it fits, then generate — but it is <em>our own</em> agent,
-                built in this repo (MIT), not WanGP’s built-in Deepy. Attach a video/image when
-                recreating/animating. Tools: {(agent.tools || []).join(", ")}
+                Tell <strong>Oris</strong> what you want in plain words. Oris is our own agent, built in this
+                repo (MIT) with official <em>Deepy</em> as the reference — it follows Deepy’s everyday loop on the
+                WanGP models (it is not WanGP’s built-in Deepy). Attach a video/image, or just refer to a past
+                result (“the previous video”, “the frame at 2 seconds”). Tools: {(agent.tools || []).join(", ")}
               </Paragraph>
+              <Space wrap style={{ marginBottom: 12 }}>
+                <Tag color="blue">🔎 Discover model/template</Tag>
+                <Tag color="geekblue">✅ Validate (preflight)</Tag>
+                <Tag color="purple">🎬 Generate</Tag>
+                <Tag color="cyan">🔍 Inspect result</Tag>
+                <Tag color="magenta">♻️ Regenerate / refine here</Tag>
+              </Space>
 
               {/* Simple UI: one video, or a whole series */}
               <Segmented
@@ -547,7 +555,7 @@ export default function App() {
                   {agentError && <Alert type="error" message={agentError} showIcon style={{ marginBottom: 8 }} />}
                   {agentMessages.length === 0 ? (
                     <Welcome icon={<RobotOutlined style={{ fontSize: 32 }} />}
-                      title="Hi, I'm Studio Agent — our own agent" description="Describe a video to make or recreate — or pick a quick action:" />
+                      title="Hi, I'm Oris — our own agent" description="Describe a video to make or recreate — or pick a quick action:" />
                   ) : (
                     <div className="agent-chat-box">
                       <Bubble.List
@@ -565,13 +573,15 @@ export default function App() {
                       { key: "plan", icon: <SyncOutlined />, label: "Plan 3 shots", description: "📋 storyboard for a coffee ad" },
                       { key: "recreate", icon: <ReloadOutlined />, label: "Recreate attached video", description: "♻️ same motion, neon night" },
                       { key: "check", icon: <RobotOutlined />, label: "Check latest job", description: "🔍 status report" },
+                      { key: "templates", icon: <ExperimentOutlined />, label: "Show templates", description: "🧩 model templates + this chat's default" },
                       { key: "series", icon: <AppstoreOutlined />, label: "Make a series", description: "🎞️ 4 videos, one robot surfer" },
                     ]}
                     onItemClick={(info) => {
                       const q = {
                         make: "Make a video of a cat walking on the moon, 5 seconds",
                         plan: "Plan a 3-shot storyboard for an ad about a coffee brand",
-                        recreate: "Recreate this video: same motion and camera, but rainy neon street at night",
+                        recreate: "Recreate the previous video: same motion and camera, but rainy neon street at night",
+                        templates: "What templates do you have?",
                         check: "Check latest job",
                         series: "Make a series of 4 videos about a robot learning to surf",
                       }[info?.data?.key];
@@ -592,7 +602,7 @@ export default function App() {
                     onChange={setAgentInput}
                     onSubmit={(text) => sendToAgent(text)}
                     loading={agentSending}
-                    placeholder="e.g. Make a vertical 5-second video of a surfer at sunset… (📎 attach a reference first if recreating)"
+                    placeholder="e.g. Recreate the previous video as neon… / Make a vertical 5-second video of a surfer… (📎 attach media, or refer to a past result)"
                     prefix={
                       <Upload multiple accept="video/*,image/*,audio/*" showUploadList={false}
                         beforeUpload={(file) => { setAgentFiles((prev) => [...prev, file]); return false; }}>
@@ -602,7 +612,7 @@ export default function App() {
                   />
                   <div ref={chatEndRef} />
                   <Text type="secondary">
-                    Studio Agent uses named model templates (Video Generator, Video Generator with Ref., VACE Edit…) — explicit requests win. Try: “Which models can recreate a video?”, “Validate settings for VACE”, “Inspect the latest result”, “Regenerate it with a new seed”.
+                    Oris uses named model templates (Video Generator, Video Generator with Ref., VACE Edit…) — explicit requests win, and “always use VACE Edit for recreates” makes it this chat’s default. Try: “What templates do you have?”, “Recreate the previous video as neon”, “Use the frame at 2 seconds from the last video and animate it”, “Inspect the latest result”, “Regenerate it with a new seed”.
                   </Text>
                 </Col>
               </Row>

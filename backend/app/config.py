@@ -35,12 +35,17 @@ WANGP_PYTHON = os.environ.get("WANGP_PYTHON", "python3")
 WANGP_CLI_ARGS = os.environ.get("WANGP_CLI_ARGS", "").split()  # e.g. "--attention sdpa"
 WANGP_TIMEOUT_SECONDS = int(os.environ.get("WANGP_TIMEOUT_SECONDS", "0") or 0)  # 0 = no timeout
 
-# Studio Agent (backend/app/agent.py; formerly "deepy.py"): optional
-# OpenAI-compatible LLM planner. Unset model -> built-in local rule planner.
-# AGENT_LLM_* are the current names; DEEPY_LLM_* kept as fallbacks.
-DEEPY_LLM_MODEL = (os.environ.get("AGENT_LLM_MODEL") or os.environ.get("DEEPY_LLM_MODEL", "")).strip()
-DEEPY_LLM_BASE_URL = (os.environ.get("AGENT_LLM_BASE_URL") or os.environ.get("DEEPY_LLM_BASE_URL") or "https://api.openai.com/v1")
-DEEPY_LLM_API_KEY = (os.environ.get("AGENT_LLM_API_KEY") or os.environ.get("DEEPY_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY", "")).strip()
+# Oris (backend/app/oris.py; formerly agent.py "Studio Agent" / deepy.py):
+# optional OpenAI-compatible LLM planner. Unset model -> built-in local
+# rule planner. ORIS_LLM_* are the current names; AGENT_LLM_* and the
+# legacy DEEPY_LLM_* env vars are kept as fallbacks.
+ORIS_LLM_MODEL = (os.environ.get("ORIS_LLM_MODEL") or os.environ.get("AGENT_LLM_MODEL") or os.environ.get("DEEPY_LLM_MODEL", "")).strip()
+ORIS_LLM_BASE_URL = (os.environ.get("ORIS_LLM_BASE_URL") or os.environ.get("AGENT_LLM_BASE_URL") or os.environ.get("DEEPY_LLM_BASE_URL") or "https://api.openai.com/v1")
+ORIS_LLM_API_KEY = (os.environ.get("ORIS_LLM_API_KEY") or os.environ.get("AGENT_LLM_API_KEY") or os.environ.get("DEEPY_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY", "")).strip()
+# compat aliases (older code/configs referenced DEEPY_LLM_*)
+DEEPY_LLM_MODEL = ORIS_LLM_MODEL
+DEEPY_LLM_BASE_URL = ORIS_LLM_BASE_URL
+DEEPY_LLM_API_KEY = ORIS_LLM_API_KEY
 
 FAKE_SECONDS = float(os.environ.get("WANGP_FAKE_SECONDS", "6"))
 API_KEY = os.environ.get("WANGP_API_KEY", "").strip()  # if set, mutating routes need X-API-Key

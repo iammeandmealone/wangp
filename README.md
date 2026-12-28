@@ -117,8 +117,8 @@ FastAPI backend (backend/app/)
    ├── db.py          SQLite job store (queue, progress, inputs/outputs)
    ├── queue_worker.py  single FIFO worker — one GPU job at a time
    ├── pipeline.py    Live (ffmpeg) | Fake (CI) | Cli (wgp.py --process) | Api (shared.api) adapters
-   └── agent.py       🤖 Studio Agent (ours, not Deepy): sessions, model tools, planner → jobs above
-   models_catalog.py  verified WanGP model ids shared by API + agent
+   └── oris.py        🤖 Oris (our own agent; Deepy as reference): sessions, model/template tools, planner → jobs above
+   models_catalog.py  verified WanGP model ids shared by API + Oris
    │
    ▼  data/uploads/<job>/…   data/outputs/<job>/…
 WanGP checkout (WANGP_ROOT) — only needed for cli/api modes
@@ -146,20 +146,20 @@ optional `X-API-Key` auth, and a health banner showing which pipeline is live.
 Status flow: `queued → running → succeeded | failed | cancelled`.
 A crash mid-run re-queues `running` jobs on startup.
 
-## 🤖 Studio Agent — our own agent, not Deepy (built first)
+## 🤖 Oris — our own agent (built with Deepy as reference)
 
 The official WanGP **Deepy** is a conversational agent *inside* WanGP (saved
 sessions/workspaces, tool templates, shared queue/gallery; **Zero** = fast single
 asset, **Prime** = multi-step projects with a local Qwen/remote LLM, plus Python
 sandbox, web search, scheduler, plugins). **We did not build Deepy** — this repo
-has **Studio Agent**, our own independent agent (`backend/app/agent.py`, chat panel
+has **Oris**, our own independent agent (`backend/app/oris.py`, chat panel
 at the bottom of the site) that works *on the WanGP models* with the same loop
 Deepy uses — discover a model → check it → generate → inspect — through this
 site's queue + pipeline adapters (fake/cli/api), MIT-licensed:
 
 ```
 your message (+ 📎 attach a video/image)
-  → Studio Agent plans steps (LLM if configured, else built-in local rules — offline)
+  → Oris plans steps (LLM if configured, else built-in local rules — offline)
   → executes whitelisted tools, shows the full trace
   → generation goes into the normal Jobs queue; ask "check latest job" in chat
 ```
@@ -169,7 +169,8 @@ no arbitrary Python, no arbitrary file paths):
 `list_models` · `model_info` (catalog; live WanGP schema/defaults/availability in
 api mode) · `plan_shots` · `build_settings` (preview official settings) ·
 `generate_video` (text/image-to-video, **recreate** with attached video) ·
-`generate_image` · `generate_series` · `check_job` · `list_jobs`.
+`generate_image` · `generate_series` · `check_job` · `list_jobs` ·
+`list_templates` · `set_default_template` / `clear_default_template` (remember a default template per chat).
 Spoken model names steer generation (“use VACE…”, “with LTX…”, “which models can
 recreate?”) via the shared catalog in `models_catalog.py`.
 Following official Deepy's everyday loop (re-checked 2026-12-28,
@@ -180,31 +181,41 @@ requests/templates win), an automatic **preflight** on every generation
 (`validate_settings` tool: missing inputs, unknown/mismatched model, distilled
 step counts, live caps — warnings ride along on the queued job), an
 **`inspect_media`** tool (dimensions/fps/duration/size of a job's output), and
-**`regenerate_job`** for a fresh-seed take — review, refine, compare, in chat. Default templates map mode→model
+**`regenerate_job`** for a fresh-seed take — review, refine, compare, in chat.
+**Deepy-style media references** work without re-uploading: “recreate the
+**previous video** as neon”, “animate the last image”, “recreate job `<id>`”,
+and “use the **frame at 2 seconds** from the last video” (Oris extracts that
+frame and uses it as the start image). And Oris can **remember a default
+template per chat** (“always use VACE Edit for recreates” → `set_default_template`;
+“forget my default template” clears it) — explicit model/template requests
+still win, exactly like Deepy's configured templates. Default templates map mode→model
 (`text_to_video→ltx2_25_22B_distilled` (8 steps), `image_to_video→i2v_2_2`,
 `video_recreate→bernini`, `text_to_image→krea2_turbo`); the manual form's
 model/resolution/length/steps/seed act as agent defaults, like templates.
 Recreate without an attached video returns `needs_input` instead of guessing.
 
-| Studio Agent endpoint | Description |
+| Oris endpoint | Description |
 |---|---|
-| `GET /api/agent/tools` | Tool defs + default templates + active planner |
-| `GET/POST /api/agent/sessions`, `GET/DELETE /api/agent/sessions/{id}` | Saved sessions (persisted in SQLite) |
-| `POST /api/agent/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}` |
-| `POST /api/agent/sessions/{id}/series` (multipart) | Simple Series UI: `topic`, `shot_count`, `mode`, … → one queued job per shot (`series_id`, `shot_index`) |
+| `GET /api/oris/tools` | Agent identity + workflow, tool defs, named templates, active planner |
+| `GET/POST /api/oris/sessions`, `GET/DELETE /api/oris/sessions/{id}` | Saved sessions (persisted in SQLite; pre-Oris `deepy_*` tables auto-migrate) |
+| `POST /api/oris/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}` |
+| `POST /api/oris/sessions/{id}/series` (multipart) | Simple Series UI: `topic`, `shot_count`, `mode`, … → one queued job per shot (`series_id`, `shot_index`) |
 
-**Give Studio Agent a brain (optional):** (`/api/deepy/*` paths still work as aliases) any OpenAI-compatible endpoint works —
+`/api/agent/*` and `/api/deepy/*` remain as aliases of every `/api/oris/*` route,
+and `app.agent`/`app.deepy` remain import shims of `app.oris`.
+
+**Give Oris a brain (optional):** any OpenAI-compatible endpoint works —
 OpenAI, Ollama, LM Studio, a local Qwen server, …
 
 ```bash
-export AGENT_LLM_MODEL=gpt-4o-mini   # DEEPY_LLM_* still accepted; or llama3.1/qwen2.5 for Ollama
-export AGENT_LLM_BASE_URL=https://api.openai.com/v1   # Ollama: http://localhost:11434/v1
-export AGENT_LLM_API_KEY=sk-...             # or OPENAI_API_KEY; not needed for local Ollama
+export ORIS_LLM_MODEL=gpt-4o-mini   # AGENT_LLM_*/DEEPY_LLM_* still accepted; or llama3.1/qwen2.5 for Ollama
+export ORIS_LLM_BASE_URL=https://api.openai.com/v1   # Ollama: http://localhost:11434/v1
+export ORIS_LLM_API_KEY=sk-...             # or OPENAI_API_KEY; not needed for local Ollama
 ```
 
 No model configured → the local rule planner runs (understands *make/animate/
 recreate/plan/check…*, “5 seconds”, “vertical”, shot counts). Any LLM/network/
-parse failure falls back to it automatically. `/api/health` reports `agent.planner` (plus `deepy` alias).
+parse failure falls back to it automatically. `/api/health` reports `oris.planner` (`agent`/`deepy` keys are aliases).
 Not yet (deliberate v1 scope): Python sandbox, web search, scheduler, memory,
 image inspection/vision, audio/3D/world tools, external MCP agents.
 
@@ -227,7 +238,7 @@ Frontend development: run the backend above, then `cd frontend && npm run dev`
 (Vite on :5173, hot reload, proxies `/api` → `:8000`). The UI is built with
 **Ant Design** (`antd` — Layout/Form/Upload/Progress/Tag/…) and **Ant Design X**
 (`@ant-design/x` — `Bubble` chat, `Sender`, `ThoughtChain` tool traces,
-`Conversations` sessions, `Prompts` quick actions) for Studio Agent, dark theme.
+`Conversations` sessions, `Prompts` quick actions) for Oris, dark theme.
 
 Live mode really renders/transforms video with ffmpeg: prompt→animated mp4,
 still image→zoompan mp4, reference video→keyword-graded mp4 (neon night, B&W,
@@ -272,22 +283,22 @@ docker compose up --build        # demo mode on :8000
 
 ---
 
-## 🎬 Single or Series — the simple Studio Agent UI
+## 🎬 Single or Series — the simple Oris UI
 
-Studio Agent's panel starts with one switch:
+Oris's panel starts with one switch:
 
 - **🎬 Single video** — chat as before: *“Make a video of…”*, attach a clip for
   recreate, *“Check latest job”*.
 - **🎞️ Series (multi-shot)** — a tiny builder: topic → number of shots (2–8) →
   optional consistency style (“same character, same cinematic style”) → optional
-  reference attachment → **Generate series**. Deepy plans the shots and queues
+  reference attachment → **Generate series**. Oris plans the shots and queues
   **one job per shot, in order**, on the normal serial queue. In Jobs they appear
   grouped as **🎞️ Series — {topic}** with Shot 1…N players/downloads and a done count.
   The main form's Mode/Model/Resolution/Length/Steps act as the series template
   (Recreate series needs the attached reference video).
 
 Series also works purely by chat — *“Make a series of 4 videos about a robot
-learning to surf”* → Studio Agent tool `generate_series`. API: `POST /api/agent/sessions/{id}/series`
+learning to surf”* → Oris tool `generate_series`. API: `POST /api/oris/sessions/{id}/series`
 (multipart: `topic`, `shot_count`, `mode`, `model_type`, `style_prompt`, `resolution`,
 `video_length`, `num_inference_steps`, `seed`, `files[]`) → `{series_id, shots:[{shot,prompt,job_id}]}`,
 recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`/`shot_count`.
@@ -302,8 +313,8 @@ recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`
   WanGP itself, white-labeling, embedding in a paid product, or paid API/SaaS/hosted
   access without a separate commercial license.** Model weights/third-party code
   keep their own licenses. (Summary only — read upstream `LICENSE.txt`.)
-- **This repo (our site + Studio Agent, `backend/app/agent.py`):** **MIT** — see
-  `LICENSE`. Our Deepy code is ours; driving a real WanGP install (`WANGP_MODE=cli|api`)
+- **This repo (our site + Oris, `backend/app/oris.py`):** **MIT** — see
+  `LICENSE`. Our Oris code is ours (behaviour modelled on Deepy's docs, no upstream code copied); driving a real WanGP install (`WANGP_MODE=cli|api`)
   means WanGP + the chosen models stay under their own licenses above.
 
 ## Going further (not included, by design)
@@ -324,9 +335,9 @@ recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`
 ## Files
 
 ```
-backend/app/{main,config,db,pipeline,queue_worker,agent,models_catalog}.py  API, config, SQLite, pipeline adapters, GPU queue, Studio Agent, model catalog
-frontend/src/{main,App}.jsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Deepy chat (Vite → dist/)
-tests/{test_api,test_agent,test_live_pipeline}.py       end-to-end tests (fake-mode API/agent + real live ffmpeg pipeline)
+backend/app/{main,config,db,pipeline,queue_worker,oris,models_catalog}.py  API, config, SQLite, pipeline adapters, GPU queue, Oris agent, model catalog  (+ agent.py/deepy.py shims)
+frontend/src/{main,App}.jsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Oris chat (Vite → dist/)
+tests/{test_api,test_oris,test_live_pipeline}.py       end-to-end tests (fake-mode API/Oris + real live ffmpeg pipeline)
 Dockerfile, docker-compose.yml, .env.example
 data/                                                    uploads/, outputs/, wangp.db (git-ignored)
 ```

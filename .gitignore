@@ -4,6 +4,8 @@ __pycache__/
 .env
 data/uploads/*
 data/outputs/*
+data/oris_uploads/*
+data/deepy_uploads/*
 data/*.db
 data/*.db-wal
 data/*.db-shm

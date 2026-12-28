@@ -1,4 +1,8 @@
-"""Tests for Studio Agent — our own agent (backend/app/agent.py) with the fake pipeline."""
+"""Tests for Oris — our own agent (backend/app/oris.py) with the fake pipeline.
+
+Oris is built with official Deepy as reference; /api/oris/* and
+/api/deepy/* remain working aliases of /api/oris/*.
+"""
 import os
 import sys
 import time
@@ -24,26 +28,36 @@ def wait_for(client, job_id, timeout=30):
 
 
 def new_session(client):
-    r = client.post("/api/agent/sessions", json={})
+    r = client.post("/api/oris/sessions", json={})
     assert r.status_code == 201, r.text
     return r.json()["id"]
 
 
 def send(client, sid, message, **kw):
-    r = client.post(f"/api/agent/sessions/{sid}/messages", data={"message": message, "context": "{}"}, **kw)
+    r = client.post(f"/api/oris/sessions/{sid}/messages", data={"message": message, "context": "{}"}, **kw)
     assert r.status_code == 200, r.text
     return r.json()
 
 
 def test_tools_and_health():
+    from app.oris import AGENT_NAME
+    from app.agent import AGENT_NAME as SHIM_NAME  # pre-Oris import path still works
+    assert AGENT_NAME == SHIM_NAME == "Oris"
     with TestClient(app) as client:
-        names = {t["name"] for t in client.get("/api/agent/tools").json()["tools"]}
+        body = client.get("/api/oris/tools").json()
+        names = {t["name"] for t in body["tools"]}
         assert names == {"plan_shots", "build_settings", "generate_video",
                          "generate_image", "generate_series", "check_job", "list_jobs",
                          "list_models", "model_info", "validate_settings",
-                         "inspect_media", "regenerate_job"}
+                         "inspect_media", "regenerate_job", "list_templates",
+                         "set_default_template", "clear_default_template"}
+        assert body["agent"]["name"] == "Oris" and "discover" in body["agent"]["workflow"][0]
+        # pre-Oris alias routes still respond identically
+        assert client.get("/api/agent/tools").status_code == 200
+        assert client.get("/api/deepy/tools").status_code == 200
         h = client.get("/api/health").json()
-        assert h["agent"]["planner"] == "local"  # no AGENT_LLM_MODEL/DEEPY_LLM_MODEL in tests
+        assert h["oris"]["name"] == "Oris" and h["oris"]["planner"] == "local"  # no ORIS_LLM_MODEL in tests
+        assert h["agent"] == h["oris"] and h["deepy"] == h["oris"]  # compat aliases
 
 
 def test_agent_makes_a_video_job():
@@ -58,7 +72,7 @@ def test_agent_makes_a_video_job():
         assert job["mode"] == "text_to_video"
         assert job["video_length"] == 121  # 5s * 24fps + 1, parsed by the local planner
         # session persisted both messages
-        saved = client.get(f"/api/agent/sessions/{sid}").json()
+        saved = client.get(f"/api/oris/sessions/{sid}").json()
         assert [m["role"] for m in saved["messages"]] == ["user", "assistant"]
         # follow-up in the same session: check that job
         out2 = send(client, sid, f"Check job {job['id']} status")
@@ -94,7 +108,7 @@ def test_agent_recreate_needs_attached_video():
 def test_agent_series_endpoint_queues_shots_in_order():
     with TestClient(app) as client:
         sid = new_session(client)
-        r = client.post(f"/api/agent/sessions/{sid}/series", data={
+        r = client.post(f"/api/oris/sessions/{sid}/series", data={
             "topic": "a robot learning to surf", "shot_count": 3, "mode": "text_to_video",
             "style_prompt": "same robot, same cinematic style",
         })
@@ -110,14 +124,14 @@ def test_agent_series_endpoint_queues_shots_in_order():
         assert [j["shot_index"] for j in sorted(jobs, key=lambda j: j["shot_index"])] == [0, 1, 2]
         assert all(j["shot_count"] == 3 and "robot" in j["series_title"] for j in jobs)
         # series was recorded in the chat session
-        saved = client.get(f"/api/agent/sessions/{sid}").json()
+        saved = client.get(f"/api/oris/sessions/{sid}").json()
         assert "series" in saved["messages"][-1]["content"].lower()
 
 
 def test_agent_series_recreate_needs_video():
     with TestClient(app) as client:
         sid = new_session(client)
-        r = client.post(f"/api/agent/sessions/{sid}/series", data={
+        r = client.post(f"/api/oris/sessions/{sid}/series", data={
             "topic": "neon remake", "shot_count": 2, "mode": "video_recreate"})
         assert r.status_code == 422, r.text  # no reference video attached
 
@@ -134,7 +148,9 @@ def test_agent_chat_series_request():
 
 def test_agent_discovers_models_and_alias_paths_still_work():
     with TestClient(app) as client:
-        # backward-compat alias routes (/api/deepy/*) still respond
+        # backward-compat alias routes (/api/agent/*, /api/deepy/*) still respond
+        assert client.get("/api/oris/tools").status_code == 200
+        assert client.get("/api/agent/tools").status_code == 200
         assert client.get("/api/deepy/tools").status_code == 200
         sid = new_session(client)
         out = send(client, sid, "Which models can recreate a video?")
@@ -192,8 +208,75 @@ def test_agent_templates_preflight_inspect_and_regenerate():
         assert take2["status"] == "succeeded" and take2["prompt"] == first_job["prompt"], take2
 
 
+def test_oris_lists_templates_and_remembers_default_template():
+    with TestClient(app) as client:
+        sid = new_session(client)
+        # list the named templates (Deepy-style per-tool templates)
+        out = send(client, sid, "What templates do you have?")
+        step = [s for s in out["steps"] if s["tool"] == "list_templates"][0]
+        assert step["status"] == "done" and "VACE Edit" in step["summary"], step
+        assert {t["name"] for t in step["templates"]} >= {"Video Generator", "VACE Edit", "Image Generator"}
+        assert step["default_template"] == ""  # nothing remembered yet in this chat
+
+        # remember a default template for this chat (configured template)
+        out2 = send(client, sid, "Always use VACE Edit for recreates")
+        setstep = [s for s in out2["steps"] if s["tool"] == "set_default_template"][0]
+        assert setstep["status"] == "done" and setstep["template"] == "VACE Edit", setstep
+
+        # ...which now steers a recreate that doesn't name a model
+        out3 = send(client, sid, "Recreate this video as a rainy neon night scene",
+                    files=[("files", ("ref.mp4", b"\x00\x00fake-mp4", "video/mp4"))])
+        gen = [s for s in out3["steps"] if s["tool"] == "generate_video"][0]
+        assert "VACE Edit" in gen["summary"] and gen["preflight"]["template"] == "VACE Edit", gen
+        job = wait_for(client, gen["job_id"])
+        assert job["model_type"] == "vace_14B", job
+
+        # forgetting the default returns to the mode's standard template
+        out4 = send(client, sid, "Forget my default template")
+        assert [s for s in out4["steps"] if s["tool"] == "clear_default_template"][0]["status"] == "done"
+        out5 = send(client, sid, "Recreate this video as a rainy neon night scene",
+                    files=[("files", ("ref.mp4", b"\x00\x00fake-mp4", "video/mp4"))])
+        gen5 = [s for s in out5["steps"] if s["tool"] == "generate_video"][0]
+        assert "VACE Edit" not in gen5["summary"], gen5
+        assert wait_for(client, gen5["job_id"])["model_type"] == "bernini"
+
+
+def _make_direct_video(client, prompt="a cat on the moon"):
+    r = client.post("/api/jobs", data={"prompt": prompt, "mode": "text_to_video", "video_length": 25})
+    assert r.status_code == 201, r.text
+    job = wait_for(client, r.json()["id"])
+    assert job["status"] == "succeeded" and job["output_names"], job
+    return job
+
+
+def test_oris_recreates_previous_video_without_attachment():
+    with TestClient(app) as client:
+        _make_direct_video(client)
+        sid = new_session(client)
+        # Deepy-style media reference: no upload needed, Oris resolves
+        # "the previous video" to the latest finished job's output.
+        out = send(client, sid, "Recreate the previous video as a rainy neon night scene")
+        assert "previous video" in out["assistant_message"]["content"].lower(), out["assistant_message"]
+        gen = [s for s in out["steps"] if s["tool"] == "generate_video"][0]
+        assert gen["status"] == "queued", gen
+        job = wait_for(client, gen["job_id"])
+        assert job["mode"] == "video_recreate" and job["status"] == "succeeded", job
+
+
+def test_oris_uses_frame_from_previous_video_and_animates():
+    with TestClient(app) as client:
+        _make_direct_video(client, "waves at sunrise")
+        sid = new_session(client)
+        out = send(client, sid, "Take the frame at 0 seconds from the previous video and animate it with moving waves")
+        assert "frame at 0s" in out["assistant_message"]["content"].lower(), out["assistant_message"]
+        gen = [s for s in out["steps"] if s["tool"] == "generate_video"][0]
+        assert gen["status"] == "queued", gen
+        job = wait_for(client, gen["job_id"])
+        assert job["mode"] == "image_to_video" and job["status"] == "succeeded", job
+
+
 def test_agent_local_planner_modes():
-    from app.agent import local_plan
+    from app.oris import local_plan
     # image attached + animate -> image_to_video
     plan = local_plan("Animate this image, waves moving", [Path("/tmp/x.png")])
     params = [s["params"] for s in plan["steps"] if s["tool"] == "generate_video"][0]
@@ -203,4 +286,6 @@ def test_agent_local_planner_modes():
     assert all(s["tool"] in {"plan_shots", "build_settings", "generate_video",
                              "generate_image", "generate_series", "check_job", "list_jobs",
                              "list_models", "model_info", "validate_settings",
-                         "inspect_media", "regenerate_job"} for s in plan["steps"])
+                             "inspect_media", "regenerate_job", "list_templates",
+                             "set_default_template", "clear_default_template"}
+           for s in plan["steps"])
