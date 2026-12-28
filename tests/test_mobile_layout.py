@@ -215,3 +215,8 @@ def test_demo_mode_points_to_colab_setup():
     assert "Demo mode — these renders are procedural previews, not AI." in app
     assert "colab.research.google.com/github/iammeandmealone/wangp" in app
     assert "Open the notebook in Colab" in app
+
+
+def test_create_warns_when_colab_url_missing():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "Colab mode is on, but no bridge URL is saved" in app

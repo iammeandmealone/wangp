@@ -762,11 +762,15 @@ export default function App() {
 <>
               <Col id="create-panel" className="anchor-section" xs={24} lg={12}>
 <Card className="section-card" title="Create a job">
-              {health?.mode === "live" && (
+              {health?.mode === "live" ? (
                 <Alert type="warning" showIcon style={{ marginBottom: 14 }}
                   message="Demo mode — these renders are procedural previews, not AI."
                   description={<span>For real WanGP generation, connect your Colab GPU in <Button type="link" size="small" style={{ padding: 0 }} onClick={() => setPage("setup")}>Setup</Button> (about 2 minutes).</span>} />
-              )}
+              ) : health?.mode === "colab" && credStatus && !credStatus.colab_url_set ? (
+                <Alert type="error" showIcon style={{ marginBottom: 14 }}
+                  message="Colab mode is on, but no bridge URL is saved — jobs will fail."
+                  description={<span>Paste the URL + token from your notebook in <Button type="link" size="small" style={{ padding: 0 }} onClick={() => setPage("setup")}>Setup</Button>, then Test Colab bridge.</span>} />
+              ) : null}
               <Form layout="vertical" onFinish={submitJob}>
                 <Form.Item label="Template — one-tap starter (optional)" tooltip="Same named templates Oris uses in chat. Picking one fills mode, model, resolution, length and steps — change anything after.">
                   <Select value={templateName || undefined} onChange={applyTemplate} allowClear
