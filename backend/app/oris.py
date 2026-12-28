@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS oris_preferences (
 );
 """
 
-TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_image", "generate_series", "check_job", "list_jobs", "list_models", "model_info", "validate_settings", "inspect_media", "regenerate_job", "list_templates", "set_default_template", "clear_default_template"}
+TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_image", "generate_series", "check_job", "list_jobs", "list_models", "model_info", "validate_settings", "inspect_media", "regenerate_job", "list_templates", "set_default_template", "clear_default_template", "cancel_job", "delete_job"}
 MODES = {"text_to_video", "image_to_video", "video_recreate", "text_to_image"}
 
 TOOL_DEFS = [
@@ -97,6 +97,10 @@ TOOL_DEFS = [
      "params": ["job_id"]},
     {"name": "regenerate_job", "description": "Create a new take of a job with a new seed, keeping its prompt/model/inputs.",
      "params": ["job_id", "seed"]},
+    {"name": "cancel_job", "description": "Cancel a queued or running job (job_id or 'latest'). Only when the user asks to cancel/stop it.",
+     "params": ["job_id"]},
+    {"name": "delete_job", "description": "Delete a job and its files (job_id or 'latest'). Running jobs must be cancelled first. Only when the user explicitly asks to delete/remove it.",
+     "params": ["job_id"]},
     {"name": "list_templates", "description": "List Oris's named per-tool templates (model + defaults) and this chat's default template.",
      "params": []},
     {"name": "set_default_template", "description": "Remember a template as this chat's default (like Deepy's configured template); explicit requests still win.",
@@ -109,7 +113,7 @@ TOOL_DEFS = [
 # a named bundle of a system-prompt addendum and a tool allow-list drawn from
 # the one registry above. Read-only bundles can never reach mutating tools.
 MUTATING_TOOLS = {"generate_video", "generate_image", "generate_series", "regenerate_job",
-                  "set_default_template", "clear_default_template"}
+                  "set_default_template", "clear_default_template", "cancel_job", "delete_job"}
 READONLY_TOOLS = TOOL_NAMES - MUTATING_TOOLS
 
 AGENT_PROFILES = {
@@ -121,7 +125,8 @@ AGENT_PROFILES = {
                         "If the user wants something generated, finish by saying so and what to ask instead.\n"},
     "creator": {"description": "Generation-focused subagent: create jobs, validate first.",
                 "tools": {"plan_shots", "build_settings", "validate_settings", "generate_video",
-                          "generate_image", "generate_series", "list_models", "model_info", "list_templates"},
+                          "generate_image", "generate_series", "list_models", "model_info", "list_templates",
+                          "cancel_job", "delete_job"},
                 "prompt": "You are in creator mode: focus on generating. Validate with validate_settings when unsure, "
                           "then queue, and report the job id from the result.\n"},
 }
@@ -359,6 +364,16 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
                 "steps": [{"tool": "validate_settings", "params": {
                     "mode": v_mode, "prompt": prompt,
                     "model_type": context.get("model_type") or detect_model_alias(message) or ""}}]}
+
+    # cancel/delete a job (same safety rules as the Jobs UI buttons)
+    if (re.search(r"\b(cancel|abort)\b", msg) and (jm_early or "job" in msg)
+            or re.search(r"\bstop (the |this |that )?(latest |running )?job\b", msg)):
+        return {"reply": "Cancelling that job for you.",
+                "steps": [{"tool": "cancel_job", "params": {"job_id": jm_early.group(0) if jm_early else "latest"}}]}
+    if (re.search(r"\bdelete (the |this |that )?(latest )?job\b", msg)
+            or (re.search(r"\bdelete\b", msg) and jm_early)):
+        return {"reply": "Deleting that job and its files.",
+                "steps": [{"tool": "delete_job", "params": {"job_id": jm_early.group(0) if jm_early else "latest"}}]}
 
     # plural job listings ("what jobs failed?", "jobs with status succeeded?")
     # take list_jobs with a status filter; singular "the job" stays check_job.
@@ -915,6 +930,40 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                     job = _queue_job(session_id, old.get("mode", "text_to_video"), new_params, old_inputs)
                     results.append({"tool": tool, "status": "queued", "job_id": job["id"],
                                     "summary": f"New take of job {old['id'][:8]}… queued as {job['id'][:8]}… (seed {new_seed}) — compare them in Jobs."})
+            elif tool == "cancel_job":
+                job = _resolve_job(params)
+                if job is None:
+                    wanted = str(params.get("job_id") or "latest")
+                    results.append({"tool": tool, "status": "error",
+                                    "summary": f"No job matching '{wanted}' to cancel." if wanted != "latest" else "No jobs yet to cancel."})
+                elif job["status"] == "queued":
+                    db.update_job(job["id"], status="cancelled", stage="Cancelled", progress=0)
+                    results.append({"tool": tool, "status": "done", "job_id": job["id"],
+                                    "summary": f"Job {job['id'][:8]}… was queued — cancelled before it started."})
+                elif job["status"] == "running":
+                    from .queue_worker import request_cancel
+                    request_cancel(job["id"])
+                    db.update_job(job["id"], stage="Cancelling...")
+                    results.append({"tool": tool, "status": "done", "job_id": job["id"],
+                                    "summary": f"Job {job['id'][:8]}… is running — cancellation requested; it stops at the next checkpoint."})
+                else:
+                    results.append({"tool": tool, "status": "done", "job_id": job["id"],
+                                    "summary": f"Job {job['id'][:8]}… is already {job['status']} — nothing to cancel."})
+            elif tool == "delete_job":
+                job = _resolve_job(params)
+                if job is None:
+                    wanted = str(params.get("job_id") or "latest")
+                    results.append({"tool": tool, "status": "error",
+                                    "summary": f"No job matching '{wanted}' to delete." if wanted != "latest" else "No jobs yet to delete."})
+                elif job["status"] == "running":
+                    results.append({"tool": tool, "status": "error", "job_id": job["id"],
+                                    "summary": f"Job {job['id'][:8]}… is running — cancel it first, then delete."})
+                else:
+                    shutil.rmtree(db.job_dir(job["id"]), ignore_errors=True)
+                    shutil.rmtree(db.job_output_dir(job["id"]), ignore_errors=True)
+                    db.delete_job(job["id"])
+                    results.append({"tool": tool, "status": "done", "job_id": job["id"],
+                                    "summary": f"Deleted job {job['id'][:8]}… and its files."})
             elif tool == "list_templates":
                 pref = _default_template(session_id)
                 pub = [{"name": t["name"], "mode": t["mode"], "model_type": t["model_type"],
@@ -1122,7 +1171,7 @@ def run_agent_loop(session_id: str, message: str, attachments: list[Path], histo
         "video_recreate requires an attached video; image_to_video requires an attached image. "
         "Never invent job ids or model ids - discover them with list_jobs/list_models/check_job first "
         "when unsure, and reuse ids that appear in tool results. "
-        "Only call tools that create or change things (generate_*, regenerate_job, "
+        "Only call tools that create or change things (generate_*, regenerate_job, cancel_job, delete_job, "
         "set/clear_default_template) when the user actually asked to create or change something; "
         "read-only tools are always safe. "
         "Prefer validate_settings before risky generation and inspect_media to report on a finished job. "

@@ -106,3 +106,39 @@ def test_local_planner_plural_jobs_routes_to_list_jobs_with_status():
     # generation phrasing is not hijacked by the plural branch
     plan = oris.local_plan("Make a video of robots racing cars", [])
     assert plan["steps"][0]["tool"] != "list_jobs"
+
+
+def test_cancel_and_delete_job_tools():
+    sid = _session()
+    # queued -> cancel lands as cancelled in the DB
+    job = oris._queue_job(sid, "text_to_video", {"prompt": "cancel-me"}, [])
+    r = oris.call_tool(sid, "cancel_job", {"job_id": job["id"]}, [])
+    assert r["status"] == "done" and db.get_job(job["id"])["status"] == "cancelled"
+    # terminal -> delete removes row + dirs
+    r = oris.call_tool(sid, "delete_job", {"job_id": job["id"]}, [])
+    assert r["status"] == "done" and db.get_job(job["id"]) is None
+    # running -> delete refused (UI parity: cancel first)
+    job2 = oris._queue_job(sid, "text_to_video", {"prompt": "running-ish"}, [])
+    db.update_job(job2["id"], status="running")
+    r = oris.call_tool(sid, "delete_job", {"job_id": job2["id"]}, [])
+    assert r["status"] == "error" and "cancel it first" in r["summary"]
+    assert db.get_job(job2["id"]) is not None
+    # unknown explicit id -> error naming it, never the latest job
+    r = oris.call_tool(sid, "cancel_job", {"job_id": "qqqqnope"}, [])
+    assert r["status"] == "error" and "qqqqnope" in r["summary"]
+    # permissions: mutating, so the read-only media profile cannot reach them
+    assert "cancel_job" in oris.MUTATING_TOOLS and "delete_job" in oris.MUTATING_TOOLS
+    assert "cancel_job(" not in oris.tool_schema_text("media")
+    assert "cancel_job(" in oris.tool_schema_text("creator")
+
+
+def test_local_planner_cancel_delete_routing():
+    plan = oris.local_plan("Cancel the latest job", [])
+    assert plan["steps"][0]["tool"] == "cancel_job"
+    plan = oris.local_plan("Delete the latest job", [])
+    assert plan["steps"][0]["tool"] == "delete_job"
+    plan = oris.local_plan("stop the running job", [])
+    assert plan["steps"][0]["tool"] == "cancel_job"
+    # "stop-motion" must not be mistaken for a cancel command
+    plan = oris.local_plan("Make a stop-motion video of a robot at a job site", [])
+    assert all(st["tool"] not in {"cancel_job", "delete_job"} for st in plan["steps"])
