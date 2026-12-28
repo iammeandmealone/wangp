@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { motion } from "framer-motion";
 import { Button, Card, Col, Empty, Modal, Row, Select, Space, Typography, message } from "antd";
 import { CopyOutlined, DownloadOutlined, ExpandOutlined } from "@ant-design/icons";
 
@@ -52,8 +53,13 @@ export default function GalleryView({ jobs = [], onGoCreate }) {
         </Button>
       </div>
       <Row gutter={[16, 16]}>
-        {items.map((item) => (
+        {items.map((item, idx) => (
           <Col xs={24} sm={12} lg={8} key={item.key}>
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.18, delay: Math.min(idx * 0.03, 0.18) }}
+            >
             <Card className="wv-gallery-card" bodyStyle={{ padding: 12 }}>
               <video src={item.url} controls preload="metadata" className="wv-video-preview" />
               <Paragraph ellipsis={{ rows: 2 }} style={{ margin: "8px 0" }}>
@@ -78,6 +84,7 @@ export default function GalleryView({ jobs = [], onGoCreate }) {
                 </Button>
               </Space>
             </Card>
+            </motion.div>
           </Col>
         ))}
       </Row>

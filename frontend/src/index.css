@@ -574,6 +574,7 @@ html, body { overflow-x: clip; }
 .studio-brand-sub { font-size: 11px; color: #737373; }
 .studio-nav { display: flex; flex-direction: column; gap: 3px; flex: 1; }
 .studio-nav-item {
+  position: relative;
   width: 100%;
   display: flex;
   align-items: center;
@@ -587,9 +588,19 @@ html, body { overflow-x: clip; }
   font-weight: 600;
   cursor: pointer;
   text-align: left;
+  transition: color 140ms ease, background 140ms ease;
 }
 .studio-nav-item:hover { background: #f4f4f0; color: #171717; }
-.studio-nav-item.active { background: #171717; color: #ffffff; }
+.studio-nav-item.active { background: transparent; color: #ffffff; }
+.studio-nav-item.active:hover { background: transparent; }
+.studio-nav-pill {
+  position: absolute;
+  inset: 0;
+  background: #171717;
+  border-radius: 8px;
+  z-index: 0;
+}
+.studio-nav-icon, .studio-nav-label { position: relative; z-index: 1; }
 .studio-nav-icon { font-size: 15px; display: inline-flex; }
 .studio-sidebar-footer {
   border-top: 1px solid #f0f0ea;
