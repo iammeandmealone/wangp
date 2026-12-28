@@ -63,3 +63,13 @@ def test_no_pwa_artifacts():
     assert "apple-mobile-web-app" not in html
     main = (ROOT / "frontend/src/main.jsx").read_text(encoding="utf-8")
     assert "serviceWorker" not in main
+
+
+def test_agent_profile_picker_and_loop_thoughts():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
+    # Oris agent profiles reachable from the chat UI, sent as context
+    assert "agentProfile" in app and "agent_profile: agentProfile" in app
+    assert "Media (read-only)" in app and '"creator"' in app
+    # Agent-loop thoughts render above each tool step
+    assert "step-thought" in app and "s.thought" in app and ".step-thought" in css

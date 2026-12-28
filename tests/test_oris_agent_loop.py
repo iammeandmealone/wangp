@@ -82,6 +82,7 @@ def test_loop_chains_tools_then_finishes(scripted):
     assert planner == "llm-loop:scripted-model"
     assert [st["tool"] for st in steps] == ["plan_shots", "list_templates"]
     assert all(st["status"] == "done" for st in steps)
+    assert all(st["thought"] == "t" for st in steps)  # model's reasoning kept on the step
     assert reply == "Planned 2 shots; templates are attached above."
     # the second turn saw the first tool's real result (observation feedback)
     second = fake.calls[1]

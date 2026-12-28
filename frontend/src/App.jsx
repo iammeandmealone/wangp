@@ -97,6 +97,7 @@ export default function App() {
   const [agentInput, setAgentInput] = useState("");
   const [agentFiles, setAgentFiles] = useState([]);
   const [agentSending, setAgentSending] = useState(false);
+  const [agentProfile, setAgentProfile] = useState("general"); // Oris agent bundle (general/media/creator)
   const [agentError, setAgentError] = useState("");
 
   // Simple UI: Single video vs Series (multi-shot) — Agent panel switch
@@ -426,6 +427,7 @@ export default function App() {
         ...(videoLength !== 81 ? { video_length: videoLength } : {}),
         ...(steps !== 30 ? { num_inference_steps: steps } : {}),
         ...(seed !== -1 ? { seed } : {}),
+        ...(agentProfile !== "general" ? { agent_profile: agentProfile } : {}),
       }));
       agentFiles.forEach((f) => fd.append("files", f));
       await apiJson(`/api/oris/sessions/${sid}/messages`, { method: "POST", body: fd, headers: authHeaders() });
@@ -483,7 +485,7 @@ export default function App() {
               title: `${s.tool} — ${s.status}`,
               description: s.job_id ? `job ${s.job_id.slice(0, 8)}…` : undefined,
               content: (
-                <pre className="tool-detail">
+                <>{s.thought && <div className="step-thought">💭 {s.thought}</div>}<pre className="tool-detail">
                   {s.shots?.length && s.shots[0].job_id
                     ? s.shots.map((sh) => `Shot ${sh.shot}: ${sh.prompt}  [job ${String(sh.job_id).slice(0, 8)}…]`).join("\n")
                     : s.shots ? JSON.stringify(s.shots, null, 1)
@@ -492,7 +494,7 @@ export default function App() {
                     : s.live && Object.keys(s.live).length ? JSON.stringify(s.live, null, 1)
                     : s.settings ? JSON.stringify(s.settings, null, 1)
                     : s.summary || ""}
-                </pre>
+                </pre></>
               ),
             }))}
           />
@@ -1060,6 +1062,15 @@ export default function App() {
                       ))}
                     </Space>
                   )}
+                  <div style={{ marginBottom: 8 }}>
+                    <Segmented size="small" value={agentProfile} onChange={setAgentProfile}
+                      options={[{ label: "General agent", value: "general" },
+                                { label: "Media (read-only)", value: "media" },
+                                { label: "Creator", value: "creator" }]} />
+                    <Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
+                      Agent profile — Media can inspect/plan/preview but never queues generation.
+                    </Text>
+                  </div>
                   <Sender
                     value={agentInput}
                     onChange={setAgentInput}

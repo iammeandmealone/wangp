@@ -90,3 +90,19 @@ def test_params_int_tolerates_float_strings():
     assert oris._params_int({"n": 7.0}, "n", 0) == 7
     assert oris._params_int({"n": "abc"}, "n", 5) == 5
     assert oris._params_int({}, "n", 5) == 5
+
+
+def test_local_planner_plural_jobs_routes_to_list_jobs_with_status():
+    plan = oris.local_plan("What jobs do I have with status succeeded?", [])
+    assert plan["steps"][0]["tool"] == "list_jobs"
+    assert plan["steps"][0]["params"].get("status") == "succeeded"
+    plan = oris.local_plan("Which jobs failed?", [])
+    assert plan["steps"][0]["params"].get("status") == "failed"
+    plan = oris.local_plan("Show my cancelled jobs", [])
+    assert plan["steps"][0]["params"].get("status") == "cancelled"
+    # singular phrasing still routes to check_job
+    plan = oris.local_plan("Check the status of the latest job", [])
+    assert plan["steps"][0]["tool"] == "check_job"
+    # generation phrasing is not hijacked by the plural branch
+    plan = oris.local_plan("Make a video of robots racing cars", [])
+    assert plan["steps"][0]["tool"] != "list_jobs"

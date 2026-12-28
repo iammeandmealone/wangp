@@ -360,6 +360,16 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
                     "mode": v_mode, "prompt": prompt,
                     "model_type": context.get("model_type") or detect_model_alias(message) or ""}}]}
 
+    # plural job listings ("what jobs failed?", "jobs with status succeeded?")
+    # take list_jobs with a status filter; singular "the job" stays check_job.
+    if (not re.search(r"[a-f0-9]{32}", msg) and re.search(r"\bjobs\b", msg)
+            and _has(msg, "what", "which", "list", "show", "all", "my", "recent", "how many")
+            and not re.search(r"\b(make|create|generate|animate)\b", msg)):
+        sm = re.search(r"\b(succeeded|failed|cancelled|canceled|running|queued)\b", msg)
+        lparams = {"status": {"canceled": "cancelled"}.get(sm.group(1), sm.group(1))} if sm else {}
+        return {"reply": (f"Jobs with status {lparams['status']}:" if sm else "Here are your recent jobs."),
+                "steps": [{"tool": "list_jobs", "params": lparams}]}
+
     # status checks
     jm = re.search(r"[a-f0-9]{32}", msg)
     if _has(msg, "status", "check", "result", "finished", "done?") and (_has(msg, "job") or jm):
@@ -1148,6 +1158,8 @@ def run_agent_loop(session_id: str, message: str, attachments: list[Path], histo
             result = {"tool": tool or "(none)", "status": "error",
                       "summary": f"Tool '{tool}' is not available to the {profile} agent. "
                                  f"Available: {', '.join(sorted(allowed))}."}
+            if decision.get("thought"):
+                result["thought"] = str(decision["thought"])[:300]
             steps.append(result)
             consecutive_errors += 1
             convo.append({"role": "user", "content":
@@ -1158,6 +1170,8 @@ def run_agent_loop(session_id: str, message: str, attachments: list[Path], histo
             continue
         tool_calls += 1
         result = call_tool(session_id, tool, params, attachments, context or {})
+        if decision.get("thought"):
+            result["thought"] = str(decision["thought"])[:300]
         steps.append(result)
         if result.get("status") == "needs_input":
             final_text = result.get("summary") or "I need one more input to continue."
