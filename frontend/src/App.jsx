@@ -40,6 +40,20 @@ export default function App() {
   const [jobs, setJobs] = useState([]);
   const [wangpValidating, setWangpValidating] = useState(false);
   const [wangpResult, setWangpResult] = useState(null);
+
+  // Credentials panel: Colab bridge + Oris LLM creds, saved server-side only
+  const [credStatus, setCredStatus] = useState(null);
+  const [credMode, setCredMode] = useState("live");
+  const [credColabUrl, setCredColabUrl] = useState("");
+  const [credColabToken, setCredColabToken] = useState("");
+  const [credLlmKey, setCredLlmKey] = useState("");
+  const [credLlmBase, setCredLlmBase] = useState("https://api.openai.com/v1");
+  const [credLlmModel, setCredLlmModel] = useState("");
+  const [clearColabToken, setClearColabToken] = useState(false);
+  const [clearLlmKey, setClearLlmKey] = useState(false);
+  const [credSaving, setCredSaving] = useState(false);
+  const [credTesting, setCredTesting] = useState(false);
+  const [credTest, setCredTest] = useState(null);
   const [apiKey, setApiKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
@@ -91,6 +105,17 @@ export default function App() {
 
   const loadWangp = useCallback(async () => {
     try { setWangpInfo(await apiJson("/api/wangp")); } catch { setWangpInfo(null); }
+  }, []);
+
+  const loadCredentials = useCallback(async () => {
+    try {
+      const s = await apiJson("/api/credentials");
+      setCredStatus(s);
+      setCredMode(s.mode || "live");
+      setCredColabUrl(s.colab_url || "");
+      setCredLlmBase(s.llm_base_url || "https://api.openai.com/v1");
+      setCredLlmModel(s.llm_model || "");
+    } catch { setCredStatus(null); }
   }, []);
 
   const loadJobs = useCallback(async () => {
@@ -148,6 +173,36 @@ export default function App() {
     } catch (e) {
       setWangpResult({ ok: false, valid: false, output: [e.message, e.detail].filter(Boolean).join("\n") });
     } finally { setWangpValidating(false); }
+  }
+
+  async function saveCredentials() {
+    setCredSaving(true);
+    try {
+      const s = await apiJson("/api/credentials", {
+        method: "POST",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: credMode, colab_url: credColabUrl, colab_token: credColabToken,
+          llm_api_key: credLlmKey, llm_base_url: credLlmBase, llm_model: credLlmModel,
+          clear_colab_token: clearColabToken, clear_llm_key: clearLlmKey,
+        }),
+      });
+      setCredStatus(s);
+      setCredColabToken(""); setCredLlmKey("");
+      setClearColabToken(false); setClearLlmKey(false);
+      message.success("Credentials saved on this server and applied — no restart needed.");
+      loadHealth(); loadWangp(); loadCredentials();
+    } catch (e) { message.error(e.message); }
+    finally { setCredSaving(false); }
+  }
+
+  async function testColab() {
+    setCredTesting(true);
+    setCredTest(null);
+    try {
+      setCredTest(await apiJson("/api/credentials/test-colab", { method: "POST", headers: authHeaders() }));
+    } catch (e) { setCredTest({ ok: false, error: e.message }); }
+    finally { setCredTesting(false); }
   }
 
   async function jobAction(job, action) {
@@ -460,6 +515,89 @@ export default function App() {
               ) : (
                 <Text type="secondary">Checking the downloaded WanGP checkout…</Text>
               )}
+            </Card>
+
+            <Card
+              title="🔐 Credentials — Colab bridge + Oris LLM"
+              extra={credStatus ? (
+                <Space wrap>
+                  <Tag color={credStatus.colab_token_set ? "blue" : "default"}>colab token {credStatus.colab_token_set ? "saved" : "not set"}</Tag>
+                  <Tag color={credStatus.llm_key_set ? "blue" : "default"}>llm key {credStatus.llm_key_set ? "saved" : "not set"}</Tag>
+                </Space>
+              ) : <Tag>checking…</Tag>}
+              style={{ marginTop: 16 }}
+            >
+              <Paragraph type="secondary" style={{ marginBottom: 12 }}>
+                The space for the credentials only you can supply. They are saved <strong>only on this server</strong>{" "}
+                (<Text code>data/credentials.json</Text>, owner-only; secrets are never sent back to the browser) and
+                applied immediately — no restart. Anyone who can use this site could spend them, so if you share the
+                site set <Text code>WANGP_API_KEY</Text> on the server. Env vars still work as defaults; saved values override them.
+              </Paragraph>
+              <Form layout="vertical">
+                <Form.Item label="Pipeline mode" tooltip="live = CPU here now · cli/api = downloaded WanGP on a GPU machine · colab = your Colab GPU via the bridge below">
+                  <Select value={credMode} onChange={setCredMode} options={[
+                    { value: "live", label: "live — CPU ffmpeg in this preview (no GPU)" },
+                    { value: "cli", label: "cli — downloaded WanGP on this machine (needs GPU)" },
+                    { value: "api", label: "api — WanGP in-process (needs GPU)" },
+                    { value: "colab", label: "colab — WanGP on your Colab GPU (needs URL + token below)" },
+                  ]} />
+                </Form.Item>
+                <Form.Item label="Colab bridge URL" tooltip="The public tunnel URL printed by colab/WanGP_Colab.ipynb, e.g. https://your-session.trycloudflare.com">
+                  <Input value={credColabUrl} onChange={(e) => setCredColabUrl(e.target.value)}
+                    placeholder="https://your-session.trycloudflare.com" />
+                </Form.Item>
+                <Form.Item label="Colab bridge token" tooltip="The TOKEN value from your notebook (bridges started before the verify cell use it too)">
+                  <Input.Password value={credColabToken} onChange={(e) => setCredColabToken(e.target.value)}
+                    placeholder={credStatus?.colab_token_set ? "•••••••• saved — leave blank to keep" : "paste the TOKEN from your notebook"} />
+                </Form.Item>
+                <Checkbox checked={clearColabToken} onChange={(e) => setClearColabToken(e.target.checked)} style={{ marginBottom: 12 }}>
+                  Remove the saved Colab token on save
+                </Checkbox>
+                <Form.Item label="Oris LLM API key (optional)" tooltip="Set it and Oris uses gpt-4o-mini via the base URL below; leave unset for the built-in local planner">
+                  <Input.Password value={credLlmKey} onChange={(e) => setCredLlmKey(e.target.value)}
+                    placeholder={credStatus?.llm_key_set ? "•••••••• saved — leave blank to keep" : "sk-… (optional)"} />
+                </Form.Item>
+                <Checkbox checked={clearLlmKey} onChange={(e) => setClearLlmKey(e.target.checked)} style={{ marginBottom: 12 }}>
+                  Remove the saved LLM key on save
+                </Checkbox>
+                <Row gutter={12}>
+                  <Col span={12}>
+                    <Form.Item label="LLM base URL (OpenAI-compatible)">
+                      <Input value={credLlmBase} onChange={(e) => setCredLlmBase(e.target.value)} placeholder="https://api.openai.com/v1" />
+                    </Form.Item>
+                  </Col>
+                  <Col span={12}>
+                    <Form.Item label="LLM model">
+                      <Input value={credLlmModel} onChange={(e) => setCredLlmModel(e.target.value)} placeholder="gpt-4o-mini" />
+                    </Form.Item>
+                  </Col>
+                </Row>
+              </Form>
+              <Space wrap>
+                <Button type="primary" icon={<SendOutlined />} loading={credSaving} onClick={saveCredentials}>
+                  Save credentials
+                </Button>
+                <Button icon={<SyncOutlined />} loading={credTesting} onClick={testColab} disabled={!credStatus?.colab_url_set}>
+                  Test Colab bridge
+                </Button>
+              </Space>
+              {credTest && (
+                <Alert
+                  type={credTest.ok && credTest.wan_found ? "success" : credTest.ok ? "warning" : "error"}
+                  showIcon
+                  style={{ marginTop: 12 }}
+                  message={credTest.ok
+                    ? (credTest.wan_found ? "Colab bridge reachable and WanGP found on the runtime — ready to generate." : "Bridge reachable, but WanGP was NOT found on the Colab runtime — finish the notebook clone/install cell, then re-test.")
+                    : "Colab bridge test failed."}
+                  description={credTest.error || `wan_root=${credTest.wan_root || "—"} · auth_required=${credTest.auth_required} · jobs=${credTest.jobs ?? "—"}`}
+                />
+              )}
+              <Text type="secondary" style={{ display: "block", marginTop: 10 }}>
+                Current: mode <Text code>{credStatus?.mode || "…"}</Text> · Oris planner{" "}
+                {credStatus?.llm_key_set
+                  ? <>uses LLM <Text code>{credStatus.llm_model || "gpt-4o-mini"}</Text></>
+                  : "uses the local planner (no LLM key saved)"}.
+              </Text>
             </Card>
           </Col>
 

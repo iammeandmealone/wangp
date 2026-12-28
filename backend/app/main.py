@@ -14,11 +14,14 @@ from pathlib import Path
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, oris
+from . import config, credentials, db, oris
+
+# Website-entered credentials (data/credentials.json) override env defaults.
+credentials.apply_saved_credentials()
 
 antwan = oris  # compat alias (app name; app.antwan/app.agent/app.deepy shims too)
 agent = oris  # compat alias
@@ -157,6 +160,33 @@ async def wangp_validate(
             raise HTTPException(400, detail=str(e))
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+@app.get("/api/credentials")
+def credentials_status():
+    """Secret-free status of the website-entered credentials (see credentials.py)."""
+    return credentials.status()
+
+
+@app.post("/api/credentials")
+def credentials_save(payload: dict = Body(default={}), x_api_key: str | None = Header(default=None)):
+    """Save Colab/LLM credentials from the website panel; applied immediately.
+
+    Password fields left empty keep the saved secret; set a clear_* flag to
+    remove one. Secrets are stored server-side only and never returned.
+    """
+    _check_key(x_api_key)
+    try:
+        return credentials.save_credentials(payload or {})
+    except ValueError as e:
+        raise HTTPException(422, detail=str(e))
+
+
+@app.post("/api/credentials/test-colab")
+def credentials_test_colab(x_api_key: str | None = Header(default=None)):
+    """Probe the saved Colab bridge health endpoint (no secrets returned)."""
+    _check_key(x_api_key)
+    return credentials.test_colab_bridge()
 
 
 def _public_job(job: dict) -> dict:

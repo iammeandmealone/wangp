@@ -9,6 +9,7 @@ data/deepy_uploads/*
 data/*.db
 data/*.db-wal
 data/*.db-shm
+data/credentials.json
 !data/uploads/.gitkeep
 !data/outputs/.gitkeep
 WanGP/

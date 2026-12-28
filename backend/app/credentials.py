@@ -1,0 +1,195 @@
+"""Server-side credentials entered in the website's Credentials panel.
+
+The panel (frontend: "Credentials" card) gives the site owner a place to put
+the values only they can supply — the Colab bridge URL/token and the optional
+Oris LLM key/settings — instead of editing server env vars by hand.
+
+Storage: <DATA_DIR>/credentials.json (gitignored, chmod 0600). Secrets (the
+Colab token, the LLM API key) are NEVER returned by the API — status only
+reports whether one is saved. Saved values are applied to app.config at
+startup and immediately on save, so the next job/health check uses them with
+no restart. Env vars still work: they are the defaults, and saved values
+override them field-by-field. Empty password fields mean "keep the saved
+one"; explicit clear flags remove a saved secret.
+"""
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from . import config
+
+MODES = {"live", "cli", "api", "colab"}
+_DEFAULT_LLM_BASE_URL = "https://api.openai.com/v1"
+
+
+def credentials_path() -> Path:
+    return Path(config.DATA_DIR) / "credentials.json"
+
+
+def load_saved() -> dict:
+    path = credentials_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _apply(saved: dict) -> None:
+    """Push saved values into config (only fields that are set). Unknown or
+    empty values leave the env/default config untouched."""
+    mode = str(saved.get("mode") or "").strip().lower()
+    if mode in MODES:
+        config.WANGP_MODE = mode
+    url = str(saved.get("colab_url") or "").strip().rstrip("/")
+    if url:
+        config.WANGP_COLAB_URL = url
+    token = str(saved.get("colab_token") or "").strip()
+    if token:
+        config.WANGP_COLAB_TOKEN = token
+    key = str(saved.get("llm_api_key") or "").strip()
+    if key:
+        config.ORIS_LLM_API_KEY = key
+        config.ANTWAN_LLM_API_KEY = key
+    base = str(saved.get("llm_base_url") or "").strip()
+    if base:
+        config.ORIS_LLM_BASE_URL = base
+        config.ANTWAN_LLM_BASE_URL = base
+    model = str(saved.get("llm_model") or "").strip()
+    if model:
+        config.ORIS_LLM_MODEL = model
+        config.ANTWAN_LLM_MODEL = model
+    elif config.ORIS_LLM_API_KEY and not config.ORIS_LLM_MODEL:
+        # key present (from env or saved) but no explicit model anywhere:
+        # fall back to the one standard model, same rule as config.py.
+        config.ORIS_LLM_MODEL = config.ORIS_LLM_MODEL_DEFAULT
+        config.ANTWAN_LLM_MODEL = config.ORIS_LLM_MODEL_DEFAULT
+
+
+def apply_saved_credentials() -> dict:
+    """Apply data/credentials.json over env config. Returns what was loaded."""
+    saved = load_saved()
+    if saved:
+        _apply(saved)
+    return saved
+
+
+def status() -> dict:
+    """Secret-free status for GET /api/credentials (safe to show in the UI)."""
+    saved = load_saved()
+    return {
+        "mode": config.WANGP_MODE,
+        "colab_url": config.WANGP_COLAB_URL or "",
+        "colab_url_set": bool(config.WANGP_COLAB_URL),
+        "colab_token_set": bool(config.WANGP_COLAB_TOKEN),
+        "llm_key_set": bool(config.ORIS_LLM_API_KEY),
+        "llm_base_url": config.ORIS_LLM_BASE_URL,
+        "llm_model": config.ORIS_LLM_MODEL or "",
+        "saved": sorted(saved.keys()),
+        "storage": "data/credentials.json (server-side, gitignored; secrets are never sent back to the browser)",
+    }
+
+
+def save_credentials(payload: dict) -> dict:
+    """Merge a panel submission into the saved credentials and apply live.
+
+    Field rules: colab_url / llm_base_url / llm_model / mode replace when the
+    key is present (empty clears). colab_token / llm_api_key keep the saved
+    value when empty, unless their clear flag is set.
+    """
+    saved = load_saved()
+
+    if "mode" in payload:
+        mode = str(payload.get("mode") or "").strip().lower()
+        if mode:
+            if mode not in MODES:
+                raise ValueError(f"Unknown mode {mode!r} (use live|cli|api|colab)")
+            saved["mode"] = mode
+
+    if "colab_url" in payload:
+        url = str(payload.get("colab_url") or "").strip().rstrip("/")
+        if url:
+            saved["colab_url"] = url
+        else:
+            saved.pop("colab_url", None)
+
+    token = str(payload.get("colab_token") or "").strip()
+    if payload.get("clear_colab_token"):
+        saved.pop("colab_token", None)
+    elif token:
+        saved["colab_token"] = token
+
+    key = str(payload.get("llm_api_key") or "").strip()
+    if payload.get("clear_llm_key"):
+        saved.pop("llm_api_key", None)
+    elif key:
+        saved["llm_api_key"] = key
+
+    if "llm_base_url" in payload:
+        base = str(payload.get("llm_base_url") or "").strip() or _DEFAULT_LLM_BASE_URL
+        saved["llm_base_url"] = base
+
+    if "llm_model" in payload:
+        model = str(payload.get("llm_model") or "").strip()
+        if model:
+            saved["llm_model"] = model
+        else:
+            saved.pop("llm_model", None)
+
+    path = credentials_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+
+    # Re-apply from a clean slate for cleared fields: if a secret was cleared
+    # and it came from the file (not env), drop it from live config too.
+    if payload.get("clear_colab_token") and "colab_token" not in saved:
+        env_token = _env_value("WANGP_COLAB_TOKEN")
+        config.WANGP_COLAB_TOKEN = env_token
+    if payload.get("clear_llm_key") and "llm_api_key" not in saved:
+        config.ORIS_LLM_API_KEY = _env_value(
+            "ORIS_LLM_API_KEY", "ANTWAN_LLM_API_KEY", "OPENAI_API_KEY")
+        config.ANTWAN_LLM_API_KEY = config.ORIS_LLM_API_KEY
+        if not config.ORIS_LLM_API_KEY:
+            config.ORIS_LLM_MODEL = ""
+            config.ANTWAN_LLM_MODEL = ""
+    _apply(saved)
+    return status()
+
+
+def _env_value(*names: str) -> str:
+    import os
+    for name in names:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
+def test_colab_bridge() -> dict:
+    """GET the saved Colab bridge's public /bridge/health (diagnosable)."""
+    base = (config.WANGP_COLAB_URL or "").rstrip("/")
+    if not base:
+        return {"ok": False, "reachable": False, "wan_found": None,
+                "error": "No Colab bridge URL saved — paste the tunnel URL from your notebook first, then Save."}
+    req = urllib.request.Request(base + "/bridge/health", method="GET")
+    if config.WANGP_COLAB_TOKEN:
+        req.add_header("X-Bridge-Token", config.WANGP_COLAB_TOKEN)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+        return {"ok": True, "reachable": True, "wan_found": data.get("wan_found"),
+                "wan_root": data.get("wan_root"), "auth_required": data.get("auth_required"),
+                "jobs": data.get("jobs"), "error": None}
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "reachable": True, "wan_found": None,
+                "error": f"HTTP {e.code} from the bridge — check the URL/token."}
+    except Exception as e:  # URLError, timeout, invalid JSON...
+        return {"ok": False, "reachable": False, "wan_found": None,
+                "error": f"Bridge unreachable at {base} ({e}) — is the Colab notebook still running, and is this its current tunnel URL?"}

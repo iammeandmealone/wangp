@@ -308,6 +308,12 @@ export WANGP_COLAB_TOKEN=the-token-from-the-notebook
 cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
+No shell handy? Use the website's **Credentials** panel instead: paste the
+tunnel URL + TOKEN there, set mode to `colab`, Save, then **Test Colab
+bridge** — the values are stored server-side (`data/credentials.json`,
+owner-only, never echoed back) and applied without a restart. Env vars above
+still work as defaults; saved panel values override them field-by-field.
+
 Jobs then generate with real WanGP AI models on the Colab GPU; progress and
 downloads flow through the normal Jobs UI. **Limits to expect:** Colab
 sessions end (idle/max-duration rules) — a dead bridge shows as an
