@@ -65,6 +65,13 @@ export default function App() {
               className={`studio-nav-item ${page === item.key ? "active" : ""}`}
               onClick={() => setPage(item.key)}
             >
+              {page === item.key && (
+                <motion.span
+                  layoutId="nav-pill"
+                  className="studio-nav-pill"
+                  transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                />
+              )}
               <span className="studio-nav-icon">{item.icon}</span>
               <span className="studio-nav-label">{item.label}</span>
               {item.key === "jobs" && core.runningCount > 0 && (
