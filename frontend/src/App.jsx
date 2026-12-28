@@ -368,6 +368,21 @@ export default function App() {
 
   // Load a past job's settings back into the Create form (regenerate / remix).
   // Files can't be re-attached by the browser — re-attach media if the mode needs it.
+  async function copyJobSettings(job) {
+    const payload = {
+      mode: job.mode, prompt: job.prompt, negative_prompt: job.negative_prompt || "",
+      model_type: job.model_type, resolution: job.resolution,
+      video_length: job.video_length, num_inference_steps: job.num_inference_steps,
+      seed: job.seed, settings: job.settings || {},
+    };
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      message.success("Job settings copied as JSON");
+    } catch {
+      message.error("Clipboard unavailable — check browser permissions");
+    }
+  }
+
   function reuseJob(job) {
     setMode(job.mode); setPrompt(job.prompt || ""); setNegativePrompt(job.negative_prompt || "");
     setModelType(job.model_type || ""); setTemplateName("");
@@ -959,6 +974,7 @@ export default function App() {
                               {jobMedia(job)}
                               <Space wrap style={{ marginTop: 8 }}>
                                 <Button size="small" onClick={() => reuseJob(job)}>Reuse settings</Button>
+<Button size="small" onClick={() => copyJobSettings(job)}>Copy settings</Button>
                                 {(job.output_names || []).map((name) => (
                                   <Button key={name} size="small" icon={<DownloadOutlined />}
                                     href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name}</Button>
@@ -1003,6 +1019,7 @@ export default function App() {
                   })}
                   <Space wrap style={{ marginTop: 10 }}>
                     <Button size="small" onClick={() => reuseJob(job)}>Reuse settings</Button>
+<Button size="small" onClick={() => copyJobSettings(job)}>Copy settings</Button>
                     {(job.output_names || []).map((name) => (
                       <Button key={name} size="small" icon={<DownloadOutlined />}
                         href={`/api/jobs/${job.id}/files/${encodeURIComponent(name)}`} download>{name}</Button>
@@ -1068,6 +1085,7 @@ export default function App() {
                                     <Button size="small" href={url} target="_blank">Open</Button>
                                     <Button size="small" icon={<DownloadOutlined />} href={url} download>Download</Button>
                                     <Button size="small" onClick={() => reuseJob(job)}>Reuse settings</Button>
+<Button size="small" onClick={() => copyJobSettings(job)}>Copy settings</Button>
                                   </Space>
                                 </Card>
                               </div>

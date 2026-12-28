@@ -160,3 +160,9 @@ def test_create_paste_attach_and_cmd_enter():
     app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
     assert "Pasted into Create" in app and 'addEventListener("paste"' in app
     assert "requestSubmit" in app and "Ctrl/Cmd + Enter" in app
+
+
+def test_job_cards_offer_copy_settings_json():
+    app = (ROOT / "frontend/src/App.jsx").read_text(encoding="utf-8")
+    assert "copyJobSettings" in app and "Job settings copied as JSON" in app
+    assert app.count("copyJobSettings(job)") >= 2  # single jobs + series shots
