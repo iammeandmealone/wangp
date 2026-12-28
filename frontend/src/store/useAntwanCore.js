@@ -239,7 +239,15 @@ export function useAntwanCore(message) {
           if (!raw) continue;
           try {
             const evt = JSON.parse(raw);
-            if (evt.type === "final" && evt.reply) {
+            if (evt.type === "thought" && evt.text) {
+              setMessages((prev) =>
+                prev.map((m) => (m.id === assistantId ? { ...m, content: `Thinking: ${evt.text}` } : m))
+              );
+            } else if (evt.type === "tool" && evt.name) {
+              setMessages((prev) =>
+                prev.map((m) => (m.id === assistantId ? { ...m, content: `Running ${evt.name}…` } : m))
+              );
+            } else if (evt.type === "final" && evt.reply) {
               setMessages((prev) =>
                 prev.map((m) => (m.id === assistantId ? { ...m, content: evt.reply } : m))
               );
