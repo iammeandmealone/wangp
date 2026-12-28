@@ -51,7 +51,7 @@ def test_mobile_tabbar_and_panel_anchors():
     # Overrides must out-specify antd's generated styles (no order-dependent ties)
     assert ".app-header.ant-layout-header" in css and ".ant-segmented.mode-segmented" in css
     main = (ROOT / "frontend/src/main.jsx").read_text(encoding="utf-8")
-    assert "#6366f1" in main and "#f59e0b" not in main  # indigo accent, no amber
+    assert "#171717" in main and "#6366f1" not in main  # ink accent, flat light theme
 
 
 def test_no_pwa_artifacts():
@@ -110,11 +110,12 @@ def test_mobile_fine_polish():
     assert "touch-action: manipulation" in css
 
 
-def test_rice_polish_present():
+def test_editorial_light_theme_present():
     css = (ROOT / "frontend/src/index.css").read_text(encoding="utf-8")
-    assert "background-clip: text" in css            # gradient brand
-    assert "linear-gradient(135deg, #6366f1" in css  # glowing primary buttons
-    assert "translateY(-3px)" in css                 # lifted media cards
+    assert "#f6f6f4" in css                 # warm paper background
+    assert "linear-gradient" not in css     # flat design: no gradients anywhere
+    assert "background-clip: text" not in css  # solid brand wordmark, no gradient text
+    assert "translateY(-3px)" in css        # lifted media cards on hover
     assert "scrollbar-width: thin" in css
 
 

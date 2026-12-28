@@ -1,19 +1,16 @@
 /* Antwan studio — design system
-   Deep-slate studio theme with one indigo accent. Layout classes are used
-   from App.jsx; component polish lives here so JSX stays semantic. */
+   Light editorial studio theme: warm paper background, white surfaces,
+   hairline borders, ink-black actions. Flat by design — no gradients,
+   no glows. Layout classes are used from App.jsx; polish lives here. */
 
-:root { color-scheme: dark; }
+:root { color-scheme: light; }
 
 html { scroll-behavior: smooth; }
 
 body {
   margin: 0;
-  color: #e8ebf3;
-  background:
-    radial-gradient(900px 480px at 12% -10%, rgba(99, 102, 241, 0.14), transparent 60%),
-    radial-gradient(800px 440px at 88% -12%, rgba(168, 85, 247, 0.10), transparent 55%),
-    #0b0e13;
-  background-attachment: fixed;
+  color: #171717;
+  background: #f6f6f4;
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -22,17 +19,19 @@ body {
 
 * { -webkit-tap-highlight-color: transparent; }
 
-::selection { background: rgba(99, 102, 241, 0.45); }
+::selection { background: rgba(23, 23, 23, 0.16); }
 
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: #263048; border-radius: 8px; border: 2px solid #0b0e13; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #cfcfc8; border-radius: 8px; border: 2px solid #f6f6f4; }
+::-webkit-scrollbar-thumb:hover { background: #171717; }
 ::-webkit-scrollbar-track { background: transparent; }
+* { scrollbar-width: thin; scrollbar-color: #cfcfc8 transparent; }
 
 body .ant-layout { background: transparent; }
 body .ant-btn { font-weight: 600; }
 body .ant-tag { border-radius: 999px; font-weight: 600; }
-.ant-form .ant-form-item-label > label { font-weight: 600; color: #c3c9d8; font-size: 13.5px; }
-.ant-descriptions .ant-descriptions-item-label { color: #667085; }
+.ant-form .ant-form-item-label > label { font-weight: 600; color: #3f444b; font-size: 13.5px; }
+.ant-descriptions .ant-descriptions-item-label { color: #9a9da3; }
 
 /* ---------- header ---------- */
 .app-header.ant-layout-header {
@@ -41,8 +40,8 @@ body .ant-tag { border-radius: 999px; font-weight: 600; }
   z-index: 200;
   height: auto;
   line-height: 1.4;
-  background: rgba(11, 14, 19, 0.85) !important;
-  border-bottom: 1px solid #1b2333;
+  background: rgba(255, 255, 255, 0.88) !important;
+  border-bottom: 1px solid #e7e7e2;
   backdrop-filter: blur(12px);
 }
 .header-inner {
@@ -57,55 +56,72 @@ body .ant-tag { border-radius: 999px; font-weight: 600; }
 }
 .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .brand-mark {
-  width: 42px; height: 42px; flex: none;
+  width: 40px; height: 40px; flex: none;
   display: grid; place-items: center;
-  border-radius: 12px;
-  font-size: 20px; color: #fff;
-  background: linear-gradient(135deg, #6366f1, #a855f7 55%, #ec4899);
-  box-shadow: 0 8px 24px rgba(99, 102, 241, 0.35);
+  border-radius: 11px;
+  font-size: 19px; color: #ffffff;
+  background: #171717;
 }
-.brand-name { font-size: 21px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.15; }
-.brand-sub { color: #8b93a7; font-size: 12.5px; white-space: nowrap; }
+.brand-name { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; color: #171717; }
+.brand-sub { color: #8a8d94; font-size: 12.5px; white-space: nowrap; }
 .status-pill {
   display: inline-flex; align-items: center; gap: 8px;
   padding: 7px 13px;
-  border: 1px solid #263048; border-radius: 999px;
-  background: rgba(255, 255, 255, 0.03);
-  font-size: 13px; font-weight: 600; color: #d5dae6; white-space: nowrap;
+  border: 1px solid #e2e2dc; border-radius: 999px;
+  background: #ffffff;
+  font-size: 13px; font-weight: 600; color: #3f444b; white-space: nowrap;
 }
-.status-dot { width: 8px; height: 8px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.15); flex: none; }
-.status-dot.is-colab { background: #a78bfa; box-shadow: 0 0 0 4px rgba(167, 139, 250, 0.18); }
-.status-dot.warn { background: #fbbf24; box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.15); }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: #059669; flex: none; }
+.status-dot.is-colab { background: #7c3aed; }
+.status-dot.warn { background: #d97706; }
 
 /* ---------- page + cards ---------- */
 .page-wrap { max-width: 1320px; margin: 0 auto; padding: 24px 24px 16px; }
 .section-card.ant-card {
   border-radius: 16px;
-  border: 1px solid #1e2635;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 140px), #12161f;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  border: 1px solid #e5e5e0;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
 }
-.section-card.ant-card .ant-card-head { border-bottom: 1px solid #1b2333; min-height: 54px; }
-.section-card.ant-card .ant-card-head-title { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
-.card-sub { display: block; color: #8b93a7; font-size: 13px; margin-bottom: 14px; }
+.section-card.ant-card .ant-card-head { border-bottom: 1px solid #ececea; min-height: 54px; }
+.section-card.ant-card .ant-card-head-title { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; color: #171717; }
+.card-sub { display: block; color: #8a8d94; font-size: 13px; margin-bottom: 14px; }
 .anchor-section { scroll-margin-top: 84px; }
+
+/* ---------- page tabs: quiet pill bar, white active tab ---------- */
+.page-tabs .ant-tabs-nav {
+  background: #edede8;
+  border-radius: 12px;
+  padding: 4px;
+  margin-bottom: 20px;
+}
+.page-tabs .ant-tabs-nav::before { border-bottom: none; }
+.page-tabs .ant-tabs-tab { padding: 7px 16px; border-radius: 9px; margin: 0 2px; }
+.page-tabs .ant-tabs-tab-btn { color: #6b6f76; font-size: 15px; font-weight: 600; transition: color 0.15s ease; }
+.page-tabs .ant-tabs-tab:hover .ant-tabs-tab-btn { color: #171717; }
+.page-tabs .ant-tabs-tab.ant-tabs-tab-active {
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.10);
+}
+.page-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn { color: #171717; }
+.page-tabs .ant-tabs-ink-bar { display: none; }
 
 /* ---------- create form ---------- */
 .ant-segmented.mode-segmented {
   padding: 4px;
-  background: #0d1119 !important;
-  border: 1px solid #1e2635;
+  background: #edede8 !important;
+  border: 1px solid #e2e2dc;
   border-radius: 12px;
 }
-.mode-segmented .ant-segmented-item { border-radius: 8px; }
-.mode-segmented .ant-segmented-thumb { border-radius: 8px; background: #262d42; }
+.mode-segmented .ant-segmented-item { border-radius: 9px; }
+.mode-segmented .ant-segmented-thumb { border-radius: 9px; background: #171717; }
 .form-section-title {
   display: flex; align-items: center; gap: 12px;
   margin: 22px 0 12px;
-  color: #9aa3b8; font-size: 11px; font-weight: 700;
+  color: #8a8d94; font-size: 11px; font-weight: 700;
   letter-spacing: 0.14em; text-transform: uppercase;
 }
-.form-section-title::after { content: ""; flex: 1; height: 1px; background: #1e2635; }
+.form-section-title::after { content: ""; flex: 1; height: 1px; background: #e5e5e0; }
 .form-section-title:first-child { margin-top: 0; }
 
 /* media slots: full-width dashed drop zones */
@@ -113,82 +129,86 @@ body .ant-tag { border-radius: 999px; font-weight: 600; }
 .upload-slot .ant-upload-wrapper, .upload-slot .ant-upload-select { width: 100%; display: block; }
 .upload-slot .ant-btn {
   width: 100%; height: auto; min-height: 54px;
-  border: 1.5px dashed #2b3852; border-radius: 12px;
-  background: rgba(99, 102, 241, 0.06); color: #c7cbf5;
+  border: 1.5px dashed #c9c9c2; border-radius: 12px;
+  background: #fafaf8; color: #3f444b;
   font-weight: 600; font-size: 14px;
 }
-.upload-slot .ant-btn:hover { border-color: #6366f1 !important; color: #e0e3ff !important; background: rgba(99, 102, 241, 0.12); }
+.upload-slot .ant-btn:hover { border-color: #171717 !important; color: #171717 !important; background: #f2f2ee; }
 .upload-slot .ant-upload-list { margin-top: 8px; }
 .upload-slot .ant-upload-list-item {
-  border: 1px solid #263048; border-radius: 10px; background: rgba(255, 255, 255, 0.03);
+  border: 1px solid #e2e2dc; border-radius: 10px; background: #ffffff;
   padding: 6px 10px; margin-top: 0;
 }
 .submit-btn {
   height: 50px !important;
   font-size: 16px !important; font-weight: 700 !important;
   border-radius: 12px !important;
-  box-shadow: 0 10px 26px rgba(99, 102, 241, 0.35);
 }
 
 /* ---------- jobs ---------- */
 .job-card.ant-card {
-  border-radius: 14px;
-  border: 1px solid #1e2635;
-  background: #141926;
-  transition: border-color 0.2s ease, transform 0.2s ease;
+  border-radius: 16px;
+  border: 1px solid #e5e5e0;
+  background: #ffffff;
+  transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
 }
-.job-card.ant-card:hover { border-color: #2e3a56; transform: translateY(-1px); }
-.prompt-text { font-size: 15px; line-height: 1.55; color: #e8ebf3; }
+.job-card .ant-card-body { padding: 16px; }
+@media (hover: hover) {
+  .job-card.ant-card:hover, .gallery-card.ant-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 12px 32px rgba(16, 24, 40, 0.10);
+    border-color: #d4d4cc;
+  }
+}
+.prompt-text { font-size: 14.5px; line-height: 1.55; color: #171717; }
 .job-media {
   display: block; width: 100%; max-height: 380px;
   object-fit: contain;
-  border-radius: 12px; border: 1px solid #232c3f;
-  background: #000; margin-top: 10px;
+  border-radius: 12px; border: 1px solid #e5e5e0;
+  background: #111111; margin-top: 10px;
 }
 .empty-state { padding: 36px 0 12px; }
 
 /* ---------- credentials / wangp panels ---------- */
-.credential-steps { margin: 0 0 16px; padding-left: 20px; color: #9aa3b8; font-size: 13.5px; line-height: 1.75; }
-.credential-steps strong { color: #d5dae6; }
+.credential-steps { margin: 0 0 16px; padding-left: 20px; color: #6b6f76; font-size: 13.5px; line-height: 1.75; }
+.credential-steps strong { color: #171717; }
 
 /* ---------- Oris chat ---------- */
 .agent-chat-box {
   max-height: 520px; overflow-y: auto;
-  background: #0d1119;
-  border: 1px solid #1b2333; border-radius: 14px;
+  background: #fafaf8;
+  border: 1px solid #e5e5e0; border-radius: 16px;
   padding: 16px; margin-bottom: 4px;
 }
 .series-card.ant-card {
   margin-bottom: 16px;
-  border: 1px solid #343a55 !important;
-  background: rgba(99, 102, 241, 0.05);
-  border-radius: 14px;
+  border: 1px solid #dddcd4 !important;
+  background: #f5f5f2;
+  border-radius: 16px;
 }
 pre.tool-detail {
-  background: #0a0d13; border: 1px solid #1e2635; color: #a5b4cf;
+  background: #171717; border: 1px solid #2a2a2a; color: #d4d4d8;
   border-radius: 10px; padding: 10px 12px;
   font-size: 12px; overflow-x: auto; white-space: pre-wrap; margin: 6px 0 0;
 }
-.step-thought { color: #9aa3b8; font-size: 12.5px; font-style: italic; margin: 2px 0 4px; }
+.step-thought { color: #8a8d94; font-size: 12.5px; font-style: italic; margin: 2px 0 4px; }
 
 .jobs-toolbar { margin-bottom: 4px; }
 .gallery-media { aspect-ratio: 16 / 9; margin-top: 0; }
-.lightbox-media { width: 100%; max-height: 70vh; object-fit: contain; background: #000; border-radius: 10px; }
-.gallery-card.ant-card { height: 100%; }
-.gallery-caption { display: block; font-size: 12.5px; color: #9aa3b8; margin: 10px 0 8px !important; min-height: 38px; }
+.lightbox-media { width: 100%; max-height: 70vh; object-fit: contain; background: #111111; border-radius: 10px; }
+.gallery-card.ant-card { height: 100%; border-radius: 16px; border-color: #e5e5e0; }
+.gallery-card .ant-card-body { padding: 12px; }
+.gallery-caption { display: block; font-size: 12.5px; color: #6b6f76; margin: 10px 0 8px !important; min-height: 34px; }
 .setup-wrap { max-width: 920px; margin: 0 auto; }
-.page-tabs .ant-tabs-nav { margin-bottom: 20px; }
-.page-tabs .ant-tabs-tab { font-size: 15px; font-weight: 600; padding: 10px 6px; }
-.page-tabs .ant-tabs-ink-bar { height: 3px; border-radius: 3px; }
-@media (max-width: 900px) { .page-tabs .ant-tabs-nav { display: none; } }
+
 /* ---------- footer ---------- */
 .app-footer {
   background: transparent !important;
-  border-top: 1px solid #161c28;
-  color: #667085; font-size: 12.5px; text-align: center;
+  border-top: 1px solid #e7e7e2;
+  color: #8a8d94; font-size: 12.5px; text-align: center;
   padding: 18px 24px 28px;
 }
-.app-footer code { color: #9aa3b8; }
+.app-footer code { color: #3f444b; }
 
 /* WanGP core controls in the UI */
 .form-actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: stretch; }
@@ -196,28 +216,61 @@ pre.tool-detail {
 .form-actions .validate-btn { height: 50px; border-radius: 12px; padding: 0 18px; }
 .pipeline-quick {
   margin-bottom: 14px; padding: 12px;
-  border: 1px solid #232c3f; border-radius: 12px;
-  background: rgba(99, 102, 241, 0.05);
+  border: 1px solid #e5e5e0; border-radius: 12px;
+  background: #f5f5f2;
 }
-.pipeline-quick-label { display: block; font-weight: 700; font-size: 13.5px; color: #c3c9d8; margin-bottom: 8px; }
-@media (max-width: 900px) {
-  .header-ask-btn { display: none; }
-  .form-actions .validate-btn { flex: 1 1 100%; height: 48px; }
+.pipeline-quick-label { display: block; font-weight: 700; font-size: 13.5px; color: #3f444b; margin-bottom: 8px; }
+
+/* solid ink actions + quiet defaults */
+body .ant-btn { transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
+body .ant-btn-primary {
+  background: #171717;
+  border-color: #171717;
+  box-shadow: none;
 }
+body .ant-btn-primary:not(:disabled):hover {
+  background: #2b2b2b !important;
+  border-color: #2b2b2b !important;
+}
+body .ant-btn-default {
+  background: #ffffff;
+  border-color: #dcdcd4;
+}
+body .ant-btn-default:not(:disabled):hover {
+  background: #f5f5f2;
+  border-color: #171717 !important;
+  color: #171717 !important;
+}
+body .ant-segmented-item-selected { background: #171717; color: #ffffff; }
+body .ant-input:focus, body .ant-input-focused, body .ant-input-number-focused,
+body .ant-select-focused .ant-select-selector {
+  border-color: #171717 !important;
+  box-shadow: 0 0 0 3px rgba(23, 23, 23, 0.10) !important;
+}
+.ant-input-affix-wrapper, .ant-select .ant-select-selector, .ant-input-number {
+  border-radius: 12px !important;
+}
+.ant-input { border-radius: 12px; }
+:focus-visible { outline: 2px solid #171717; outline-offset: 2px; }
 
 /* ---------- mobile-app shell: hidden on desktop, shown <=900px ---------- */
 .mobile-tabbar { display: none; }
 .mobile-tab-spacer { display: none; }
 
 @media (max-width: 900px) {
-  .header-inner { padding: 10px 14px; }
+  .page-tabs .ant-tabs-nav { display: none; }
+  .header-inner { padding: 8px 14px; gap: 8px; }
   .brand-name { font-size: 19px; }
+  .brand-mark { width: 36px; height: 36px; border-radius: 10px; font-size: 17px; }
+  .header-wangp-tag { display: none; }
+  .status-pill { padding: 5px 10px; font-size: 12px; }
+  .header-ask-btn { display: none; }
   .page-wrap { padding: 14px 12px 12px; }
   .anchor-section { scroll-margin-top: 76px; }
-
   .section-card .ant-card-body { padding: 16px 14px; }
   .ant-btn { min-height: 42px; }
   .submit-btn { min-height: 52px; }
+  .form-actions .validate-btn { flex: 1 1 100%; height: 48px; }
   .agent-chat-box { max-height: 60vh; padding: 12px; }
   .mode-segmented .ant-segmented-item-label { font-size: 12px; }
   .job-media { max-height: 280px; }
@@ -228,14 +281,21 @@ pre.tool-detail {
     font-size: 16px !important;
   }
 
+  /* session list must not push the conversation down the whole screen */
+  .conversations-box { max-height: 168px; overflow-y: auto; margin-bottom: 4px; }
+  /* lightbox/popovers fit the phone, whatever width they were given */
+  .ant-modal { max-width: calc(100vw - 24px) !important; }
+  .ant-modal .ant-modal-content { padding: 16px 14px; }
+  .ant-popover .ant-popover-inner, .ant-tooltip .ant-tooltip-inner { max-width: 92vw; }
+
   /* bottom tab bar (app-style navigation) with home-indicator clearance */
   .mobile-tabbar {
     display: flex;
     position: fixed;
     left: 0; right: 0; bottom: 0;
     z-index: 1000;
-    background: rgba(11, 14, 19, 0.94);
-    border-top: 1px solid #1e2635;
+    background: rgba(255, 255, 255, 0.94);
+    border-top: 1px solid #e5e5e0;
     padding-bottom: env(safe-area-inset-bottom);
     backdrop-filter: blur(12px);
   }
@@ -243,7 +303,7 @@ pre.tool-detail {
     flex: 1;
     background: none;
     border: 0;
-    color: #8b93a7;
+    color: #8a8d94;
     min-height: 58px;
     display: flex;
     flex-direction: column;
@@ -254,199 +314,42 @@ pre.tool-detail {
     font-weight: 600;
     cursor: pointer;
   }
-  .mobile-tabbar button:focus-visible { outline: 2px solid #6366f1; outline-offset: -2px; }
-  .mobile-tabbar button.active { color: #a5b4fc; }
+  .mobile-tabbar button:focus-visible { outline: 2px solid #171717; outline-offset: -2px; }
+  .mobile-tabbar button.active { color: #171717; box-shadow: inset 0 2px 0 #171717; }
   .mobile-tabbar .anticon { font-size: 20px; }
   .mobile-tab-spacer { display: block; height: 72px; }
-}
-
-@media (max-width: 900px) {
-  .header-wangp-tag { display: none; }   /* the pill already says the mode; save the row */
-  .brand-mark { width: 36px; height: 36px; border-radius: 10px; font-size: 17px; }
-  .header-inner { padding: 8px 14px; gap: 8px; }
-  .status-pill { padding: 5px 10px; font-size: 12px; }
 }
 
 @media (max-width: 560px) {
   .brand-sub { display: none; }
   .ant-steps-item-title { font-size: 11px; white-space: nowrap; }
-}
-
-/* ---------- fine polish: no sideways scroll, snappy taps, fitted overlays ---------- */
-html, body { overflow-x: clip; }
-body { -webkit-tap-highlight-color: transparent; }
-.ant-btn, .ant-segmented-item, .mobile-tabbar button { touch-action: manipulation; }
-
-@media (max-width: 900px) {
-  /* session list must not push the conversation down the whole screen */
-  .conversations-box { max-height: 168px; overflow-y: auto; margin-bottom: 4px; }
-  /* lightbox/popovers fit the phone, whatever width they were given */
-  .ant-modal { max-width: calc(100vw - 24px) !important; }
-  .ant-modal .ant-modal-content { padding: 16px 14px; }
-  .ant-popover .ant-popover-inner, .ant-tooltip .ant-tooltip-inner { max-width: 92vw; }
-}
-
-@media (max-width: 560px) {
   .mode-segmented .ant-segmented-item-label { font-size: 11.5px; padding-inline: 2px; }
   .jobs-toolbar .ant-input-affix-wrapper { width: 100% !important; }
 }
 
-/* ---------- rice: gradient brand, glowing primaries, lifted cards ---------- */
-.brand-name {
-  background: linear-gradient(92deg, #e8ebf3 20%, #a5b4fc 55%, #d8b4fe 90%);
-  -webkit-background-clip: text; background-clip: text; color: transparent;
-}
-.app-header.ant-layout-header {
-  border-bottom: none;
-  box-shadow: 0 1px 0 rgba(99, 102, 241, 0.35), 0 12px 32px rgba(0, 0, 0, 0.35);
-}
-.status-pill { backdrop-filter: blur(6px); }
-body .ant-btn { transition: transform 0.12s ease, box-shadow 0.15s ease, background 0.15s ease; }
-body .ant-btn:active { transform: translateY(0); }
-body .ant-btn-primary {
-  background: linear-gradient(135deg, #6366f1, #8b5cf6 60%, #a855f7);
-  border: none;
-  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.35);
-}
-body .ant-btn-primary:not(:disabled):hover {
-  background: linear-gradient(135deg, #7075f5, #9d6cf7 60%, #b968f9) !important;
-  box-shadow: 0 8px 26px rgba(124, 93, 250, 0.5);
-  transform: translateY(-1px);
-}
-.section-card.ant-card { transition: border-color 0.18s ease, box-shadow 0.18s ease; }
-.section-card.ant-card:hover { border-color: #2b3752; }
-.job-card.ant-card, .gallery-card.ant-card {
-  transition: transform 0.15s ease, box-shadow 0.18s ease, border-color 0.18s ease;
-}
-@media (hover: hover) {
-  .job-card.ant-card:hover, .gallery-card.ant-card:hover {
-    transform: translateY(-3px);
-    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
-    border-color: #33415e;
-  }
-}
-body .page-tabs .ant-tabs-ink-bar {
-  background: linear-gradient(90deg, #6366f1, #a855f7);
-  height: 3px; border-radius: 3px;
-}
-body .ant-input:focus, body .ant-input-focused, body .ant-input-number-focused,
-body .ant-select-focused .ant-select-selector {
-  border-color: #6366f1 !important;
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.18) !important;
-}
-body .ant-segmented-item-selected {
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.3), rgba(168, 85, 247, 0.24));
-  color: #fff;
-}
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb:hover { background: #6366f1; }
-* { scrollbar-width: thin; scrollbar-color: #263048 transparent; }
-:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
-
-@media (max-width: 900px) {
-  .mobile-tabbar button.active {
-    box-shadow: inset 0 2px 0 #6366f1;
-    text-shadow: 0 0 12px rgba(99, 102, 241, 0.8);
-  }
-}
+/* ---------- fine polish: no sideways scroll, snappy taps ---------- */
+html, body { overflow-x: clip; }
+.ant-btn, .ant-segmented-item, .mobile-tabbar button { touch-action: manipulation; }
 
 .job-error {
   display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical;
   overflow: hidden; word-break: break-word; font-size: 12.5px;
 }
 
-/* masonry gallery feed (Runway/Krea-style): natural heights, reading columns */
+/* masonry gallery feed: natural heights, reading columns */
 .gallery-grid { columns: 4 240px; column-gap: 12px; }
 .gallery-tile { break-inside: avoid; margin-bottom: 12px; }
 .gallery-grid .gallery-media {
   aspect-ratio: auto; height: auto; max-height: 440px;
-  object-fit: contain; background: #000; width: 100%;
+  object-fit: contain; background: #111111; width: 100%;
 }
 
 .drop-overlay {
   position: fixed; inset: 0; z-index: 1500; display: grid; place-items: center;
-  background: rgba(11, 14, 19, 0.72); backdrop-filter: blur(3px); pointer-events: none;
+  background: rgba(246, 246, 244, 0.88); backdrop-filter: blur(3px); pointer-events: none;
 }
 .drop-overlay-box {
-  border: 2px dashed #6366f1; border-radius: 18px; padding: 36px 48px;
-  font-size: 20px; font-weight: 700; text-align: center; color: #e8ebf3;
-  background: rgba(99, 102, 241, 0.12);
+  border: 2px dashed #171717; border-radius: 18px; padding: 36px 48px;
+  font-size: 20px; font-weight: 700; text-align: center; color: #171717;
+  background: #ffffff;
 }
-
-/* ---------- refine pass: calmer surfaces, clearer hierarchy ---------- */
-/* One quiet indigo glow instead of purple/pink blobs. */
-body {
-  background:
-    radial-gradient(900px 480px at 12% -10%, rgba(99, 102, 241, 0.10), transparent 60%),
-    #0a0d12;
-  background-attachment: fixed;
-}
-/* Brand + primaries: indigo→violet only (no pink), softer glows. */
-.brand-mark {
-  background: linear-gradient(135deg, #6366f1, #7c5cf6);
-  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.28);
-}
-.brand-name {
-  background: linear-gradient(92deg, #f2f4fa 15%, #c7d2fe 60%, #ddd6fe 95%);
-  -webkit-background-clip: text; background-clip: text;
-}
-.app-header.ant-layout-header {
-  border-bottom: 1px solid #1c2434;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
-}
-body .ant-btn-primary {
-  background: linear-gradient(135deg, #6366f1, #7c5cf6);
-  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.28);
-}
-body .ant-btn-primary:not(:disabled):hover {
-  background: linear-gradient(135deg, #7075f5, #8a6cf7) !important;
-  box-shadow: 0 8px 24px rgba(99, 102, 241, 0.4);
-}
-.submit-btn { box-shadow: 0 8px 22px rgba(99, 102, 241, 0.28); }
-
-/* Tab bar as a quiet pill surface instead of a bare underline row. */
-.page-tabs .ant-tabs-nav {
-  background: rgba(13, 17, 25, 0.72);
-  border: 1px solid #1c2434;
-  border-radius: 14px;
-  padding: 4px 10px;
-}
-.page-tabs .ant-tabs-nav::before { border-bottom: none; }
-.page-tabs .ant-tabs-tab { padding: 8px 14px; border-radius: 10px; }
-.page-tabs .ant-tabs-tab-btn { color: #9aa3b8; transition: color 0.15s ease; }
-.page-tabs .ant-tabs-tab:hover .ant-tabs-tab-btn { color: #dfe4f0; }
-.page-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn { color: #ffffff; }
-
-/* Cards: more air, softer edges, calmer titles. */
-.section-card.ant-card {
-  border-radius: 18px;
-  border-color: #1c2434;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
-}
-.section-card.ant-card .ant-card-head-title { font-size: 15px; font-weight: 650; }
-.job-card.ant-card { border-radius: 16px; border-color: #1c2434; background: #12161f; }
-.job-card .ant-card-body { padding: 16px; }
-.prompt-text { font-size: 14.5px; color: #dfe4f0; }
-.job-media { border-radius: 14px; border-color: #1e2635; }
-.gallery-card .ant-card-body { padding: 12px; }
-.gallery-caption { min-height: 34px; }
-
-/* Quieter default buttons (they are everywhere on Jobs/Gallery). */
-body .ant-btn-default {
-  background: rgba(255, 255, 255, 0.03);
-  border-color: #263048;
-}
-body .ant-btn-default:not(:disabled):hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: #3b4a68 !important;
-  color: #eef1f8 !important;
-}
-
-/* Rounder fields, consistent 12px radius. */
-.ant-input-affix-wrapper, .ant-select .ant-select-selector, .ant-input-number {
-  border-radius: 12px !important;
-}
-.ant-input { border-radius: 12px; }
-.ant-segmented.mode-segmented { border-radius: 14px; }
-
-.agent-chat-box { border-color: #1c2434; border-radius: 16px; background: #0b0f16; }
