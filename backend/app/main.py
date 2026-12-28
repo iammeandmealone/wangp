@@ -334,6 +334,27 @@ def serve_file(job_id: str, filename: str):
     raise HTTPException(404, "file not found")
 
 
+@app.get("/api/gallery/download-all")
+def download_gallery_all():
+    """Download every job output in the gallery as one ZIP (job-prefixed arcnames)."""
+    entries = []
+    for job in db.list_jobs(1000):
+        for raw in job.get("outputs") or []:
+            fp = Path(raw)
+            if fp.is_file():
+                entries.append((fp, f"{job['id'][:8]}/{fp.name}"))
+    if not entries:
+        raise HTTPException(404, "no outputs yet")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for fp, arcname in entries:
+            zf.write(fp, arcname=arcname)
+    buf.seek(0)
+    return StreamingResponse(
+        buf, media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="antwan-gallery.zip"'})
+
+
 @app.get("/api/jobs/{job_id}/download-all")
 def download_all(job_id: str):
     """Download every output file of a job as one ZIP."""

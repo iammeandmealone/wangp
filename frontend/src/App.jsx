@@ -961,6 +961,10 @@ export default function App() {
                           <Segmented size="small" value={galleryType} onChange={setGalleryType}
                             options={[{ label: "All", value: "all" }, { label: "Videos", value: "video" }, { label: "Images", value: "image" }]} />
                           <Tag>{galleryShown.length} outputs</Tag>
+                          {galleryItems.length > 0 && (
+                            <Button size="small" icon={<DownloadOutlined />} href="/api/gallery/download-all" download>
+                              Download all ZIP
+                            </Button>)}
                         </Space>)}>
                       {galleryItems.length === 0 ? (
                         <Empty className="empty-state" description="No outputs yet — finished jobs will appear here.">

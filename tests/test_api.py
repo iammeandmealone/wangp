@@ -164,3 +164,19 @@ def test_validation():
         assert client.get("/api/jobs/nope").status_code == 404
         # path traversal on file download
         assert client.get("/api/jobs/x/files/..%2F..%2Fsecret").status_code == 404
+
+
+def test_gallery_download_all_zip():
+    import io
+    import zipfile
+    with TestClient(app) as client:  # lifespan starts the queue worker
+        r = client.post("/api/jobs", data={"mode": "text_to_video", "prompt": "gallery zip check",
+                                           "video_length": 24, "resolution": "640x360"})
+        assert r.status_code == 201
+        job = r.json()
+        done = wait_for(client, job["id"])
+        assert done["status"] == "succeeded", done
+        z = client.get("/api/gallery/download-all")
+        assert z.status_code == 200 and z.headers["content-type"] == "application/zip"
+        names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
+        assert any(n.startswith(job["id"][:8] + "/") and n.endswith(".mp4") for n in names), names
