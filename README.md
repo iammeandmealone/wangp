@@ -132,6 +132,10 @@ Everything the site handles for you: file-type/size validation, per-job upload
 GPU at once), live progress (parsed from CLI `[step/total]` lines or API
 callbacks), cancel, retry (re-copies inputs), delete, streaming downloads,
 optional `X-API-Key` auth, and a health banner showing which pipeline is live.
+Pipeline hardening: CLI stdout is read on a thread, so cancel/timeout fire even
+if WanGP goes silent, and CLI failures carry WanGP's last output in the job
+error; Colab polling tolerates transient tunnel blips (6 retries) before
+failing; `WANGP_TIMEOUT_SECONDS` optionally bounds cli/colab runs (0 = none).
 
 ### API
 

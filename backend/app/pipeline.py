@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import queue
 import re
 import shutil
 import subprocess
@@ -257,14 +258,45 @@ class CliPipeline:
         )
         started = time.monotonic()
         assert proc.stdout is not None
+        # Read stdout on a thread: a plain `for line in proc.stdout` blocks
+        # forever on a silent/hung WanGP, so cancel/timeout checks placed in
+        # the loop would never run. With a queue we poll timeouts/cancel
+        # every 0.2s regardless of output, and keep a tail for error reports.
+        line_q: queue.Queue = queue.Queue()
+
+        def _reader() -> None:
+            try:
+                for _line in proc.stdout:
+                    line_q.put(_line)
+            finally:
+                line_q.put(None)  # EOF sentinel
+
+        threading.Thread(target=_reader, daemon=True, name="wangp-cli-reader").start()
+        tail: deque[str] = deque(maxlen=30)
+
+        def _tail_text() -> str:
+            return "\n".join(tail)[-800:].strip()
+
         try:
-            for line in proc.stdout:
+            while True:
                 if is_cancelled():
                     proc.terminate()
                     raise Cancelled()
                 if config.WANGP_TIMEOUT_SECONDS and time.monotonic() - started > config.WANGP_TIMEOUT_SECONDS:
                     proc.kill()
-                    raise PipelineError(f"WanGP CLI timed out after {config.WANGP_TIMEOUT_SECONDS}s")
+                    try:
+                        proc.wait(timeout=5)
+                    except Exception:
+                        pass
+                    detail = f"\nLast WanGP output:\n{_tail_text()}" if tail else ""
+                    raise PipelineError(f"WanGP CLI timed out after {config.WANGP_TIMEOUT_SECONDS}s{detail}")
+                try:
+                    line = line_q.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if line is None:
+                    break
+                tail.append(line.rstrip())
                 m = PROGRESS_RE.search(line)
                 if m and int(m.group(2)) > 0:
                     pct = max(3, min(97, int(int(m.group(1)) / int(m.group(2)) * 100)))
@@ -279,7 +311,8 @@ class CliPipeline:
                 proc.kill()
             raise
         if code != 0:
-            raise PipelineError(f"WanGP CLI exited with code {code} (see server logs)")
+            detail = f"\nLast WanGP output:\n{_tail_text()}" if tail else ""
+            raise PipelineError(f"WanGP CLI exited with code {code}{detail}")
 
         outputs = [p for p in sorted(output_dir.glob("*"))
                    if p.is_file() and p.resolve() not in before and p.suffix.lower() in VIDEO_EXTS]
@@ -693,6 +726,7 @@ class ColabPipeline:
 
         started = time.monotonic()
         last_pct = -1
+        poll_failures = 0
         while True:
             if is_cancelled():
                 try:
@@ -706,7 +740,22 @@ class ColabPipeline:
                 except Exception:
                     pass
                 raise PipelineError(f"Colab GPU job timed out after {config.WANGP_TIMEOUT_SECONDS}s")
-            st = self._json("GET", f"/bridge/jobs/{bridge_id}")
+            try:
+                st = self._json("GET", f"/bridge/jobs/{bridge_id}")
+                poll_failures = 0
+            except PipelineError as e:
+                # A tunnel blip shouldn't kill a GPU job still running remotely:
+                # tolerate consecutive failures (~12s at the default 2s poll),
+                # then fail with the bridge job id for diagnosis.
+                poll_failures += 1
+                if poll_failures >= 6:
+                    raise PipelineError(
+                        f"Lost connection to the Colab bridge after {poll_failures} retries "
+                        f"(bridge job {bridge_id}): {e}")
+                progress_cb(max(3, min(97, last_pct if last_pct >= 3 else 3)),
+                            f"Bridge connection lost — retrying ({poll_failures}/6)…")
+                time.sleep(max(0.05, float(config.WANGP_COLAB_POLL_SECONDS or 2)))
+                continue
             status = str(st.get("status") or "")
             pct = st.get("progress")
             pct = int(pct) if isinstance(pct, (int, float)) else 0
