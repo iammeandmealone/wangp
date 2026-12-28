@@ -79,3 +79,15 @@ def test_app_core_owns_state_and_streaming():
     assert "submitJob" in core and "validateJob" in core
     assert "saveCredentials" in core and "testBridge" in core
     assert "gpuConnected" in core
+    assert "updateApiKey" in core
+    assert "switchInstance" in core
+    assert "authHeaders" in core
+
+
+def test_api_client_supports_instance_and_auth():
+    api_js = _read("frontend/src/api.js")
+    setup = _read("frontend/src/components/SetupView.jsx")
+    assert "X-Instance-Id" in api_js
+    assert "X-API-Key" in api_js
+    assert "Switch instance" in setup
+    assert "App access key" in setup
