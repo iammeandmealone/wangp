@@ -1,7 +1,7 @@
-"""Tests for Antwan — our own agent (backend/app/oris.py) with the real live pipeline.
+"""Tests for Oris — our own agent (backend/app/antwan.py) with the real live pipeline.
 
-Antwan is built with official Deepy as reference; /api/antwan/* and
-/api/deepy/* remain working aliases of /api/antwan/*.
+Oris is built with official Deepy as reference; /api/oris/* and
+/api/deepy/* remain working aliases of /api/oris/*.
 """
 import os
 import sys
@@ -46,83 +46,84 @@ def wait_for(client, job_id, timeout=30):
 
 
 def new_session(client):
-    r = client.post("/api/antwan/sessions", json={})
+    r = client.post("/api/oris/sessions", json={})
     assert r.status_code == 201, r.text
     return r.json()["id"]
 
 
 def send(client, sid, message, **kw):
-    r = client.post(f"/api/antwan/sessions/{sid}/messages", data={"message": message, "context": "{}"}, **kw)
+    r = client.post(f"/api/oris/sessions/{sid}/messages", data={"message": message, "context": "{}"}, **kw)
     assert r.status_code == 200, r.text
     return r.json()
 
 
 def test_tools_and_health():
-    from app.antwan import AGENT_NAME
-    from app.oris import AGENT_NAME as ORIS_NAME  # former-name shim still works
-    from app.agent import AGENT_NAME as SHIM_NAME  # pre-Antwan import path still works
-    assert AGENT_NAME == ORIS_NAME == SHIM_NAME == "Antwan"
+    from app.oris import AGENT_NAME
+    from app.antwan import AGENT_NAME as ORIS_NAME  # former-name shim still works
+    from app.agent import AGENT_NAME as SHIM_NAME  # pre-Oris import path still works
+    assert AGENT_NAME == ORIS_NAME == SHIM_NAME == "Oris"
     with TestClient(app) as client:
-        body = client.get("/api/antwan/tools").json()
+        body = client.get("/api/oris/tools").json()
         names = {t["name"] for t in body["tools"]}
         assert names == {"plan_shots", "build_settings", "generate_video",
                          "generate_image", "generate_series", "check_job", "list_jobs",
                          "list_models", "model_info", "validate_settings",
                          "inspect_media", "regenerate_job", "list_templates",
                          "set_default_template", "clear_default_template"}
-        assert body["agent"]["name"] == "Antwan" and "discover" in body["agent"]["workflow"][0]
+        assert body["agent"]["name"] == "Oris" and "discover" in body["agent"]["workflow"][0]
         # former-name alias routes still respond identically
         assert client.get("/api/antwan/tools").status_code == 200
         assert client.get("/api/agent/tools").status_code == 200
         assert client.get("/api/deepy/tools").status_code == 200
         h = client.get("/api/health").json()
-        assert h["antwan"]["name"] == "Antwan" and h["antwan"]["planner"] == "local"  # no ANTWAN_/ORIS_LLM key in tests
-        assert h["oris"] == h["antwan"] and h["agent"] == h["antwan"] and h["deepy"] == h["antwan"]  # compat aliases
+        assert h["app"]["name"] == "Antwan" and h["model"]["name"] == "Oris"  # Antwan = app, Oris = model
+        assert h["oris"]["name"] == "Oris" and h["oris"]["planner"] == "local"  # no ORIS_/ANTWAN_LLM key in tests
+        assert h["antwan"] == h["oris"] and h["agent"] == h["oris"] and h["deepy"] == h["oris"] and h["model"] == h["oris"]  # compat aliases
 
 
-def test_antwan_migrates_oris_tables_and_preferences(tmp_path, monkeypatch):
-    """A DB created under the former name (oris_*) keeps its sessions and
-    remembered default template after the Antwan rename migration."""
+def test_oris_migrates_antwan_tables_and_preferences(tmp_path, monkeypatch):
+    """A DB created under the former name (antwan_*) keeps its sessions and
+    remembered default template after the Oris rename migration."""
     import sqlite3
     import app.config as cfg
-    from app import antwan
+    from app import oris
 
     db_path = tmp_path / "old-wangp.db"
     c = sqlite3.connect(db_path)
     c.executescript("""
-        CREATE TABLE oris_sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '',
+        CREATE TABLE antwan_sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-        CREATE TABLE oris_messages (id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
+        CREATE TABLE antwan_messages (id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
             role TEXT NOT NULL, content TEXT NOT NULL DEFAULT '',
             steps_json TEXT NOT NULL DEFAULT '[]', attachments_json TEXT NOT NULL DEFAULT '[]',
             created_at TEXT NOT NULL);
-        CREATE TABLE oris_preferences (session_id TEXT NOT NULL, key TEXT NOT NULL,
+        CREATE TABLE antwan_preferences (session_id TEXT NOT NULL, key TEXT NOT NULL,
             value TEXT NOT NULL DEFAULT '', PRIMARY KEY (session_id, key));
-        INSERT INTO oris_sessions VALUES ('old-session-1', 'old chat', 't', 't');
-        INSERT INTO oris_preferences VALUES ('old-session-1', 'default_template', 'VACE Edit');
+        INSERT INTO antwan_sessions VALUES ('old-session-1', 'old chat', 't', 't');
+        INSERT INTO antwan_preferences VALUES ('old-session-1', 'default_template', 'VACE Edit');
     """)
     c.commit(); c.close()
 
     monkeypatch.setattr(cfg, "DB_PATH", db_path)
     monkeypatch.setattr(cfg, "DATA_DIR", tmp_path)
-    session = antwan.get_session("old-session-1")  # triggers the migration
+    session = oris.get_session("old-session-1")  # triggers the migration
     assert session is not None and session["title"] == "old chat"
-    assert antwan._default_template("old-session-1") == "VACE Edit"
+    assert oris._default_template("old-session-1") == "VACE Edit"
     c = sqlite3.connect(db_path)
     tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert "antwan_sessions" in tables and "oris_preferences" not in tables
+    assert "oris_sessions" in tables and "antwan_preferences" not in tables
     c.close()
 
 
-def test_antwan_llm_consolidated_to_one_default_model():
+def test_oris_llm_consolidated_to_one_default_model():
     """One LLM model (gpt-4o-mini), one env set: a key alone selects it,
     legacy AGENT_/DEEPY_ env names are ignored, no key -> local planner."""
     import importlib
     import app.config as cfg
-    from app import antwan as oris
+    from app import oris
 
-    keys = ["ANTWAN_LLM_MODEL", "ANTWAN_LLM_API_KEY", "ANTWAN_LLM_BASE_URL",
-            "ORIS_LLM_MODEL", "ORIS_LLM_API_KEY", "ORIS_LLM_BASE_URL", "OPENAI_API_KEY",
+    keys = ["ORIS_LLM_MODEL", "ORIS_LLM_API_KEY", "ORIS_LLM_BASE_URL",
+            "ANTWAN_LLM_MODEL", "ANTWAN_LLM_API_KEY", "ANTWAN_LLM_BASE_URL", "OPENAI_API_KEY",
             "AGENT_LLM_MODEL", "AGENT_LLM_API_KEY", "DEEPY_LLM_MODEL", "DEEPY_LLM_API_KEY"]
     saved = {k: os.environ.get(k) for k in keys}
 
@@ -140,30 +141,30 @@ def test_antwan_llm_consolidated_to_one_default_model():
         os.environ["AGENT_LLM_MODEL"] = "legacy-ignored"
         os.environ["DEEPY_LLM_API_KEY"] = "legacy"
         importlib.reload(cfg)
-        assert cfg.ANTWAN_LLM_MODEL == "" and not oris.llm_configured()["configured"]
+        assert cfg.ORIS_LLM_MODEL == "" and not oris.llm_configured()["configured"]
         assert not hasattr(cfg, "DEEPY_LLM_MODEL")  # consolidated away
 
         os.environ.pop("AGENT_LLM_MODEL")
         os.environ.pop("DEEPY_LLM_API_KEY")
-        os.environ["ANTWAN_LLM_API_KEY"] = "test-key"
+        os.environ["ORIS_LLM_API_KEY"] = "test-key"
         importlib.reload(cfg)
-        assert cfg.ANTWAN_LLM_MODEL == cfg.ANTWAN_LLM_MODEL_DEFAULT == "gpt-4o-mini"
-        assert cfg.ORIS_LLM_MODEL == "gpt-4o-mini"  # former-name alias stays in sync
+        assert cfg.ORIS_LLM_MODEL == cfg.ORIS_LLM_MODEL_DEFAULT == "gpt-4o-mini"
+        assert cfg.ANTWAN_LLM_MODEL == "gpt-4o-mini"  # former-name alias stays in sync
         conf = oris.llm_configured()
         assert conf["configured"] is True and conf["model"] == "gpt-4o-mini"
 
-        # former-name ORIS_LLM_* env still works as a fallback
-        os.environ.pop("ANTWAN_LLM_API_KEY")
-        os.environ["ORIS_LLM_API_KEY"] = "test-key"
+        # former-name ANTWAN_LLM_* env still works as a fallback
+        os.environ.pop("ORIS_LLM_API_KEY")
+        os.environ["ANTWAN_LLM_API_KEY"] = "test-key"
         importlib.reload(cfg)
-        assert cfg.ANTWAN_LLM_MODEL == "gpt-4o-mini"
+        assert cfg.ORIS_LLM_MODEL == "gpt-4o-mini"
 
         # explicit override remains for self-hosted OpenAI-compatible endpoints
-        os.environ["ANTWAN_LLM_MODEL"] = "llama3.1"
-        os.environ["ANTWAN_LLM_BASE_URL"] = "http://localhost:11434/v1"
-        os.environ.pop("ORIS_LLM_API_KEY")
+        os.environ["ORIS_LLM_MODEL"] = "llama3.1"
+        os.environ["ORIS_LLM_BASE_URL"] = "http://localhost:11434/v1"
+        os.environ.pop("ANTWAN_LLM_API_KEY")
         importlib.reload(cfg)
-        assert cfg.ANTWAN_LLM_MODEL == "llama3.1" and cfg.ANTWAN_LLM_BASE_URL.endswith("11434/v1")
+        assert cfg.ORIS_LLM_MODEL == "llama3.1" and cfg.ORIS_LLM_BASE_URL.endswith("11434/v1")
     finally:
         restore()
 
@@ -180,7 +181,7 @@ def test_agent_makes_a_video_job():
         assert job["mode"] == "text_to_video"
         assert job["video_length"] == 121  # 5s * 24fps + 1, parsed by the local planner
         # session persisted both messages
-        saved = client.get(f"/api/antwan/sessions/{sid}").json()
+        saved = client.get(f"/api/oris/sessions/{sid}").json()
         assert [m["role"] for m in saved["messages"]] == ["user", "assistant"]
         # follow-up in the same session: check that job
         out2 = send(client, sid, f"Check job {job['id']} status")
@@ -216,7 +217,7 @@ def test_agent_recreate_needs_attached_video():
 def test_agent_series_endpoint_queues_shots_in_order():
     with TestClient(app) as client:
         sid = new_session(client)
-        r = client.post(f"/api/antwan/sessions/{sid}/series", data={
+        r = client.post(f"/api/oris/sessions/{sid}/series", data={
             "topic": "a robot learning to surf", "shot_count": 3, "mode": "text_to_video",
             "style_prompt": "same robot, same cinematic style",
         })
@@ -232,14 +233,14 @@ def test_agent_series_endpoint_queues_shots_in_order():
         assert [j["shot_index"] for j in sorted(jobs, key=lambda j: j["shot_index"])] == [0, 1, 2]
         assert all(j["shot_count"] == 3 and "robot" in j["series_title"] for j in jobs)
         # series was recorded in the chat session
-        saved = client.get(f"/api/antwan/sessions/{sid}").json()
+        saved = client.get(f"/api/oris/sessions/{sid}").json()
         assert "series" in saved["messages"][-1]["content"].lower()
 
 
 def test_agent_series_recreate_needs_video():
     with TestClient(app) as client:
         sid = new_session(client)
-        r = client.post(f"/api/antwan/sessions/{sid}/series", data={
+        r = client.post(f"/api/oris/sessions/{sid}/series", data={
             "topic": "neon remake", "shot_count": 2, "mode": "video_recreate"})
         assert r.status_code == 422, r.text  # no reference video attached
 
@@ -257,7 +258,7 @@ def test_agent_chat_series_request():
 def test_agent_discovers_models_and_alias_paths_still_work():
     with TestClient(app) as client:
         # backward-compat alias routes (/api/agent/*, /api/deepy/*) still respond
-        assert client.get("/api/antwan/tools").status_code == 200
+        assert client.get("/api/oris/tools").status_code == 200
         assert client.get("/api/agent/tools").status_code == 200
         assert client.get("/api/deepy/tools").status_code == 200
         sid = new_session(client)
@@ -316,7 +317,7 @@ def test_agent_templates_preflight_inspect_and_regenerate():
         assert take2["status"] == "succeeded" and take2["prompt"] == first_job["prompt"], take2
 
 
-def test_oris_lists_templates_and_remembers_default_template():
+def test_antwan_lists_templates_and_remembers_default_template():
     with TestClient(app) as client:
         sid = new_session(client)
         # list the named templates (Deepy-style per-tool templates)
@@ -357,11 +358,11 @@ def _make_direct_video(client, prompt="a cat on the moon"):
     return job
 
 
-def test_oris_recreates_previous_video_without_attachment():
+def test_antwan_recreates_previous_video_without_attachment():
     with TestClient(app) as client:
         _make_direct_video(client)
         sid = new_session(client)
-        # Deepy-style media reference: no upload needed, Antwan resolves
+        # Deepy-style media reference: no upload needed, Oris resolves
         # "the previous video" to the latest finished job's output.
         out = send(client, sid, "Recreate the previous video as a rainy neon night scene")
         assert "previous video" in out["assistant_message"]["content"].lower(), out["assistant_message"]
@@ -371,7 +372,7 @@ def test_oris_recreates_previous_video_without_attachment():
         assert job["mode"] == "video_recreate" and job["status"] == "succeeded", job
 
 
-def test_oris_uses_frame_from_previous_video_and_animates():
+def test_antwan_uses_frame_from_previous_video_and_animates():
     with TestClient(app) as client:
         _make_direct_video(client, "waves at sunrise")
         sid = new_session(client)
@@ -384,7 +385,7 @@ def test_oris_uses_frame_from_previous_video_and_animates():
 
 
 def test_agent_local_planner_modes():
-    from app.antwan import local_plan
+    from app.oris import local_plan
     # image attached + animate -> image_to_video
     plan = local_plan("Animate this image, waves moving", [Path("/tmp/x.png")])
     params = [s["params"] for s in plan["steps"] if s["tool"] == "generate_video"][0]

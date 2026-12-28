@@ -134,7 +134,7 @@ export default function App() {
   // ---------------- Agent ----------------
   const loadSessions = useCallback(async (selectFirst = false) => {
     try {
-      const { sessions: list } = await apiJson("/api/antwan/sessions");
+      const { sessions: list } = await apiJson("/api/oris/sessions");
       setSessions(list || []);
       if (selectFirst || !sessionId) {
         const first = (list || [])[0];
@@ -145,7 +145,7 @@ export default function App() {
 
   const loadMessages = useCallback(async (sid) => {
     if (!sid) { setAgentMessages([]); return; }
-    try { setAgentMessages((await apiJson(`/api/antwan/sessions/${sid}`)).messages || []); }
+    try { setAgentMessages((await apiJson(`/api/oris/sessions/${sid}`)).messages || []); }
     catch { setAgentMessages([]); }
   }, []);
 
@@ -155,7 +155,7 @@ export default function App() {
 
   async function newSession() {
     try {
-      const s = await apiJson("/api/antwan/sessions", {
+      const s = await apiJson("/api/oris/sessions", {
         method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}",
       });
       setSessionId(s.id);
@@ -166,7 +166,7 @@ export default function App() {
   async function deleteSession() {
     if (!sessionId) return;
     try {
-      await fetch(`/api/antwan/sessions/${sessionId}`, { method: "DELETE", headers: authHeaders() });
+      await fetch(`/api/oris/sessions/${sessionId}`, { method: "DELETE", headers: authHeaders() });
       setSessionId(null); setAgentMessages([]);
       await loadSessions(true);
     } catch (e) { setAgentError(e.message); }
@@ -179,7 +179,7 @@ export default function App() {
     try {
       let sid = sessionId;
       if (!sid) {
-        const s = await apiJson("/api/antwan/sessions", {
+        const s = await apiJson("/api/oris/sessions", {
           method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}",
         });
         sid = s.id; setSessionId(sid);
@@ -194,7 +194,7 @@ export default function App() {
         ...(seed !== -1 ? { seed } : {}),
       }));
       agentFiles.forEach((f) => fd.append("files", f));
-      await apiJson(`/api/antwan/sessions/${sid}/messages`, { method: "POST", body: fd, headers: authHeaders() });
+      await apiJson(`/api/oris/sessions/${sid}/messages`, { method: "POST", body: fd, headers: authHeaders() });
       setAgentInput(""); setAgentFiles([]);
       await loadMessages(sid); await loadSessions(); loadJobs();
     } catch (e) { setAgentError(e.message); }
@@ -208,7 +208,7 @@ export default function App() {
     try {
       let sid = sessionId;
       if (!sid) {
-        const s = await apiJson("/api/antwan/sessions", {
+        const s = await apiJson("/api/oris/sessions", {
           method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}",
         });
         sid = s.id; setSessionId(sid);
@@ -224,7 +224,7 @@ export default function App() {
       fd.set("num_inference_steps", String(steps));
       fd.set("seed", String(seed));
       seriesFiles.forEach((f) => fd.append("files", f));
-      const result = await apiJson(`/api/antwan/sessions/${sid}/series`, { method: "POST", body: fd, headers: authHeaders() });
+      const result = await apiJson(`/api/oris/sessions/${sid}/series`, { method: "POST", body: fd, headers: authHeaders() });
       message.success(`🎞️ Series queued: ${result.shots.length} shots (see Jobs)`);
       setSeriesFiles([]);
       await loadMessages(sid); await loadSessions(); loadJobs();
@@ -232,7 +232,7 @@ export default function App() {
     finally { setSeriesBusy(false); }
   }
 
-  const agent = health?.antwan || health?.oris || health?.agent || {};  // Antwan (health.agent kept as alias)
+  const agent = health?.oris || health?.antwan || health?.agent || {};  // Oris, the model inside Antwan (former-name aliases kept)
 
   const bubbleItems = agentMessages.map((m) => ({
     key: m.id,
@@ -294,7 +294,7 @@ export default function App() {
     <Layout style={{ minHeight: "100vh" }}>
       <Header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", height: "auto", padding: "12px 24px", lineHeight: 1.4 }}>
         <div>
-          <Title level={3} style={{ margin: 0 }}>🎬 WanGP Studio</Title>
+          <Title level={3} style={{ margin: 0 }}>🎬 Antwan</Title>
           <Text type="secondary">Recreate / edit videos with the WanGP pipeline — upload, prompt, generate, download.</Text>
         </div>
         {health ? (
@@ -457,12 +457,12 @@ export default function App() {
 
           {/* ------- Agent ------- */}
           <Col span={24}>
-            <Card title={<Space><RobotOutlined /> Antwan — our own agent</Space>}
+            <Card title={<Space><RobotOutlined /> Oris — the model inside Antwan</Space>}
               extra={<Tag color={agent.planner?.startsWith?.("llm") ? "blue" : "default"}>
-                planner: {agent.planner?.startsWith?.("llm") ? `LLM (${agent.model})` : "local rules (set ANTWAN_LLM_API_KEY → LLM: gpt-4o-mini)"}
+                planner: {agent.planner?.startsWith?.("llm") ? `LLM (${agent.model})` : "local rules (set ORIS_LLM_API_KEY → LLM: gpt-4o-mini)"}
               </Tag>}>
               <Paragraph type="secondary">
-                Tell <strong>Antwan</strong> what you want in plain words. Antwan is our own agent, built in this
+                Tell <strong>Oris</strong> (the model inside the Antwan app) what you want in plain words. Oris is our own agent, built in this
                 repo (MIT) with official <em>Deepy</em> as the reference — it follows Deepy’s everyday loop on the
                 WanGP models (it is not WanGP’s built-in Deepy). Attach a video/image, or just refer to a past
                 result (“the previous video”, “the frame at 2 seconds”). Tools: {(agent.tools || []).join(", ")}
@@ -554,7 +554,7 @@ export default function App() {
                   {agentError && <Alert type="error" message={agentError} showIcon style={{ marginBottom: 8 }} />}
                   {agentMessages.length === 0 ? (
                     <Welcome icon={<RobotOutlined style={{ fontSize: 32 }} />}
-                      title="Hi, I'm Antwan — our own agent" description="Describe a video to make or recreate — or pick a quick action:" />
+                      title="Hi, I'm Oris — Antwan's model" description="Describe a video to make or recreate — or pick a quick action:" />
                   ) : (
                     <div className="agent-chat-box">
                       <Bubble.List
@@ -611,7 +611,7 @@ export default function App() {
                   />
                   <div ref={chatEndRef} />
                   <Text type="secondary">
-                    Antwan uses named model templates (Video Generator, Video Generator with Ref., VACE Edit…) — explicit requests win, and “always use VACE Edit for recreates” makes it this chat’s default. Try: “What templates do you have?”, “Recreate the previous video as neon”, “Use the frame at 2 seconds from the last video and animate it”, “Inspect the latest result”, “Regenerate it with a new seed”.
+                    Oris uses named model templates (Video Generator, Video Generator with Ref., VACE Edit…) — explicit requests win, and “always use VACE Edit for recreates” makes it this chat’s default. Try: “What templates do you have?”, “Recreate the previous video as neon”, “Use the frame at 2 seconds from the last video and animate it”, “Inspect the latest result”, “Regenerate it with a new seed”.
                   </Text>
                 </Col>
               </Row>

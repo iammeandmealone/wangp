@@ -1,4 +1,4 @@
-"""WanGP Studio backend: upload -> queue -> WanGP pipeline -> result.
+"""Antwan backend (WanGP Studio): upload -> queue -> WanGP pipeline -> result.
 
 Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000   (from backend/)
 """
@@ -17,10 +17,10 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import antwan, config, db
+from . import config, db, oris
 
-oris = antwan  # compat alias (former name; app.oris/app.agent/app.deepy shims too)
-agent = antwan  # compat alias
+antwan = oris  # compat alias (app name; app.antwan/app.agent/app.deepy shims too)
+agent = oris  # compat alias
 from .models_catalog import DEFAULT_MODELS
 from .queue_worker import request_cancel, start_worker, stop_worker
 
@@ -41,7 +41,7 @@ async def lifespan(_app: FastAPI):
         stop_worker()
 
 
-app = FastAPI(title="WanGP Studio", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Antwan", version="1.0.0", lifespan=lifespan)
 
 
 def _check_key(x_api_key: str | None) -> None:
@@ -56,7 +56,7 @@ def health():
         "reference": "built with official Deepy (docs/DEEPY.md) as reference — our own implementation",
         "workflow": oris.WORKFLOW,
         **oris.llm_configured(),
-        "planner": f"llm:{config.ANTWAN_LLM_MODEL}" if config.ANTWAN_LLM_MODEL else "local",
+        "planner": f"llm:{config.ORIS_LLM_MODEL}" if config.ORIS_LLM_MODEL else "local",
         "tools": [t["name"] for t in oris.TOOL_DEFS],
     }
     return {
@@ -65,8 +65,10 @@ def health():
         "wangp_root": str(config.WANGP_ROOT),
         "wangp_found": (config.WANGP_ROOT / "wgp.py").exists(),
         "auth_required": bool(config.API_KEY),
-        "antwan": oris_info,
-        "oris": oris_info,  # backward-compat alias (former name)
+        "app": {"name": "Antwan", "model": "Oris"},
+        "model": oris_info,
+        "oris": oris_info,
+        "antwan": oris_info,  # alias (app name; the agent was briefly called Antwan)
         "agent": oris_info,  # backward-compat alias (pre-Oris clients)
         "deepy": oris_info,  # backward-compat alias (pre-rename clients/tests)
     }
@@ -231,19 +233,20 @@ def serve_file(job_id: str, filename: str):
 
 
 # --------------------------------------------------------------------------
-# Antwan — our own agent (backend/app/antwan.py), built with official Deepy as reference
+# Oris — Antwan's model (backend/app/oris.py), built with official Deepy as reference
 # --------------------------------------------------------------------------
 @app.get("/api/antwan/tools")
 @app.get("/api/oris/tools")
 @app.get("/api/agent/tools")
 @app.get("/api/deepy/tools")  # alias
 def agent_tools():
-    return {"agent": {"name": oris.AGENT_NAME,
-                       "reference": "built with official Deepy (docs/DEEPY.md) as reference — our own implementation",
-                       "workflow": oris.WORKFLOW},
+    identity = {"name": oris.AGENT_NAME, "app": "Antwan",
+                "reference": "built with official Deepy (docs/DEEPY.md) as reference — our own implementation",
+                "workflow": oris.WORKFLOW}
+    return {"model": identity, "agent": identity,
             "tools": oris.TOOL_DEFS, "templates": oris.TEMPLATES,
             "named_templates": oris.NAMED_TEMPLATES,
-            "planner": f"llm:{config.ANTWAN_LLM_MODEL}" if config.ANTWAN_LLM_MODEL else "local"}
+            "planner": f"llm:{config.ORIS_LLM_MODEL}" if config.ORIS_LLM_MODEL else "local"}
 
 
 @app.get("/api/antwan/sessions")
