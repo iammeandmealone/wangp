@@ -98,11 +98,28 @@ export async function apiJson(url, opts = {}) {
   return data;
 }
 
+function jsonBody(method, payload) {
+  return {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  };
+}
+
 export const api = {
   health: () => apiJson("/api/health"),
   models: () => apiJson("/api/models"),
   presets: () => apiJson("/api/presets"),
   templates: () => apiJson("/api/oris/templates"),
+  nodeKinds: () => apiJson("/api/nodes/kinds"),
+  nodeCheck: (blocks) => apiJson("/api/nodes/check", jsonBody("POST", { blocks })),
+  nodeGraphs: () => apiJson("/api/nodes/graphs"),
+  nodeGraph: (id) => apiJson(`/api/nodes/graphs/${encodeURIComponent(id)}`),
+  nodeSave: ({ id, name, blocks }) =>
+    apiJson("/api/nodes/graphs", jsonBody("POST", { id: id || null, name, blocks })),
+  nodeDelete: (id) => apiJson(`/api/nodes/graphs/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  nodeStartRun: (id) => apiJson(`/api/nodes/graphs/${encodeURIComponent(id)}/run`, { method: "POST" }),
+  nodeRun: (id) => apiJson(`/api/nodes/runs/${encodeURIComponent(id)}`),
   credentials: () => apiJson("/api/credentials"),
   saveCredentials: (payload) =>
     apiJson("/api/credentials", {

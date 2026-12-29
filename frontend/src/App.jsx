@@ -1,19 +1,21 @@
 import React, { useEffect, useState } from "react";
 import { App as AntApp, Badge, Modal, Typography } from "antd";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bot, CircleHelp, LayoutGrid, ListVideo, Plus, Settings } from "lucide-react";
+import { Bot, CircleHelp, LayoutGrid, ListVideo, Plus, Settings, Workflow } from "lucide-react";
 import { useAntwanCore } from "./store/useAntwanCore";
 import CreateView from "./components/CreateView";
 import JobsView from "./components/JobsView";
 import GalleryView from "./components/GalleryView";
 import OrisView from "./components/OrisView";
 import SetupView from "./components/SetupView";
+import NodesView from "./components/NodesView";
 
 const NAV_ITEMS = [
   { key: "oris", label: "Oris", icon: <Bot size={16} />, title: "Oris — Studio Agent" },
   { key: "create", label: "Create", icon: <Plus size={16} />, title: "Create video" },
   { key: "jobs", label: "Jobs", icon: <ListVideo size={16} />, title: "Jobs queue" },
   { key: "gallery", label: "Gallery", icon: <LayoutGrid size={16} />, title: "Gallery" },
+  { key: "nodes", label: "Flow", icon: <Workflow size={16} />, title: "Flow" },
   { key: "setup", label: "Setup", icon: <Settings size={16} />, title: "Setup & GPU" },
 ];
 
@@ -26,7 +28,7 @@ export default function App() {
   const core = useAntwanCore(message);
 
   useEffect(() => {
-    const map = { "1": "oris", "2": "create", "3": "jobs", "4": "gallery", "5": "setup" };
+    const map = { "1": "oris", "2": "create", "3": "jobs", "4": "gallery", "5": "nodes", "6": "setup" };
     const onKey = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = e.target?.tagName;
@@ -218,6 +220,7 @@ export default function App() {
           {page === "gallery" && (
             <GalleryView jobs={core.jobs} onGoCreate={() => setPage("create")} />
           )}
+          {page === "nodes" && <NodesView />}
           {page === "setup" && (
             <SetupView
               credStatus={core.credStatus}
@@ -312,7 +315,8 @@ export default function App() {
               ["2", "Create video"],
               ["3", "Jobs"],
               ["4", "Gallery"],
-              ["5", "Setup"],
+              ["5", "Flow (blocks)"],
+              ["6", "Setup"],
               ["?", "Toggle this sheet"],
             ].map(([k, label]) => (
               <tr key={k}>

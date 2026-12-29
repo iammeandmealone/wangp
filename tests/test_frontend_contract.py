@@ -27,3 +27,21 @@ def test_stream_events_match_backend_shape():
 def test_jobs_stream_route_exists_for_frontend():
     assert '@app.get("/api/jobs/stream")' in MAIN
     assert "/api/jobs/stream" in STORE
+
+
+def test_nodes_client_paths_match_routes():
+    api_js = (ROOT / "frontend/src/api.js").read_text()
+    for route in ("/api/nodes/kinds", "/api/nodes/check", "/api/nodes/graphs",
+                  "/api/nodes/runs/", "/run`"):
+        assert route in api_js, route
+    for method in ('@app.get("/api/nodes/kinds")', '@app.post("/api/nodes/check")',
+                   '@app.post("/api/nodes/graphs", status_code=201)',
+                   '@app.post("/api/nodes/graphs/{graph_id}/run", status_code=202)',
+                   '@app.get("/api/nodes/runs/{run_id}")'):
+        assert method in MAIN, method
+
+
+def test_flow_tab_is_wired():
+    app = (ROOT / "frontend/src/App.jsx").read_text()
+    assert 'key: "nodes"' in app and "NodesView" in app
+    assert "Flow" in app

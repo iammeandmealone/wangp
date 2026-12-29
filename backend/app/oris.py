@@ -554,9 +554,11 @@ def _params_int(params, key, default):
             return default
 
 
-def _queue_job(session_id, mode, params, attachments) -> dict:
+def _queue_job(session_id, mode, params, attachments, instance_id: str | None = None) -> dict:
     model_type = str(params.get("model_type") or TEMPLATES.get(mode, {}).get("model_type", ""))
+    scope = {"instance_id": instance_id} if instance_id else {}
     job = db.create_job(
+        **scope,
         mode=mode, prompt=str(params.get("prompt") or ""), negative_prompt=str(params.get("negative_prompt") or ""),
         model_type=model_type,
         resolution=str(params.get("resolution") or "832x480"),
