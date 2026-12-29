@@ -235,7 +235,8 @@ def _public_job(job: dict) -> dict:
     """Strip absolute server paths; expose basenames only."""
     out = {k: v for k, v in job.items() if k not in {"inputs", "outputs"}}
     out["input_names"] = [Path(p).name for p in job.get("inputs", [])]
-    out["output_names"] = [Path(p).name for p in job.get("outputs", [])]
+    # Only files that still exist: a deleted output must not show as a broken card.
+    out["output_names"] = [Path(p).name for p in job.get("outputs", []) if Path(p).is_file()]
     return out
 
 

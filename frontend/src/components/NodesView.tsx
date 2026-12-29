@@ -513,7 +513,7 @@ export default function NodesView({ onOpenJobs }: NodesViewProps) {
           <ol className="nodes-run-steps">
             {(run.steps || []).map((s, i) => (
               <li key={i}>
-                {stepLabel(s)} — {s.status === "queued" ? "queued on the GPU" : s.status}
+                {stepLabel(s)} — {s.status === "queued" ? "waiting in queue" : s.status}
                 {s.job_id && <span className="nodes-muted"> · job {String(s.job_id).slice(0, 8)}</span>}
               </li>
             ))}
