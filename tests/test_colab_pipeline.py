@@ -198,7 +198,7 @@ def test_colab_notebook_is_the_easy_path():
     assert "ANTWAN_SITE_URL" in cells[-1]
     assert "secrets.token_urlsafe" in whole          # token auto-generated if unset
     assert "pkill -f wangp_colab_bridge.py" in whole  # re-running a cell replaces the bridge
-    assert "pkill -f 'cloudflared tunnel'" in whole   # ...and the tunnel
+    assert "pkill -f '[c]loudflared tunnel'" in whole  # ...and the tunnel (bracketed: never kills its own shell)
     assert "public (tunnel) health" in whole         # end-to-end check through the tunnel
     assert '"gpu": gpu' in cells[3]                   # embedded bridge matches the repo bridge
     assert '"=" * 48' in whole                       # short copy-friendly READY box
