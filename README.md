@@ -20,7 +20,8 @@ repo: **github.com/deepbeepmeep/WanGP**. Key facts confirmed there and in the
 official docs (`docs/MODELS.md`, `docs/SETTINGS.md`, `docs/CLI.md`, `docs/API.md`),
 and reflected in this site:
 
-- **Install:** clone the repo → `./scripts/install.sh` (Windows: `scripts\install.bat`),
+- **Install:** clone this repo → `./run.sh` (sets up everything and starts the app; see Quick start).
+  To install upstream WanGP on its own, use its `scripts/install.sh` (Windows: `scripts\install.bat`),
   or Pinokio community scripts, or the experimental **WanGP Manager** (Windows x64).
   Models/checkpoints download **just-in-time** when a workflow first needs them;
   `--offline` blocks downloads. Small models start around **6 GB VRAM** per the
