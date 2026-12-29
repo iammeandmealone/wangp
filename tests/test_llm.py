@@ -149,8 +149,8 @@ def test_no_model_configured_means_local_planner_and_no_network():
 
 
 def test_model_chain_dedupes_and_orders():
-    _set_chain("gpt-4o", "gpt-4o-mini")
-    assert llm.model_chain() == ["gpt-4o", "gpt-4o-mini"]
+    _set_chain("gpt-4o", "cheap-model")
+    assert llm.model_chain() == ["gpt-4o", "cheap-model"]
     _set_chain("gpt-4o", "gpt-4o")
     assert llm.model_chain() == ["gpt-4o"]
     conf = llm.configured()
@@ -179,3 +179,75 @@ def test_ollama_style_no_key_local_model_chain():
     assert planner == "llm:llama3.1"
     assert plan["steps"][0]["tool"] == "generate_video"
     assert _Stub.counts == {"llama3.1": 1}
+
+
+# --- Ollama / self-hosted endpoint behaviour -------------------------------- #
+
+def test_failure_detail_is_kept_for_setup_and_has_no_secret():
+    _set_chain("missing-model", "")
+    _Stub.behaviors = {"missing-model": [(404, '{"error":"model \\"missing-model\\" not found"}')]}
+    _plan, planner = oris.make_plan("make a video of a cat", [])
+    assert planner == "local"
+    err = llm.last_error()
+    assert "missing-model" in err and "404" in err and "not found" in err
+    assert "sk-test" not in err
+    assert llm.configured()["last_error"] == err
+
+
+def test_self_hosted_endpoint_skips_the_openai_default_fallback():
+    config.ORIS_LLM_FALLBACK_MODEL = config.ORIS_LLM_FALLBACK_MODEL_DEFAULT  # gpt-4o-mini
+    config.ORIS_LLM_MODEL = "llama3.1"
+    assert llm.model_chain() == ["llama3.1"]  # stub base URL is not OpenAI
+
+
+def test_openai_endpoint_keeps_the_default_fallback():
+    config.ORIS_LLM_BASE_URL = "https://api.openai.com/v1"
+    config.ORIS_LLM_FALLBACK_MODEL = config.ORIS_LLM_FALLBACK_MODEL_DEFAULT
+    config.ORIS_LLM_MODEL = "gpt-4o"
+    assert llm.model_chain() == ["gpt-4o", "gpt-4o-mini"]
+
+
+def test_timeout_is_automatic_unless_set():
+    config.ORIS_LLM_TIMEOUT_SECONDS = 0
+    assert llm._timeout() == llm.SELF_HOSTED_TIMEOUT_SECONDS
+    config.ORIS_LLM_BASE_URL = "https://api.openai.com/v1"
+    assert llm._timeout() == 20
+    config.ORIS_LLM_TIMEOUT_SECONDS = 45  # explicit wins everywhere
+    assert llm._timeout() == 45
+
+
+def test_ping_reports_a_working_ollama_style_model():
+    config.ORIS_LLM_API_KEY = ""
+    config.ANTWAN_LLM_API_KEY = ""
+    _set_chain("llama3.1", "")
+    _Stub.behaviors = {"llama3.1": [_ok("OK")]}
+    result = llm.ping()
+    assert result["ok"] is True and result["model"] == "llama3.1" and result["error"] == ""
+    assert _Stub.counts == {"llama3.1": 1}  # one request, no retries
+
+
+def test_ping_reports_the_error_without_the_key():
+    _set_chain("missing-model", "")
+    _Stub.behaviors = {"missing-model": [(404, '{"error":"model not found"}')]}
+    result = llm.ping()
+    assert result["ok"] is False and "404" in result["error"] and "not found" in result["error"]
+    assert "sk-test" not in json.dumps(result)
+    assert _Stub.counts == {"missing-model": 1}
+
+
+def test_ping_without_a_model_explains_what_to_enter():
+    _set_chain("", "")
+    result = llm.ping()
+    assert result["ok"] is False and "Enter a model" in result["error"]
+    assert _Stub.counts == {}
+
+
+def test_test_llm_endpoint_needs_no_key_and_answers():
+    from fastapi.testclient import TestClient
+    from app.main import app as api
+    _set_chain("llama3.1", "")
+    _Stub.behaviors = {"llama3.1": [_ok("OK")]}
+    with TestClient(api) as client:
+        r = client.post("/api/credentials/test-llm")
+    assert r.status_code == 200
+    assert r.json()["ok"] is True and r.json()["model"] == "llama3.1"

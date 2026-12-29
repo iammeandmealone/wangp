@@ -19,10 +19,10 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 
 from fastapi import Body, FastAPI, File, Form, Header, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, credentials, db, oris, presets
+from . import config, credentials, db, llm, oris, presets
 
 # Website-entered credentials (data/credentials.json) override env defaults.
 credentials.apply_saved_credentials()
@@ -239,6 +239,14 @@ def credentials_test_colab(x_api_key: str | None = Header(default=None)):
     """Probe the saved Colab bridge health endpoint (no secrets returned)."""
     _check_key(x_api_key)
     return credentials.test_colab_bridge()
+
+
+@app.post("/api/credentials/test-llm")
+def credentials_test_llm(x_api_key: str | None = Header(default=None)):
+    """Send one tiny request to the configured LLM (OpenAI or Ollama) and report
+    whether it answered. Never returns the API key."""
+    _check_key(x_api_key)
+    return llm.ping()
 
 
 def _public_job(job: dict) -> dict:

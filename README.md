@@ -250,12 +250,22 @@ persisted either way.
 
 ```bash
 export ORIS_LLM_API_KEY=sk-...   # or OPENAI_API_KEY — that's all it takes: chain defaults to gpt-4o -> gpt-4o-mini -> local
-# overrides only for self-hosted OpenAI-compatible endpoints (Ollama/LM Studio):
-# export ORIS_LLM_MODEL=llama3.1
-# export ORIS_LLM_FALLBACK_MODEL=llama3.1:8b
+# self-hosted OpenAI-compatible endpoint (Ollama/LM Studio), no key needed:
 # export ORIS_LLM_BASE_URL=http://localhost:11434/v1
-# export ORIS_LLM_TIMEOUT_SECONDS=20  ORIS_LLM_MAX_RETRIES=2
+# export ORIS_LLM_MODEL=llama3.1
+# export ORIS_LLM_TIMEOUT_SECONDS=120   # optional; default is auto: 20s for OpenAI, 120s for self-hosted
+# export ORIS_LLM_MAX_RETRIES=2
 ```
+
+**Ollama (local model, no key):** run `ollama pull llama3.1`, then in Setup (or the
+env above) set the base URL to `http://localhost:11434/v1` and the model to
+`llama3.1`. The gpt-4o-mini fallback is not used on a self-hosted endpoint, since
+OpenAI's model names would just 404 there. Setup's **Test LLM** check (`POST
+/api/credentials/test-llm`) sends one short request and reports whether the model
+answered, or the exact reason it didn't (for example "model not found, try pulling
+it first"). `/api/health` shows the same reason as `oris.last_error` after a failure.
+This only works when the app can reach the Ollama server: same machine, or the
+Colab notebook, which starts Ollama itself.
 
 No key (and no explicit `ORIS_LLM_MODEL`) → the built-in local rule planner runs, no API call at all (understands *make/animate/
 recreate/plan/check…*, “5 seconds”, “vertical”, shot counts). Any LLM/network/
