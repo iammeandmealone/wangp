@@ -7,9 +7,11 @@ import {
   CopyOutlined, DeleteOutlined, DownloadOutlined, ReloadOutlined, StopOutlined,
 } from "@ant-design/icons";
 
+import type { Job } from "../types";
+
 const { Text, Paragraph } = Typography;
 
-const STATUS_COLOR = {
+const STATUS_COLOR: Record<string, string> = {
   queued: "default",
   running: "processing",
   completed: "success",
@@ -17,11 +19,23 @@ const STATUS_COLOR = {
   cancelled: "warning",
 };
 
-const MODE_LABEL = {
+const MODE_LABEL: Record<string, string> = {
   text_to_video: "Text → Video",
   image_to_video: "Image → Video",
   video_recreate: "Recreate",
 };
+
+interface JobsViewProps {
+  jobs?: Job[];
+  onRefresh?: () => void;
+  onCancel?: (id: string) => void;
+  onRetry?: (id: string) => void;
+  onDelete?: (id: string) => void;
+  onReuse?: (job: Job) => void;
+  onGoCreate?: () => void;
+}
+
+const VIDEO_EXT = /\.(mp4|webm|mov)$/i;
 
 export default function JobsView({
   jobs = [],
@@ -31,7 +45,7 @@ export default function JobsView({
   onDelete,
   onReuse,
   onGoCreate,
-}) {
+}: JobsViewProps) {
   const [statusFilter, setStatusFilter] = useState("all");
   const [modeFilter, setModeFilter] = useState("all");
   const [sortBy, setSortBy] = useState("newest");
@@ -58,7 +72,7 @@ export default function JobsView({
         <Space wrap>
           <Select
             value={statusFilter}
-            onChange={setStatusFilter}
+            onChange={(v: string) => setStatusFilter(v)}
             style={{ width: 150 }}
             options={[
               { value: "all", label: `All (${jobs.length})` },
@@ -71,7 +85,7 @@ export default function JobsView({
           />
           <Select
             value={modeFilter}
-            onChange={setModeFilter}
+            onChange={(v: string) => setModeFilter(v)}
             style={{ width: 150 }}
             options={[
               { value: "all", label: "All modes" },
@@ -82,7 +96,7 @@ export default function JobsView({
           />
           <Select
             value={sortBy}
-            onChange={setSortBy}
+            onChange={(v: string) => setSortBy(v)}
             style={{ width: 120 }}
             options={[
               { value: "newest", label: "Newest" },
@@ -98,7 +112,7 @@ export default function JobsView({
             style={{ width: 220 }}
           />
         </Space>
-        <Button icon={<ReloadOutlined />} onClick={onRefresh}>Refresh</Button>
+        <Button icon={<ReloadOutlined />} onClick={() => onRefresh?.()}>Refresh</Button>
       </div>
 
       {filtered.length === 0 ? (
@@ -107,14 +121,17 @@ export default function JobsView({
           style={{ padding: "48px 0" }}
         >
           {jobs.length === 0 && (
-            <Button type="primary" onClick={onGoCreate}>Create your first video</Button>
+            <Button type="primary" onClick={() => onGoCreate?.()}>Create your first video</Button>
           )}
         </Empty>
       ) : (
         <Row gutter={[16, 16]}>
           {filtered.map((job) => {
-            const outputs = job.outputs || [];
-            const firstVideo = outputs.find((o) => String(o.url || o.filename || "").match(/\.(mp4|webm|mov)$/i));
+            // The jobs list exposes output basenames (output_names); files are served per job.
+            const firstName = (job.output_names || []).find((n) => VIDEO_EXT.test(n));
+            const firstVideo = firstName
+              ? { url: `/api/jobs/${job.id}/files/${encodeURIComponent(firstName)}` }
+              : null;
             return (
               <Col xs={24} md={12} key={job.id}>
                 <Card className="wv-job-card" size="small">
@@ -156,7 +173,7 @@ export default function JobsView({
 
                   {firstVideo && (
                     <video
-                      src={firstVideo.url || `/api/jobs/${job.id}/files/${firstVideo.filename}`}
+                      src={firstVideo.url}
                       controls
                       preload="metadata"
                       className="wv-video-preview"
@@ -190,7 +207,7 @@ export default function JobsView({
                       <Button
                         size="small"
                         icon={<DownloadOutlined />}
-                        href={firstVideo.url || `/api/jobs/${job.id}/files/${firstVideo.filename}`}
+                        href={firstVideo.url}
                         download
                       >
                         MP4

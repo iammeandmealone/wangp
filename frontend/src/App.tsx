@@ -3,12 +3,18 @@ import { App as AntApp, Badge, Modal, Typography } from "antd";
 import { AnimatePresence, motion } from "framer-motion";
 import { Bot, CircleHelp, LayoutGrid, ListVideo, Plus, Settings, Workflow } from "lucide-react";
 import { useAntwanCore } from "./store/useAntwanCore";
+import type { Job } from "./types";
 import CreateView from "./components/CreateView";
 import JobsView from "./components/JobsView";
 import GalleryView from "./components/GalleryView";
 import OrisView from "./components/OrisView";
 import SetupView from "./components/SetupView";
 import NodesView from "./components/NodesView";
+
+/** A job (or a prompt from Oris) loaded into Create; _nonce re-fires the prefill. */
+type ReuseJob = Partial<Job> & { _nonce?: number };
+
+const PAGE_KEYS: Record<string, string> = { "1": "oris", "2": "create", "3": "jobs", "4": "gallery", "5": "nodes", "6": "setup" };
 
 const NAV_ITEMS = [
   { key: "oris", label: "Oris", icon: <Bot size={16} />, title: "Oris — Studio Agent" },
@@ -23,16 +29,17 @@ export default function App() {
   const { message } = AntApp.useApp();
   const [page, setPage] = useState("oris");
   const [copilotOpen, setCopilotOpen] = useState(false);
-  const [reuseJob, setReuseJob] = useState(null);
+  const [reuseJob, setReuseJob] = useState<ReuseJob | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const core = useAntwanCore(message);
 
   useEffect(() => {
-    const map = { "1": "oris", "2": "create", "3": "jobs", "4": "gallery", "5": "nodes", "6": "setup" };
-    const onKey = (e) => {
+    const map = PAGE_KEYS;
+    const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const tag = e.target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
       if (e.key === "?") {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
@@ -47,7 +54,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const handleCreateSubmit = async (formData) => {
+  const handleCreateSubmit = async (formData: FormData) => {
     const ok = await core.submitJob(formData);
     if (ok) setPage("jobs");
   };
@@ -139,7 +146,7 @@ export default function App() {
           <h1 className="studio-topbar-title">{activeNav.title}</h1>
           <div className="studio-topbar-meta">
             <span className="studio-meta-pill">
-              {core.health?.mode || "colab"} · {core.health?.wangp_found ? "wangp ready" : "checking"}
+              {String(core.health?.mode || "colab")} · {core.health?.wangp_found ? "wangp ready" : "checking"}
             </span>
             {page !== "create" && (
               <button

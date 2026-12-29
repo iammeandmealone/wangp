@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "backend/app/main.py").read_text()
-STORE = (ROOT / "frontend/src/store/useAntwanCore.js").read_text()
+STORE = (ROOT / "frontend/src/store/useAntwanCore.ts").read_text()
 
 
 def test_chat_stream_route_exists_for_frontend():
@@ -30,7 +30,7 @@ def test_jobs_stream_route_exists_for_frontend():
 
 
 def test_nodes_client_paths_match_routes():
-    api_js = (ROOT / "frontend/src/api.js").read_text()
+    api_js = (ROOT / "frontend/src/api.ts").read_text()
     for route in ("/api/nodes/kinds", "/api/nodes/check", "/api/nodes/graphs",
                   "/api/nodes/runs/", "/run`"):
         assert route in api_js, route
@@ -42,16 +42,16 @@ def test_nodes_client_paths_match_routes():
 
 
 def test_flow_tab_is_wired():
-    app = (ROOT / "frontend/src/App.jsx").read_text()
+    app = (ROOT / "frontend/src/App.tsx").read_text()
     assert 'key: "nodes"' in app and "NodesView" in app
     assert "Flow" in app
 
 
 def test_flow_editor_is_magnetic_and_id_based():
-    view = (ROOT / "frontend/src/components/NodesView.jsx").read_text()
+    view = (ROOT / "frontend/src/components/NodesView.tsx").read_text()
     # drag-to-reorder through framer-motion, driven by a grip handle
     assert "Reorder.Group" in view and "Reorder.Item" in view
-    assert "useDragControls" in view and "controls.start(e)" in view
+    assert "useDragControls" in view and "controls.start(e.nativeEvent)" in view
     # blocks carry stable ids, so animations and edits follow the block
     assert "newId()" in view and "block.id" in view
     # fixed ends are never part of the reorderable middle
@@ -61,7 +61,7 @@ def test_flow_editor_is_magnetic_and_id_based():
 
 
 def test_long_press_drag_is_wired_with_guards():
-    view = (ROOT / "frontend/src/components/NodesView.jsx").read_text()
+    view = (ROOT / "frontend/src/components/NodesView.tsx").read_text()
     assert "HOLD_MS" in view and "HOLD_SLOP_PX" in view
     # a press on a field or button never starts a drag
     assert "NOT_DRAGGABLE" in view and "closest(NOT_DRAGGABLE)" in view
@@ -70,8 +70,17 @@ def test_long_press_drag_is_wired_with_guards():
 
 
 def test_flow_shows_its_output_inline():
-    view = (ROOT / "frontend/src/components/NodesView.jsx").read_text()
+    view = (ROOT / "frontend/src/components/NodesView.tsx").read_text()
     assert "api.nodeOutputUrl(run.id)" in view and "nodes-preview" in view
-    api_js = (ROOT / "frontend/src/api.js").read_text()
+    api_js = (ROOT / "frontend/src/api.ts").read_text()
     assert "/api/nodes/runs/${encodeURIComponent(id)}/output" in api_js
     assert '@app.get("/api/nodes/runs/{run_id}/output")' in MAIN
+
+
+def test_views_use_output_names_not_stripped_outputs():
+    # The jobs list strips `outputs` (see _public_job) and exposes `output_names`.
+    # Reading `outputs` in the UI silently hid every video, so guard it here.
+    for rel in ("GalleryView.tsx", "JobsView.tsx", "OrisView.tsx"):
+        src = (ROOT / "frontend/src/components" / rel).read_text()
+        assert ".outputs" not in src, rel
+        assert "output_names" in src, rel

@@ -1,41 +1,67 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { MessageInstance } from "antd/es/message/interface";
 import {
   api, authHeaders, ensureNotifyPermission, getApiKey, getInstanceId,
   normalizeJobs, pushBrowserNotification,
   setApiKey as persistApiKey, setInstanceId as persistInstanceId,
 } from "../api";
+import type { Credentials, Health, Job, ModelInfo, OrisMessage, OrisSession, OrisTemplate, Preset } from "../types";
+
+export interface BridgeResult {
+  ok: boolean;
+  detail?: string;
+  [key: string]: unknown;
+}
+
+export interface WangpResult {
+  ok?: boolean;
+  errors?: string[];
+  [key: string]: unknown;
+}
+
+type ListLike<T> = T[] | { [k: string]: unknown } | undefined | null;
+
+/** Accept either a bare array or an object wrapping it under `key`. */
+function listOf<T>(data: ListLike<T>, key: string): T[] {
+  if (Array.isArray(data)) return data as T[];
+  const wrapped = data && typeof data === "object" ? (data as Record<string, unknown>)[key] : undefined;
+  return Array.isArray(wrapped) ? (wrapped as T[]) : [];
+}
+
+const errMsg = (err: unknown, fallback = ""): string =>
+  err instanceof Error ? err.message : fallback;
 
 /**
  * Centralized app core for Antwan Studio.
  * Owns backend state, polling, job actions, credentials, and Oris streaming chat.
  */
-export function useAntwanCore(message) {
-  const [health, setHealth] = useState(null);
-  const [credStatus, setCredStatus] = useState(null);
-  const [instanceId, setInstanceIdState] = useState(() => getInstanceId());
-  const [apiKey, setApiKeyState] = useState(() => getApiKey());
-  const [models, setModels] = useState([]);
-  const [presets, setPresets] = useState([]);
-  const [templates, setTemplates] = useState([]);
-  const [jobs, setJobs] = useState([]);
+export function useAntwanCore(message: MessageInstance) {
+  const [health, setHealth] = useState<Health | null>(null);
+  const [credStatus, setCredStatus] = useState<Credentials | null>(null);
+  const [instanceId, setInstanceIdState] = useState<string>(() => getInstanceId());
+  const [apiKey, setApiKeyState] = useState<string>(() => getApiKey());
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const [templates, setTemplates] = useState<OrisTemplate[]>([]);
+  const [jobs, setJobs] = useState<Job[]>([]);
   const [liveJobs, setLiveJobs] = useState(false);
-  const knownStatusRef = useRef({});
+  const knownStatusRef = useRef<Record<string, string>>({});
 
   const [submitting, setSubmitting] = useState(false);
   const [validating, setValidating] = useState(false);
   const [formError, setFormError] = useState("");
-  const [wangpResult, setWangpResult] = useState(null);
+  const [wangpResult, setWangpResult] = useState<WangpResult | null>(null);
 
   const [credSaving, setCredSaving] = useState(false);
   const [bridgeTesting, setBridgeTesting] = useState(false);
-  const [bridgeResult, setBridgeResult] = useState(null);
+  const [bridgeResult, setBridgeResult] = useState<BridgeResult | null>(null);
 
-  const [sessions, setSessions] = useState([]);
-  const [sessionId, setSessionId] = useState(null);
-  const [messages, setMessages] = useState([]);
+  const [sessions, setSessions] = useState<OrisSession[]>([]);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<OrisMessage[]>([]);
   const [agentSending, setAgentSending] = useState(false);
   const [agentError, setAgentError] = useState("");
-  const streamAbortRef = useRef(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   const loadHealth = useCallback(async () => {
     try { setHealth(await api.health()); } catch { /* ignore */ }
@@ -48,35 +74,35 @@ export function useAntwanCore(message) {
   const loadJobs = useCallback(async () => {
     try {
       const data = await api.jobs(200);
-      setJobs(Array.isArray(data) ? data : data?.jobs || []);
+      setJobs(Array.isArray(data) ? data : []);
     } catch { /* ignore */ }
   }, []);
 
   const loadModels = useCallback(async () => {
     try {
       const data = await api.models();
-      setModels(Array.isArray(data) ? data : data?.models || []);
+      setModels(listOf<ModelInfo>(data as ListLike<ModelInfo>, "models"));
     } catch { /* ignore */ }
   }, []);
 
   const loadPresets = useCallback(async () => {
     try {
       const data = await api.presets();
-      setPresets(Array.isArray(data) ? data : data?.presets || []);
+      setPresets(listOf<Preset>(data as ListLike<Preset>, "presets"));
     } catch { /* ignore */ }
   }, []);
 
   const loadTemplates = useCallback(async () => {
     try {
       const data = await api.templates();
-      setTemplates(Array.isArray(data) ? data : data?.templates || []);
+      setTemplates(listOf<OrisTemplate>(data as ListLike<OrisTemplate>, "templates"));
     } catch { /* ignore */ }
   }, []);
 
   const loadSessions = useCallback(async () => {
     try {
       const data = await api.sessions();
-      const list = Array.isArray(data) ? data : data?.sessions || [];
+      const list: OrisSession[] = Array.isArray(data) ? data : [];
       setSessions(list);
       if (!sessionId && list.length > 0) setSessionId(list[0].id);
     } catch { /* ignore */ }
@@ -127,7 +153,7 @@ export function useAntwanCore(message) {
             const line = part.split("\n").find((l) => l.startsWith("data:"));
             if (!line) continue;
             try {
-              const list = JSON.parse(line.slice(5).trim());
+              const list: unknown = JSON.parse(line.slice(5).trim());
               if (Array.isArray(list)) setJobs(normalizeJobs(list));
             } catch { /* ignore a malformed chunk */ }
           }
@@ -166,7 +192,7 @@ export function useAntwanCore(message) {
       .catch(() => setMessages([]));
   }, [sessionId]);
 
-  const submitJob = useCallback(async (formData) => {
+  const submitJob = useCallback(async (formData: FormData): Promise<boolean> => {
     setFormError("");
     setSubmitting(true);
     try {
@@ -176,42 +202,42 @@ export function useAntwanCore(message) {
       await loadJobs();
       return true;
     } catch (err) {
-      setFormError(err.message || "Failed to create job");
+      setFormError(errMsg(err, "Failed to create job"));
       return false;
     } finally {
       setSubmitting(false);
     }
   }, [loadJobs, message]);
 
-  const validateJob = useCallback(async (formData) => {
+  const validateJob = useCallback(async (formData: FormData) => {
     setFormError("");
     setWangpResult(null);
     setValidating(true);
     try {
-      setWangpResult(await api.validateWangp(formData));
+      setWangpResult(await api.validateWangp(formData) as WangpResult);
     } catch (err) {
-      setFormError(err.message || "Validation failed");
+      setFormError(errMsg(err, "Validation failed"));
     } finally {
       setValidating(false);
     }
   }, []);
 
-  const cancelJob = useCallback(async (id) => {
+  const cancelJob = useCallback(async (id: string) => {
     try { await api.cancelJob(id); message.info("Cancelled"); loadJobs(); }
-    catch (err) { message.error(err.message); }
+    catch (err) { message.error(errMsg(err)); }
   }, [loadJobs, message]);
 
-  const retryJob = useCallback(async (id) => {
+  const retryJob = useCallback(async (id: string) => {
     try { await api.retryJob(id); message.success("Queued retry"); loadJobs(); }
-    catch (err) { message.error(err.message); }
+    catch (err) { message.error(errMsg(err)); }
   }, [loadJobs, message]);
 
-  const deleteJob = useCallback(async (id) => {
+  const deleteJob = useCallback(async (id: string) => {
     try { await api.deleteJob(id); message.success("Deleted"); loadJobs(); }
-    catch (err) { message.error(err.message); }
+    catch (err) { message.error(errMsg(err)); }
   }, [loadJobs, message]);
 
-  const saveCredentials = useCallback(async (payload) => {
+  const saveCredentials = useCallback(async (payload: Record<string, unknown>) => {
     setCredSaving(true);
     try {
       await api.saveCredentials(payload);
@@ -219,7 +245,7 @@ export function useAntwanCore(message) {
       loadHealth();
       loadCredentials();
     } catch (err) {
-      message.error(err.message || "Failed to save");
+      message.error(errMsg(err, "Failed to save"));
     } finally {
       setCredSaving(false);
     }
@@ -229,9 +255,9 @@ export function useAntwanCore(message) {
     setBridgeTesting(true);
     setBridgeResult(null);
     try {
-      setBridgeResult(await api.testColabBridge());
+      setBridgeResult(await api.testColabBridge() as BridgeResult);
     } catch (err) {
-      setBridgeResult({ ok: false, detail: err.message });
+      setBridgeResult({ ok: false, detail: errMsg(err) });
     } finally {
       setBridgeTesting(false);
     }
@@ -243,7 +269,7 @@ export function useAntwanCore(message) {
       await loadSessions();
       if (s?.id) setSessionId(s.id);
     } catch (err) {
-      setAgentError(err.message);
+      setAgentError(errMsg(err));
     }
   }, [loadSessions]);
 
@@ -255,11 +281,11 @@ export function useAntwanCore(message) {
       setMessages([]);
       loadSessions();
     } catch (err) {
-      setAgentError(err.message);
+      setAgentError(errMsg(err));
     }
   }, [loadSessions, sessionId]);
 
-  const sendToOris = useCallback(async (text, profile, files = []) => {
+  const sendToOris = useCallback(async (text: string, profile: string, files: File[] = []) => {
     setAgentError("");
     let sid = sessionId;
     if (!sid) {
@@ -269,18 +295,21 @@ export function useAntwanCore(message) {
         setSessionId(sid);
         loadSessions();
       } catch (err) {
-        setAgentError(err.message);
+        setAgentError(errMsg(err));
         return;
       }
     }
 
-    const userMsg = { id: `u-${Date.now()}`, role: "user", content: text };
+    const userMsg: OrisMessage = { id: `u-${Date.now()}`, role: "user", content: text };
     const assistantId = `a-${Date.now()}`;
     setMessages((prev) => [...prev, userMsg, { id: assistantId, role: "assistant", content: "" }]);
     setAgentSending(true);
 
     const ctrl = new AbortController();
     streamAbortRef.current = ctrl;
+
+    const setAssistant = (content: string) =>
+      setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, content } : m)));
 
     try {
       const fd = new FormData();
@@ -297,6 +326,7 @@ export function useAntwanCore(message) {
         signal: ctrl.signal,
       });
       if (!res.ok) throw new Error(await res.text());
+      if (!res.body) throw new Error("Empty response from the chat stream");
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -312,20 +342,16 @@ export function useAntwanCore(message) {
           const raw = line.slice(5).trim();
           if (!raw) continue;
           try {
-            const evt = JSON.parse(raw);
+            const evt = JSON.parse(raw) as {
+              type?: string; text?: string; message?: string; step?: { tool?: string };
+            };
             if (evt.type === "thought" && evt.text) {
-              setMessages((prev) =>
-                prev.map((m) => (m.id === assistantId ? { ...m, content: `Thinking: ${evt.text}` } : m))
-              );
+              setAssistant(`Thinking: ${evt.text}`);
             } else if (evt.type === "tool" && evt.step?.tool) {
               const label = String(evt.step.tool).replace(/_/g, " ");
-              setMessages((prev) =>
-                prev.map((m) => (m.id === assistantId ? { ...m, content: `Running ${label}…` } : m))
-              );
+              setAssistant(`Running ${label}…`);
             } else if (evt.type === "final" && evt.text) {
-              setMessages((prev) =>
-                prev.map((m) => (m.id === assistantId ? { ...m, content: evt.text } : m))
-              );
+              setAssistant(evt.text);
             } else if (evt.type === "error" && evt.message) {
               setAgentError(evt.message);
             }
@@ -334,7 +360,7 @@ export function useAntwanCore(message) {
       }
       loadJobs();
     } catch (err) {
-      if (err.name !== "AbortError") setAgentError(err.message || "Chat error");
+      if (!(err instanceof Error && err.name === "AbortError")) setAgentError(errMsg(err, "Chat error"));
     } finally {
       setAgentSending(false);
       streamAbortRef.current = null;
@@ -345,7 +371,7 @@ export function useAntwanCore(message) {
     streamAbortRef.current?.abort();
   }, []);
 
-  const updateApiKey = useCallback((nextKey) => {
+  const updateApiKey = useCallback((nextKey: string | null | undefined) => {
     const clean = (nextKey || "").trim();
     persistApiKey(clean);
     setApiKeyState(clean);
@@ -355,7 +381,7 @@ export function useAntwanCore(message) {
     loadJobs();
   }, [loadCredentials, loadHealth, loadJobs, message]);
 
-  const switchInstance = useCallback((nextId) => {
+  const switchInstance = useCallback((nextId: string) => {
     const clean = persistInstanceId(nextId);
     setInstanceIdState(clean);
     setApiKeyState(getApiKey());
@@ -388,3 +414,5 @@ export function useAntwanCore(message) {
     ...derived,
   };
 }
+
+export type AntwanCore = ReturnType<typeof useAntwanCore>;

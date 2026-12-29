@@ -2,25 +2,39 @@ import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { Button, Card, Col, Empty, Input, Modal, Row, Select, Space, Typography, message } from "antd";
 import { CopyOutlined, DownloadOutlined, ExpandOutlined, SearchOutlined } from "@ant-design/icons";
+import type { Job } from "../types";
+
+interface GalleryItem {
+  key: string;
+  url: string;
+  prompt: string;
+  jobId: string;
+}
+
+interface GalleryViewProps {
+  jobs?: Job[];
+  onGoCreate?: () => void;
+}
 
 const { Paragraph } = Typography;
 
-export default function GalleryView({ jobs = [], onGoCreate }) {
+export default function GalleryView({ jobs = [], onGoCreate }: GalleryViewProps) {
   const [modeFilter, setModeFilter] = useState("all");
   const [search, setSearch] = useState("");
-  const [previewItem, setPreviewItem] = useState(null);
+  const [previewItem, setPreviewItem] = useState<GalleryItem | null>(null);
 
   const items = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const out = [];
+    const out: GalleryItem[] = [];
     for (const j of jobs) {
       if (j.status !== "completed") continue;
       if (modeFilter !== "all" && j.mode !== modeFilter) continue;
       if (q && !(j.prompt || "").toLowerCase().includes(q)) continue;
-      for (const f of j.outputs || []) {
-        const url = f.url || `/api/jobs/${j.id}/files/${f.filename}`;
+      // The jobs list exposes output basenames (output_names); files are served per job.
+      for (const name of j.output_names || []) {
+        const url = `/api/jobs/${j.id}/files/${encodeURIComponent(name)}`;
         if (!String(url).match(/\.(mp4|webm|mov)$/i)) continue;
-        out.push({ key: `${j.id}-${f.filename || url}`, url, prompt: j.prompt || "", jobId: j.id });
+        out.push({ key: `${j.id}-${name}`, url, prompt: j.prompt || "", jobId: j.id });
       }
     }
     return out;
@@ -40,7 +54,7 @@ export default function GalleryView({ jobs = [], onGoCreate }) {
         <Space wrap>
           <Select
             value={modeFilter}
-            onChange={setModeFilter}
+            onChange={(v: string) => setModeFilter(v)}
             style={{ width: 150 }}
             options={[
               { value: "all", label: "All modes" },

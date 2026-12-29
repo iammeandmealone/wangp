@@ -3,6 +3,12 @@ import { App as AntApp, Button, Drawer, Empty, Input, InputNumber, Select, Space
 import { motion, Reorder, useDragControls } from "framer-motion";
 import { ArrowDown, ArrowUp, GripVertical, Play, Plus, Save, Trash2 } from "lucide-react";
 import { api } from "../api";
+import type { NodeBlock, NodeBlockSpec, NodeCheck, NodeGraph, NodeKinds, NodeParamSpec, NodeRun } from "../types";
+
+type Block = NodeBlock & { id: string };
+type Stack = { head: Block | null; middle: Block[]; tail: Block | null };
+
+const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /**
  * Antwan Nodes — a Scratch-style block editor for video pipelines.
@@ -13,17 +19,17 @@ import { api } from "../api";
  * change is validated live; Run needs a valid stack (backend/app/nodes.py).
  */
 
-const CATEGORY_LABEL = { events: "Events", input: "Input", make: "Make", edit: "Edit" };
+const CATEGORY_LABEL: Record<string, string> = { events: "Events", input: "Input", make: "Make", edit: "Edit" };
 const MAX_BLOCKS = 20;
 
 let uidCounter = 0;
-function newId() {
+function newId(): string {
   uidCounter += 1;
   return `b${Date.now().toString(36)}${uidCounter.toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 }
 
-function defaultParams(spec) {
-  const out = {};
+function defaultParams(spec: NodeBlockSpec): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
   for (const p of spec.params) {
     if (p.default !== undefined) out[p.name] = p.default;
     else out[p.name] = p.type === "text" ? "" : undefined;
@@ -31,12 +37,12 @@ function defaultParams(spec) {
   return out;
 }
 
-function makeBlock(kind, spec, params) {
+function makeBlock(kind: string, spec: NodeBlockSpec, params?: Record<string, unknown>): Block {
   return { id: newId(), kind, params: params || defaultParams(spec) };
 }
 
-function starterStack(kinds) {
-  const get = (k) => kinds[k] || { params: [] };
+function starterStack(kinds: NodeKinds): Block[] {
+  const get = (k: string): NodeBlockSpec => kinds[k] || { label: k, category: "", color: "", params: [] };
   return [
     makeBlock("start", get("start"), {}),
     makeBlock("prompt", get("prompt"), { text: "" }),
@@ -46,25 +52,32 @@ function starterStack(kinds) {
 }
 
 /** Split a stack into its fixed ends and the reorderable middle. */
-function splitStack(blocks) {
+function splitStack(blocks: Block[]): Stack {
   const head = blocks.find((b) => b.kind === "start") || null;
   const tail = blocks.find((b) => b.kind === "output") || null;
   const middle = blocks.filter((b) => b !== head && b !== tail);
   return { head, middle, tail };
 }
 
-function joinStack({ head, middle, tail }) {
-  return [head, ...middle, tail].filter(Boolean);
+function joinStack({ head, middle, tail }: Stack): Block[] {
+  return [head, ...middle, tail].filter((b): b is Block => Boolean(b));
 }
 
-function ParamField({ param, value, onChange, disabled }) {
+interface ParamFieldProps {
+  param: NodeParamSpec;
+  value: unknown;
+  onChange: (v: unknown) => void;
+  disabled?: boolean;
+}
+
+function ParamField({ param, value, onChange, disabled }: ParamFieldProps) {
   const label = param.label || param.name;
   if (param.type === "text") {
     return (
       <div className="nodes-field">
         <label className="nodes-field-label">{label}</label>
         <Input.TextArea
-          value={value ?? ""}
+          value={(value as string | undefined) ?? ""}
           maxLength={param.max || 1000}
           autoSize={{ minRows: 2, maxRows: 6 }}
           placeholder="e.g. a fox walking through snow at dawn"
@@ -80,9 +93,9 @@ function ParamField({ param, value, onChange, disabled }) {
         <label className="nodes-field-label">{label}</label>
         <Select
           size="large"
-          value={value}
+          value={value as string | undefined}
           disabled={disabled}
-          options={param.options.map((o) => ({ value: o, label: o }))}
+          options={(param.options || []).map((o) => ({ value: o, label: o }))}
           onChange={onChange}
           style={{ width: "100%" }}
         />
@@ -94,7 +107,7 @@ function ParamField({ param, value, onChange, disabled }) {
       <label className="nodes-field-label">{label}</label>
       <InputNumber
         size="large"
-        value={value}
+        value={value as number | null | undefined}
         min={param.min}
         max={param.max}
         step={param.type === "int" ? 1 : 0.5}
@@ -108,9 +121,24 @@ function ParamField({ param, value, onChange, disabled }) {
 }
 
 /** The visual block. `grip` is the drag handle, when the block can move. */
-function BlockCard({ spec, block, error, running, grip, canUp, canDown, onUp, onDown, onRemove, onParam, label }) {
+interface BlockCardProps {
+  spec: NodeBlockSpec;
+  block: Block;
+  error?: string;
+  running: boolean;
+  grip?: React.ReactNode;
+  canUp?: boolean;
+  canDown?: boolean;
+  onUp?: () => void;
+  onDown?: () => void;
+  onRemove?: () => void;
+  onParam?: (name: string, value: unknown) => void;
+  label?: string;
+}
+
+function BlockCard({ spec, block, error, running, grip, canUp, canDown, onUp, onDown, onRemove, onParam, label }: BlockCardProps) {
   return (
-    <section className={`nodes-block ${error ? "has-error" : ""}`} style={{ "--block-color": spec.color }} aria-label={spec.label}>
+    <section className={`nodes-block ${error ? "has-error" : ""}`} style={{ "--block-color": spec.color } as React.CSSProperties} aria-label={spec.label}>
       <header className="nodes-block-head">
         {grip}
         <span className="nodes-block-title">{spec.label}</span>
@@ -124,7 +152,7 @@ function BlockCard({ spec, block, error, running, grip, canUp, canDown, onUp, on
               param={p}
               value={block.params?.[p.name]}
               disabled={running}
-              onChange={(v) => onParam(p.name, v)}
+              onChange={(v) => onParam?.(p.name, v)}
             />
           ))}
         </div>
@@ -151,9 +179,24 @@ const NOT_DRAGGABLE = "input, textarea, select, button, a, .ant-select, .ant-inp
 /** A middle block inside the magnetic stack: lifts, follows, and snaps.
  *  Pick it up by the grip, or hold the block body for a moment (touch or mouse).
  *  Moving before the hold completes scrolls the page as usual. */
-function StackItem({ block, spec, error, running, index, count, onParam, onUp, onDown, onRemove }) {
+interface StackItemProps {
+  block: Block;
+  spec: NodeBlockSpec;
+  error?: string;
+  running: boolean;
+  index: number;
+  count: number;
+  onParam: (name: string, value: unknown) => void;
+  onUp: () => void;
+  onDown: () => void;
+  onRemove: () => void;
+}
+
+type Press = { origin: { x: number; y: number }; timer: ReturnType<typeof setTimeout> };
+
+function StackItem({ block, spec, error, running, index, count, onParam, onUp, onDown, onRemove }: StackItemProps) {
   const controls = useDragControls();
-  const press = useRef(null);
+  const press = useRef<Press | null>(null);
 
   const cancelHold = () => {
     if (press.current) {
@@ -161,9 +204,9 @@ function StackItem({ block, spec, error, running, index, count, onParam, onUp, o
       press.current = null;
     }
   };
-  const onPressStart = (e) => {
+  const onPressStart = (e: React.PointerEvent<HTMLDivElement>) => {
     if (running || e.button > 0) return;
-    if (e.target.closest(NOT_DRAGGABLE)) return;
+    if ((e.target as HTMLElement).closest(NOT_DRAGGABLE)) return;
     const native = e.nativeEvent;
     const origin = { x: e.clientX, y: e.clientY };
     cancelHold();
@@ -176,7 +219,7 @@ function StackItem({ block, spec, error, running, index, count, onParam, onUp, o
       }, HOLD_MS),
     };
   };
-  const onPressMove = (e) => {
+  const onPressMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const p = press.current;
     if (p && Math.hypot(e.clientX - p.origin.x, e.clientY - p.origin.y) > HOLD_SLOP_PX) cancelHold();
   };
@@ -221,7 +264,7 @@ function StackItem({ block, spec, error, running, index, count, onParam, onUp, o
             className="nodes-grip"
             aria-label={`Drag ${spec.label} to reorder`}
             disabled={running}
-            onPointerDown={(e) => controls.start(e)}
+            onPointerDown={(e) => controls.start(e.nativeEvent)}
           >
             <GripVertical size={18} />
           </button>
@@ -231,18 +274,22 @@ function StackItem({ block, spec, error, running, index, count, onParam, onUp, o
   );
 }
 
-export default function NodesView({ onOpenJobs }) {
+interface NodesViewProps {
+  onOpenJobs?: () => void;
+}
+
+export default function NodesView({ onOpenJobs }: NodesViewProps) {
   const { message } = AntApp.useApp();
-  const [kinds, setKinds] = useState({});
-  const [graphs, setGraphs] = useState([]);
-  const [graphId, setGraphId] = useState(null);
+  const [kinds, setKinds] = useState<NodeKinds>({});
+  const [graphs, setGraphs] = useState<NodeGraph[]>([]);
+  const [graphId, setGraphId] = useState<string | null>(null);
   const [name, setName] = useState("My first flow");
-  const [blocks, setBlocks] = useState([]);
-  const [verdict, setVerdict] = useState({ ok: false, errors: [] });
+  const [blocks, setBlocks] = useState<Block[]>([]);
+  const [verdict, setVerdict] = useState<NodeCheck>({ ok: false, errors: [] });
   const [addOpen, setAddOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [run, setRun] = useState(null);
-  const checkTimer = useRef(null);
+  const [run, setRun] = useState<NodeRun | null>(null);
+  const checkTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refreshGraphs = () => {
     api.nodeGraphs().then((d) => setGraphs(d.graphs || [])).catch(() => {});
@@ -254,7 +301,7 @@ export default function NodesView({ onOpenJobs }) {
         setKinds(d.kinds || {});
         setBlocks((prev) => (prev.length ? prev : starterStack(d.kinds || {})));
       })
-      .catch((e) => message.error(e.message));
+      .catch((e) => message.error(errText(e)));
     refreshGraphs();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [message]);
@@ -262,11 +309,11 @@ export default function NodesView({ onOpenJobs }) {
   // validate as the stack changes (debounced), so errors show on the block itself
   useEffect(() => {
     if (!blocks.length) return undefined;
-    clearTimeout(checkTimer.current);
+    clearTimeout(checkTimer.current ?? undefined);
     checkTimer.current = setTimeout(() => {
       api.nodeCheck(blocks).then(setVerdict).catch(() => {});
     }, 220);
-    return () => clearTimeout(checkTimer.current);
+    return () => clearTimeout(checkTimer.current ?? undefined);
   }, [blocks]);
 
   // poll the active run until it finishes
@@ -276,14 +323,14 @@ export default function NodesView({ onOpenJobs }) {
       api.nodeRun(run.id).then((r) => {
         setRun(r);
         if (r.status === "succeeded") message.success("Flow finished");
-        if (r.status === "failed") message.error(r.error?.message || "Flow failed");
+        if (r.status === "failed") message.error((r.error && "message" in r.error && r.error.message) || "Flow failed");
       }).catch(() => {});
     }, 2000);
     return () => clearInterval(t);
   }, [run, message]);
 
   const errorsByIndex = useMemo(() => {
-    const map = {};
+    const map: Record<number, string> = {};
     for (const e of verdict.errors || []) {
       if (e.block !== null && e.block !== undefined) map[e.block] = e.message;
     }
@@ -292,13 +339,13 @@ export default function NodesView({ onOpenJobs }) {
 
   const { head, middle, tail } = splitStack(blocks);
   const running = run?.status === "running";
-  const indexOf = (id) => blocks.findIndex((b) => b.id === id);
-  const errorFor = (id) => errorsByIndex[indexOf(id)];
+  const indexOf = (id: string) => blocks.findIndex((b) => b.id === id);
+  const errorFor = (id: string) => errorsByIndex[indexOf(id)];
 
-  const setStack = (next) => setBlocks(next);
-  const patchParam = (id, name, value) =>
+  const setStack = (next: Block[]) => setBlocks(next);
+  const patchParam = (id: string, name: string, value: unknown) =>
     setStack(blocks.map((b) => (b.id === id ? { ...b, params: { ...b.params, [name]: value } } : b)));
-  const moveBy = (id, delta) => {
+  const moveBy = (id: string, delta: number) => {
     const i = middle.findIndex((b) => b.id === id);
     const j = i + delta;
     if (i < 0 || j < 0 || j >= middle.length) return;
@@ -306,10 +353,10 @@ export default function NodesView({ onOpenJobs }) {
     [next[i], next[j]] = [next[j], next[i]];
     setStack(joinStack({ head, middle: next, tail }));
   };
-  const removeBlock = (id) => setStack(blocks.filter((b) => b.id !== id));
-  const onReorder = (nextMiddle) => setStack(joinStack({ head, middle: nextMiddle, tail }));
+  const removeBlock = (id: string) => setStack(blocks.filter((b) => b.id !== id));
+  const onReorder = (nextMiddle: Block[]) => setStack(joinStack({ head, middle: nextMiddle, tail }));
 
-  const addKind = (kind) => {
+  const addKind = (kind: string) => {
     const spec = kinds[kind];
     if (!spec) return;
     if (blocks.length >= MAX_BLOCKS) {
@@ -320,14 +367,14 @@ export default function NodesView({ onOpenJobs }) {
     setAddOpen(false);
   };
 
-  const loadGraph = (id) => {
+  const loadGraph = (id: string) => {
     if (!id) return;
     api.nodeGraph(id).then((g) => {
       setGraphId(g.id);
       setName(g.name);
       setBlocks(g.blocks.map((b) => ({ ...b, id: b.id || newId() })));
       setRun(null);
-    }).catch((e) => message.error(e.message));
+    }).catch((e) => message.error(errText(e)));
   };
   const newFlow = () => {
     setGraphId(null);
@@ -345,7 +392,7 @@ export default function NodesView({ onOpenJobs }) {
       message.success("Flow saved");
       return res.graph.id;
     } catch (e) {
-      message.error(e.message);
+      message.error(errText(e));
       return null;
     } finally {
       setBusy(false);
@@ -357,9 +404,9 @@ export default function NodesView({ onOpenJobs }) {
     if (!id) return;
     try {
       const started = await api.nodeStartRun(id);
-      setRun({ id: started.id, status: started.status, steps: [], output: {}, error: {} });
+      setRun({ id: started.id, graph_id: id, status: started.status, steps: [], output: {}, error: null });
     } catch (e) {
-      message.error(e.message);
+      message.error(errText(e));
     }
   };
 
@@ -370,11 +417,11 @@ export default function NodesView({ onOpenJobs }) {
       newFlow();
       refreshGraphs();
     } catch (e) {
-      message.error(e.message);
+      message.error(errText(e));
     }
   };
 
-  const stepLabel = (step) => kinds[step.kind]?.label || step.kind;
+  const stepLabel = (step: { kind: string }) => kinds[step.kind]?.label || step.kind;
   const lastJob = [...(run?.steps || [])].reverse().find((s) => s.job_id)?.job_id;
 
   return (
@@ -483,7 +530,7 @@ export default function NodesView({ onOpenJobs }) {
               )}
             </>
           )}
-          {run.status === "failed" && run.error?.message && (
+          {run.status === "failed" && run.error && "message" in run.error && run.error.message && (
             <Typography.Text type="danger">{run.error.message}</Typography.Text>
           )}
           {run.status !== "running" && lastJob && onOpenJobs && (
@@ -544,7 +591,7 @@ export default function NodesView({ onOpenJobs }) {
                   key={key}
                   type="button"
                   className="nodes-kind"
-                  style={{ "--block-color": spec.color }}
+                  style={{ "--block-color": spec.color } as React.CSSProperties}
                   onClick={() => addKind(key)}
                 >
                   <span className="nodes-kind-name">{spec.label}</span>
