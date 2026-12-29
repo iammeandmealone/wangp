@@ -45,3 +45,16 @@ def test_flow_tab_is_wired():
     app = (ROOT / "frontend/src/App.jsx").read_text()
     assert 'key: "nodes"' in app and "NodesView" in app
     assert "Flow" in app
+
+
+def test_flow_editor_is_magnetic_and_id_based():
+    view = (ROOT / "frontend/src/components/NodesView.jsx").read_text()
+    # drag-to-reorder through framer-motion, driven by a grip handle
+    assert "Reorder.Group" in view and "Reorder.Item" in view
+    assert "useDragControls" in view and "controls.start(e)" in view
+    # blocks carry stable ids, so animations and edits follow the block
+    assert "newId()" in view and "block.id" in view
+    # fixed ends are never part of the reorderable middle
+    assert "splitStack" in view and "joinStack" in view
+    # Finish and the hat stay fixed; Run needs a valid stack
+    assert "disabled={!verdict.ok" in view

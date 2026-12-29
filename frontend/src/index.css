@@ -928,3 +928,32 @@ html, body { overflow-x: clip; }
 @media (min-width: 901px) {
   .nodes-dock { position: static; }
 }
+
+/* magnetic stack: blocks lift, reflow and snap; connectors belong to the items */
+.nodes-stack { position: relative; }
+.nodes-middle { display: flex; flex-direction: column; }
+.nodes-item { position: relative; margin-top: 14px; }
+.nodes-item-fixed:first-child { margin-top: 0; }
+.nodes-middle > .nodes-item::before,
+.nodes-item-tail::before {
+  content: ""; position: absolute; left: 50%; top: -14px;
+  width: 3px; height: 14px; margin-left: -1.5px;
+  background: #d9d9d2; border-radius: 2px; pointer-events: none;
+}
+.nodes-item[data-lifted] { z-index: 20; }
+.nodes-grip {
+  width: 40px; height: 40px; margin: -8px 0 -8px -8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; background: transparent; color: #8a8d94; border-radius: 10px;
+  cursor: grab; touch-action: none; flex: none;
+}
+.nodes-grip:active { cursor: grabbing; background: #f2f2ef; color: #171717; }
+.nodes-grip:disabled { opacity: 0.4; cursor: default; }
+.nodes-block-head { align-items: center; gap: 6px; }
+.nodes-block-head .nodes-block-title { flex: 1; min-width: 0; }
+.nodes-open-jobs { align-self: flex-start; margin-top: 4px; }
+.nodes-dock-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.nodes-picker-small { min-width: 0; flex: 1; max-width: 220px; }
+@media (prefers-reduced-motion: reduce) {
+  .nodes-item, .nodes-run { transition: none !important; }
+}

@@ -1,23 +1,26 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { App as AntApp, Button, Drawer, Empty, Input, InputNumber, Select, Space, Typography } from "antd";
-import { ArrowDown, ArrowUp, Play, Plus, Save, Trash2 } from "lucide-react";
+import { motion, Reorder, useDragControls } from "framer-motion";
+import { ArrowDown, ArrowUp, GripVertical, Play, Plus, Save, Trash2 } from "lucide-react";
 import { api } from "../api";
 
 /**
  * Antwan Nodes — a Scratch-style block editor for video pipelines.
- * The graph is a vertical stack: the hat block first, Finish last, and each
- * block between them changes the media (see backend/app/nodes.py). Tap a
- * block to edit it, use ↑ ↓ to reorder, and Run when the stack is valid.
+ *
+ * The flow is a vertical stack: "When started" first, "Finish" last, and the
+ * blocks in between can be dragged by their grip. A dragged block lifts, the
+ * others flow aside, and it snaps into the slot under your finger. Every
+ * change is validated live; Run needs a valid stack (backend/app/nodes.py).
  */
 
 const CATEGORY_LABEL = { events: "Events", input: "Input", make: "Make", edit: "Edit" };
+const MAX_BLOCKS = 20;
 
-const EMPTY_STACK = [
-  { kind: "start", params: {} },
-  { kind: "prompt", params: { text: "" } },
-  { kind: "generate", params: { length: 49, resolution: "832x480" } },
-  { kind: "output", params: {} },
-];
+let uidCounter = 0;
+function newId() {
+  uidCounter += 1;
+  return `b${Date.now().toString(36)}${uidCounter.toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+}
 
 function defaultParams(spec) {
   const out = {};
@@ -28,7 +31,33 @@ function defaultParams(spec) {
   return out;
 }
 
-function ParamField({ spec, param, value, onChange, disabled }) {
+function makeBlock(kind, spec, params) {
+  return { id: newId(), kind, params: params || defaultParams(spec) };
+}
+
+function starterStack(kinds) {
+  const get = (k) => kinds[k] || { params: [] };
+  return [
+    makeBlock("start", get("start"), {}),
+    makeBlock("prompt", get("prompt"), { text: "" }),
+    makeBlock("generate", get("generate"), { length: 49, resolution: "832x480" }),
+    makeBlock("output", get("output"), {}),
+  ];
+}
+
+/** Split a stack into its fixed ends and the reorderable middle. */
+function splitStack(blocks) {
+  const head = blocks.find((b) => b.kind === "start") || null;
+  const tail = blocks.find((b) => b.kind === "output") || null;
+  const middle = blocks.filter((b) => b !== head && b !== tail);
+  return { head, middle, tail };
+}
+
+function joinStack({ head, middle, tail }) {
+  return [head, ...middle, tail].filter(Boolean);
+}
+
+function ParamField({ param, value, onChange, disabled }) {
   const label = param.label || param.name;
   if (param.type === "text") {
     return (
@@ -78,34 +107,126 @@ function ParamField({ spec, param, value, onChange, disabled }) {
   );
 }
 
-export default function NodesView() {
+/** The visual block. `grip` is the drag handle, when the block can move. */
+function BlockCard({ spec, block, error, running, grip, canUp, canDown, onUp, onDown, onRemove, onParam, label }) {
+  return (
+    <section className={`nodes-block ${error ? "has-error" : ""}`} style={{ "--block-color": spec.color }} aria-label={spec.label}>
+      <header className="nodes-block-head">
+        {grip}
+        <span className="nodes-block-title">{spec.label}</span>
+        <span className="nodes-block-cat">{CATEGORY_LABEL[spec.category] || spec.category}</span>
+      </header>
+      {spec.params.length > 0 && (
+        <div className="nodes-block-body">
+          {spec.params.map((p) => (
+            <ParamField
+              key={p.name}
+              param={p}
+              value={block.params?.[p.name]}
+              disabled={running}
+              onChange={(v) => onParam(p.name, v)}
+            />
+          ))}
+        </div>
+      )}
+      {error && <div className="nodes-block-error" role="alert">{error}</div>}
+      {onRemove && (
+        <footer className="nodes-block-actions">
+          <Button size="large" icon={<ArrowUp size={16} />} aria-label={`Move ${label} up`}
+            disabled={!canUp || running} onClick={onUp} />
+          <Button size="large" icon={<ArrowDown size={16} />} aria-label={`Move ${label} down`}
+            disabled={!canDown || running} onClick={onDown} />
+          <Button size="large" danger icon={<Trash2 size={16} />} aria-label={`Remove ${label}`}
+            disabled={running} onClick={onRemove} />
+        </footer>
+      )}
+    </section>
+  );
+}
+
+/** A middle block inside the magnetic stack: lifts, follows, and snaps. */
+function StackItem({ block, spec, error, running, index, count, onParam, onUp, onDown, onRemove }) {
+  const controls = useDragControls();
+  return (
+    <Reorder.Item
+      value={block}
+      dragListener={false}
+      dragControls={controls}
+      as="div"
+      className="nodes-item"
+      initial={{ opacity: 0, scale: 0.96 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.96 }}
+      whileDrag={{ scale: 1.03, zIndex: 20, boxShadow: "0 12px 28px rgba(16, 24, 40, 0.16)" }}
+      transition={{ type: "spring", stiffness: 520, damping: 42 }}
+      onDragEnd={() => {
+        // a short tick when the block snaps home, where the device supports it
+        if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(8);
+      }}
+    >
+      <BlockCard
+        spec={spec}
+        block={block}
+        error={error}
+        running={running}
+        label={spec.label}
+        canUp={index > 0}
+        canDown={index < count - 1}
+        onUp={onUp}
+        onDown={onDown}
+        onRemove={onRemove}
+        onParam={onParam}
+        grip={
+          <button
+            type="button"
+            className="nodes-grip"
+            aria-label={`Drag ${spec.label} to reorder`}
+            disabled={running}
+            onPointerDown={(e) => controls.start(e)}
+          >
+            <GripVertical size={18} />
+          </button>
+        }
+      />
+    </Reorder.Item>
+  );
+}
+
+export default function NodesView({ onOpenJobs }) {
   const { message } = AntApp.useApp();
   const [kinds, setKinds] = useState({});
   const [graphs, setGraphs] = useState([]);
   const [graphId, setGraphId] = useState(null);
   const [name, setName] = useState("My first flow");
-  const [blocks, setBlocks] = useState(EMPTY_STACK);
+  const [blocks, setBlocks] = useState([]);
   const [verdict, setVerdict] = useState({ ok: false, errors: [] });
   const [addOpen, setAddOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [run, setRun] = useState(null);
   const checkTimer = useRef(null);
 
-  const refreshGraphs = useCallback(() => {
+  const refreshGraphs = () => {
     api.nodeGraphs().then((d) => setGraphs(d.graphs || [])).catch(() => {});
-  }, []);
+  };
 
   useEffect(() => {
-    api.nodeKinds().then((d) => setKinds(d.kinds || {})).catch((e) => message.error(e.message));
+    api.nodeKinds()
+      .then((d) => {
+        setKinds(d.kinds || {});
+        setBlocks((prev) => (prev.length ? prev : starterStack(d.kinds || {})));
+      })
+      .catch((e) => message.error(e.message));
     refreshGraphs();
-  }, [message, refreshGraphs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [message]);
 
   // validate as the stack changes (debounced), so errors show on the block itself
   useEffect(() => {
+    if (!blocks.length) return undefined;
     clearTimeout(checkTimer.current);
     checkTimer.current = setTimeout(() => {
       api.nodeCheck(blocks).then(setVerdict).catch(() => {});
-    }, 250);
+    }, 220);
     return () => clearTimeout(checkTimer.current);
   }, [blocks]);
 
@@ -115,16 +236,14 @@ export default function NodesView() {
     const t = setInterval(() => {
       api.nodeRun(run.id).then((r) => {
         setRun(r);
-        if (r.status !== "running") {
-          if (r.status === "succeeded") message.success("Flow finished");
-          else message.error(r.error?.message || "Flow failed");
-        }
+        if (r.status === "succeeded") message.success("Flow finished");
+        if (r.status === "failed") message.error(r.error?.message || "Flow failed");
       }).catch(() => {});
     }, 2000);
     return () => clearInterval(t);
   }, [run, message]);
 
-  const errorsByBlock = useMemo(() => {
+  const errorsByIndex = useMemo(() => {
     const map = {};
     for (const e of verdict.errors || []) {
       if (e.block !== null && e.block !== undefined) map[e.block] = e.message;
@@ -132,32 +251,33 @@ export default function NodesView() {
     return map;
   }, [verdict]);
 
-  const updateBlock = (index, patch) => {
-    setBlocks((prev) => prev.map((b, i) => (i === index ? { ...b, ...patch, params: { ...b.params, ...(patch.params || {}) } } : b)));
+  const { head, middle, tail } = splitStack(blocks);
+  const running = run?.status === "running";
+  const indexOf = (id) => blocks.findIndex((b) => b.id === id);
+  const errorFor = (id) => errorsByIndex[indexOf(id)];
+
+  const setStack = (next) => setBlocks(next);
+  const patchParam = (id, name, value) =>
+    setStack(blocks.map((b) => (b.id === id ? { ...b, params: { ...b.params, [name]: value } } : b)));
+  const moveBy = (id, delta) => {
+    const i = middle.findIndex((b) => b.id === id);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= middle.length) return;
+    const next = [...middle];
+    [next[i], next[j]] = [next[j], next[i]];
+    setStack(joinStack({ head, middle: next, tail }));
   };
-  const move = (index, delta) => {
-    setBlocks((prev) => {
-      const j = index + delta;
-      if (j < 1 || j >= prev.length - 1 || index < 1 || index >= prev.length - 1) return prev;
-      const next = [...prev];
-      [next[index], next[j]] = [next[j], next[index]];
-      return next;
-    });
-  };
-  const remove = (index) => setBlocks((prev) => prev.filter((_, i) => i !== index));
+  const removeBlock = (id) => setStack(blocks.filter((b) => b.id !== id));
+  const onReorder = (nextMiddle) => setStack(joinStack({ head, middle: nextMiddle, tail }));
+
   const addKind = (kind) => {
     const spec = kinds[kind];
     if (!spec) return;
-    setBlocks((prev) => {
-      if (prev.length >= 20) {
-        message.warning("A flow can have at most 20 blocks");
-        return prev;
-      }
-      const at = prev.findIndex((b) => b.kind === "output");
-      const block = { kind, params: defaultParams(spec) };
-      if (at === -1) return [...prev, block];
-      return [...prev.slice(0, at), block, ...prev.slice(at)];
-    });
+    if (blocks.length >= MAX_BLOCKS) {
+      message.warning(`A flow can have at most ${MAX_BLOCKS} blocks`);
+      return;
+    }
+    setStack(joinStack({ head, middle: [...middle, makeBlock(kind, spec)], tail }));
     setAddOpen(false);
   };
 
@@ -166,14 +286,14 @@ export default function NodesView() {
     api.nodeGraph(id).then((g) => {
       setGraphId(g.id);
       setName(g.name);
-      setBlocks(g.blocks);
+      setBlocks(g.blocks.map((b) => ({ ...b, id: b.id || newId() })));
       setRun(null);
     }).catch((e) => message.error(e.message));
   };
   const newFlow = () => {
     setGraphId(null);
     setName("New flow");
-    setBlocks(EMPTY_STACK);
+    setBlocks(starterStack(kinds));
     setRun(null);
   };
 
@@ -215,11 +335,8 @@ export default function NodesView() {
     }
   };
 
-  const running = run?.status === "running";
-  const stepLabel = (step) => {
-    const spec = kinds[blocks[step.block]?.kind] || kinds[step.kind];
-    return spec ? spec.label : step.kind;
-  };
+  const stepLabel = (step) => kinds[step.kind]?.label || step.kind;
+  const lastJob = [...(run?.steps || [])].reverse().find((s) => s.job_id)?.job_id;
 
   return (
     <div className="wv-section-wrap nodes-wrap">
@@ -246,52 +363,41 @@ export default function NodesView() {
       />
 
       <div className="nodes-stack" aria-label="Flow blocks">
-        {blocks.map((block, index) => {
-          const spec = kinds[block.kind];
-          if (!spec) return null;
-          const fixed = block.kind === "start" || block.kind === "output";
-          const error = errorsByBlock[index];
-          return (
-            <React.Fragment key={`${index}-${block.kind}`}>
-              {index > 0 && <div className="nodes-notch" aria-hidden="true" />}
-              <section
-                className={`nodes-block ${error ? "has-error" : ""}`}
-                style={{ "--block-color": spec.color }}
-                aria-label={spec.label}
-              >
-                <header className="nodes-block-head">
-                  <span className="nodes-block-title">{spec.label}</span>
-                  <span className="nodes-block-cat">{CATEGORY_LABEL[spec.category] || spec.category}</span>
-                </header>
-                {spec.params.length > 0 && (
-                  <div className="nodes-block-body">
-                    {spec.params.map((p) => (
-                      <ParamField
-                        key={p.name}
-                        spec={spec}
-                        param={p}
-                        value={block.params?.[p.name]}
-                        disabled={running}
-                        onChange={(v) => updateBlock(index, { params: { [p.name]: v } })}
-                      />
-                    ))}
-                  </div>
-                )}
-                {error && <div className="nodes-block-error" role="alert">{error}</div>}
-                {!fixed && (
-                  <footer className="nodes-block-actions">
-                    <Button size="large" icon={<ArrowUp size={16} />} aria-label={`Move ${spec.label} up`}
-                      disabled={index <= 1 || running} onClick={() => move(index, -1)} />
-                    <Button size="large" icon={<ArrowDown size={16} />} aria-label={`Move ${spec.label} down`}
-                      disabled={index >= blocks.length - 2 || running} onClick={() => move(index, 1)} />
-                    <Button size="large" danger icon={<Trash2 size={16} />} aria-label={`Remove ${spec.label}`}
-                      disabled={running} onClick={() => remove(index)} />
-                  </footer>
-                )}
-              </section>
-            </React.Fragment>
-          );
-        })}
+        {head && kinds[head.kind] && (
+          <div className="nodes-item nodes-item-fixed">
+            <BlockCard spec={kinds[head.kind]} block={head} error={errorFor(head.id)} running={running}
+              label={kinds[head.kind].label} onParam={() => {}} />
+          </div>
+        )}
+
+        <Reorder.Group axis="y" values={middle} onReorder={onReorder} as="div" className="nodes-middle">
+          {middle.map((block, index) => {
+            const spec = kinds[block.kind];
+            if (!spec) return null;
+            return (
+              <StackItem
+                key={block.id}
+                block={block}
+                spec={spec}
+                error={errorFor(block.id)}
+                running={running}
+                index={index}
+                count={middle.length}
+                onParam={(name, value) => patchParam(block.id, name, value)}
+                onUp={() => moveBy(block.id, -1)}
+                onDown={() => moveBy(block.id, 1)}
+                onRemove={() => removeBlock(block.id)}
+              />
+            );
+          })}
+        </Reorder.Group>
+
+        {tail && kinds[tail.kind] && (
+          <div className="nodes-item nodes-item-fixed nodes-item-tail">
+            <BlockCard spec={kinds[tail.kind]} block={tail} error={errorFor(tail.id)} running={running}
+              label={kinds[tail.kind].label} onParam={() => {}} />
+          </div>
+        )}
       </div>
 
       <Button
@@ -306,7 +412,13 @@ export default function NodesView() {
       </Button>
 
       {run && (
-        <div className={`nodes-run nodes-run-${run.status}`} role="status" aria-live="polite">
+        <motion.div
+          className={`nodes-run nodes-run-${run.status}`}
+          role="status"
+          aria-live="polite"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+        >
           <Typography.Text strong>
             {run.status === "running" && "Running…"}
             {run.status === "succeeded" && "Finished"}
@@ -322,13 +434,16 @@ export default function NodesView() {
           </ol>
           {run.status === "succeeded" && (
             <Typography.Text type="secondary">
-              Output: {run.output?.kind === "image" ? "a still image" : "a video"} — see Jobs for the files.
+              Output: {run.output?.kind === "image" ? "a still image" : "a video"}.
             </Typography.Text>
           )}
           {run.status === "failed" && run.error?.message && (
             <Typography.Text type="danger">{run.error.message}</Typography.Text>
           )}
-        </div>
+          {run.status !== "running" && lastJob && onOpenJobs && (
+            <Button size="middle" className="nodes-open-jobs" onClick={onOpenJobs}>Open in Jobs</Button>
+          )}
+        </motion.div>
       )}
 
       <div className="nodes-dock" role="toolbar" aria-label="Flow actions">
@@ -346,11 +461,22 @@ export default function NodesView() {
             Run
           </Button>
         </Space.Compact>
-        {graphId && (
-          <Button type="text" danger size="small" className="nodes-delete" disabled={running} onClick={deleteGraph}>
-            Delete this flow
-          </Button>
-        )}
+        <div className="nodes-dock-foot">
+          <Select
+            size="small"
+            className="nodes-picker-small"
+            placeholder="Saved flows"
+            value={graphId || undefined}
+            onChange={loadGraph}
+            options={graphs.map((g) => ({ value: g.id, label: g.name }))}
+            notFoundContent={<span className="nodes-muted">No saved flows yet</span>}
+          />
+          {graphId && (
+            <Button type="text" danger size="small" disabled={running} onClick={deleteGraph}>
+              Delete flow
+            </Button>
+          )}
+        </div>
       </div>
 
       <Drawer
@@ -366,7 +492,7 @@ export default function NodesView() {
         ) : (
           <div className="nodes-kind-grid">
             {Object.entries(kinds)
-              .filter(([key]) => key !== "start" && !(key === "output" && blocks.some((b) => b.kind === "output")))
+              .filter(([key]) => key !== "start" && !(key === "output" && tail))
               .map(([key, spec]) => (
                 <button
                   key={key}

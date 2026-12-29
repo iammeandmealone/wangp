@@ -220,7 +220,7 @@ export default function App() {
           {page === "gallery" && (
             <GalleryView jobs={core.jobs} onGoCreate={() => setPage("create")} />
           )}
-          {page === "nodes" && <NodesView />}
+          {page === "nodes" && <NodesView onOpenJobs={() => setPage("jobs")} />}
           {page === "setup" && (
             <SetupView
               credStatus={core.credStatus}
