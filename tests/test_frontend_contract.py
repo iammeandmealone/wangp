@@ -1,0 +1,77 @@
+"""Guards the seams between the React client and the FastAPI routes.
+
+A frontend URL that no backend route serves fails silently at runtime
+(the chat just never answers), so pin the ones the UI depends on.
+"""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MAIN = (ROOT / "backend/app/main.py").read_text()
+STORE = (ROOT / "frontend/src/store/useAntwanCore.js").read_text()
+
+
+def test_chat_stream_route_exists_for_frontend():
+    # Frontend posts to /api/oris/sessions/{id}/messages/stream.
+    assert '@app.post("/api/oris/sessions/{session_id}/messages/stream")' in MAIN
+    assert "/messages/stream`" in STORE
+    assert "/api/oris/chat/stream" not in STORE
+
+
+def test_stream_events_match_backend_shape():
+    # Backend emits: thought{text}, tool{step.tool}, final{text}.
+    assert 'evt.type === "final" && evt.text' in STORE
+    assert "evt.step?.tool" in STORE
+    assert 'type": "final", "text"' in (ROOT / "backend/app/oris.py").read_text()
+
+
+def test_jobs_stream_route_exists_for_frontend():
+    assert '@app.get("/api/jobs/stream")' in MAIN
+    assert "/api/jobs/stream" in STORE
+
+
+def test_nodes_client_paths_match_routes():
+    api_js = (ROOT / "frontend/src/api.js").read_text()
+    for route in ("/api/nodes/kinds", "/api/nodes/check", "/api/nodes/graphs",
+                  "/api/nodes/runs/", "/run`"):
+        assert route in api_js, route
+    for method in ('@app.get("/api/nodes/kinds")', '@app.post("/api/nodes/check")',
+                   '@app.post("/api/nodes/graphs", status_code=201)',
+                   '@app.post("/api/nodes/graphs/{graph_id}/run", status_code=202)',
+                   '@app.get("/api/nodes/runs/{run_id}")'):
+        assert method in MAIN, method
+
+
+def test_flow_tab_is_wired():
+    app = (ROOT / "frontend/src/App.jsx").read_text()
+    assert 'key: "nodes"' in app and "NodesView" in app
+    assert "Flow" in app
+
+
+def test_flow_editor_is_magnetic_and_id_based():
+    view = (ROOT / "frontend/src/components/NodesView.jsx").read_text()
+    # drag-to-reorder through framer-motion, driven by a grip handle
+    assert "Reorder.Group" in view and "Reorder.Item" in view
+    assert "useDragControls" in view and "controls.start(e)" in view
+    # blocks carry stable ids, so animations and edits follow the block
+    assert "newId()" in view and "block.id" in view
+    # fixed ends are never part of the reorderable middle
+    assert "splitStack" in view and "joinStack" in view
+    # Finish and the hat stay fixed; Run needs a valid stack
+    assert "disabled={!verdict.ok" in view
+
+
+def test_long_press_drag_is_wired_with_guards():
+    view = (ROOT / "frontend/src/components/NodesView.jsx").read_text()
+    assert "HOLD_MS" in view and "HOLD_SLOP_PX" in view
+    # a press on a field or button never starts a drag
+    assert "NOT_DRAGGABLE" in view and "closest(NOT_DRAGGABLE)" in view
+    # moving before the hold completes cancels it, so page scrolling still works
+    assert "cancelHold" in view and "onPointerMove={onPressMove}" in view
+
+
+def test_flow_shows_its_output_inline():
+    view = (ROOT / "frontend/src/components/NodesView.jsx").read_text()
+    assert "api.nodeOutputUrl(run.id)" in view and "nodes-preview" in view
+    api_js = (ROOT / "frontend/src/api.js").read_text()
+    assert "/api/nodes/runs/${encodeURIComponent(id)}/output" in api_js
+    assert '@app.get("/api/nodes/runs/{run_id}/output")' in MAIN

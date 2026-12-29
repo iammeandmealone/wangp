@@ -248,3 +248,36 @@ def test_gallery_download_selected_zip():
             {"job_id": "../x", "name": name}]}).status_code == 400
         assert client.post("/api/gallery/download-selected", json={"items": [
             {"job_id": job["id"], "name": "../../etc/passwd"}]}).status_code == 404
+
+
+def test_jobs_stream_pushes_public_rows():
+    """SSE feed: immediate snapshot of the public job rows (basenames only)."""
+    import json as _json
+    from app import db as _db
+    with TestClient(app) as client:
+        _db.create_job(prompt="stream-snapshot-job")
+        with client.stream("GET", "/api/jobs/stream") as resp:
+            assert resp.status_code == 200
+            assert resp.headers["content-type"].startswith("text/event-stream")
+            for line in resp.iter_lines():
+                if line.startswith("data:"):
+                    rows = _json.loads(line[len("data:"):].strip())
+                    assert isinstance(rows, list)
+                    assert any(j["prompt"] == "stream-snapshot-job" for j in rows)
+                    break
+            else:  # pragma: no cover - a stream with no data is a bug
+                raise AssertionError("no snapshot emitted")
+
+
+def test_jobs_stream_scoped_to_instance():
+    import json as _json
+    from app import db as _db
+    with TestClient(app) as client:
+        _db.create_job(prompt="scoped-stream-job", instance_id="studio-b")
+        with client.stream("GET", "/api/jobs/stream", headers={"X-Instance-Id": "studio-a"}) as resp:
+            for line in resp.iter_lines():
+                if line.startswith("data:"):
+                    rows = _json.loads(line[len("data:"):].strip())
+                    assert not any(j["prompt"] == "scoped-stream-job" for j in rows)
+                    assert all(j.get("instance_id") == "studio-a" for j in rows)
+                    break

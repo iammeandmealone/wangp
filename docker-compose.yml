@@ -1,25 +1,25 @@
+# Antwan Studio on any Docker host. The GPU is a Colab bridge, so the host
+# needs no GPU. Put secrets in .env (see .env.example); never bake them in.
 services:
-  wangp-studio:
+  antwan:
     build: .
+    image: antwan-studio:local
+    restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${PORT_PUBLISH:-8000}:8000"
+    env_file:
+      - path: .env
+        required: false
     environment:
-      # live (default) = real CPU ffmpeg processing. For WanGP AI models:
-      #   WANGP_MODE: cli   (or api / colab with WANGP_COLAB_URL+TOKEN)
-      #   WANGP_ROOT: /opt/WanGP
-      WANGP_MODE: ${WANGP_MODE:-live}
-      WANGP_ROOT: ${WANGP_ROOT:-/opt/WanGP}
-      WANGP_PYTHON: python3
+      WANGP_MODE: ${WANGP_MODE:-colab}
       DATA_DIR: /app/data
     volumes:
-      - ./data:/app/data
-      # Uncomment on the GPU machine after cloning WanGP (see README):
-      # - /path/to/WanGP:/opt/WanGP:ro
-    # Uncomment to give the container the GPU (Linux + nvidia-container-toolkit):
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: all
-    #           capabilities: [gpu]
+      - antwan-data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  antwan-data:

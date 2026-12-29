@@ -173,3 +173,139 @@ def job_dir(job_id: str) -> Path:
 
 def job_output_dir(job_id: str) -> Path:
     return config.OUTPUT_DIR / _safe_id(job_id)
+
+
+# --- Antwan Nodes: saved block graphs and their runs -------------------------
+
+NODES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS node_graphs (
+    id TEXT PRIMARY KEY,
+    instance_id TEXT NOT NULL DEFAULT 'default',
+    name TEXT NOT NULL,
+    blocks_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_node_graphs_instance ON node_graphs(instance_id, updated_at);
+CREATE TABLE IF NOT EXISTS node_runs (
+    id TEXT PRIMARY KEY,
+    instance_id TEXT NOT NULL DEFAULT 'default',
+    graph_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    steps_json TEXT NOT NULL DEFAULT '[]',
+    output_json TEXT NOT NULL DEFAULT '{}',
+    error_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_node_runs_graph ON node_runs(graph_id, created_at);
+"""
+
+
+def _ensure_nodes_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(NODES_SCHEMA)
+
+
+def _json(v) -> str:
+    return json.dumps(v, ensure_ascii=False, default=str)
+
+
+def save_graph(instance_id: str, name: str, blocks: list[dict], graph_id: str | None = None) -> dict:
+    now = _now()
+    with _lock, connect() as conn:
+        _ensure_nodes_schema(conn)
+        if graph_id:
+            cur = conn.execute(
+                "UPDATE node_graphs SET name=?, blocks_json=?, updated_at=? WHERE id=? AND instance_id=?",
+                (name, _json(blocks), now, graph_id, instance_id))
+            if cur.rowcount == 0:
+                graph_id = None
+        if not graph_id:
+            graph_id = uuid.uuid4().hex
+            conn.execute(
+                "INSERT INTO node_graphs (id, instance_id, name, blocks_json, created_at, updated_at)"
+                " VALUES (?,?,?,?,?,?)", (graph_id, instance_id, name, _json(blocks), now, now))
+    return get_graph(graph_id, instance_id)
+
+
+def get_graph(graph_id: str, instance_id: str) -> dict | None:
+    with _lock, connect() as conn:
+        _ensure_nodes_schema(conn)
+        row = conn.execute("SELECT * FROM node_graphs WHERE id=? AND instance_id=?",
+                           (graph_id, instance_id)).fetchone()
+    return _graph_row(row) if row else None
+
+
+def list_graphs(instance_id: str) -> list[dict]:
+    with _lock, connect() as conn:
+        _ensure_nodes_schema(conn)
+        rows = conn.execute("SELECT * FROM node_graphs WHERE instance_id=? ORDER BY updated_at DESC",
+                            (instance_id,)).fetchall()
+    return [_graph_row(r) for r in rows]
+
+
+def delete_graph(graph_id: str, instance_id: str) -> bool:
+    with _lock, connect() as conn:
+        _ensure_nodes_schema(conn)
+        cur = conn.execute("DELETE FROM node_graphs WHERE id=? AND instance_id=?", (graph_id, instance_id))
+    return cur.rowcount > 0
+
+
+def _graph_row(row) -> dict:
+    d = dict(row)
+    d["blocks"] = json.loads(d.pop("blocks_json") or "[]")
+    return d
+
+
+def create_run(instance_id: str, graph_id: str) -> dict:
+    run_id, now = uuid.uuid4().hex, _now()
+    with _lock, connect() as conn:
+        _ensure_nodes_schema(conn)
+        conn.execute("INSERT INTO node_runs (id, instance_id, graph_id, status, created_at, updated_at)"
+                     " VALUES (?,?,?,?,?,?)", (run_id, instance_id, graph_id, "running", now, now))
+    return get_run(run_id, instance_id)
+
+
+def update_run(run_id: str, status: str | None = None, steps: list | None = None,
+               output: dict | None = None, error: dict | None = None) -> None:
+    fields: dict = {"updated_at": _now()}
+    if status is not None:
+        fields["status"] = status
+    if steps is not None:
+        fields["steps_json"] = _json(steps)
+    if output is not None:
+        fields["output_json"] = _json(output)
+    if error is not None:
+        fields["error_json"] = _json(error)
+    assignments = ", ".join(f"{k}=?" for k in fields)
+    with _lock, connect() as conn:
+        _ensure_nodes_schema(conn)
+        conn.execute(f"UPDATE node_runs SET {assignments} WHERE id=?", (*fields.values(), run_id))
+
+
+def get_run(run_id: str, instance_id: str | None = None) -> dict | None:
+    """Fetch a run. instance_id=None skips the scope check (media playback only)."""
+    with _lock, connect() as conn:
+        _ensure_nodes_schema(conn)
+        if instance_id is None:
+            row = conn.execute("SELECT * FROM node_runs WHERE id=?", (run_id,)).fetchone()
+        else:
+            row = conn.execute("SELECT * FROM node_runs WHERE id=? AND instance_id=?", (run_id, instance_id)).fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    d["steps"] = json.loads(d.pop("steps_json") or "[]")
+    d["output"] = json.loads(d.pop("output_json") or "{}")
+    d["error"] = json.loads(d.pop("error_json") or "{}")
+    return d
+
+
+def fail_interrupted_runs() -> int:
+    """A run lives in a background thread. After a restart, any run still marked
+    running was interrupted: mark it failed so the Flow screen does not spin forever."""
+    with _lock, connect() as conn:
+        _ensure_nodes_schema(conn)
+        cur = conn.execute(
+            "UPDATE node_runs SET status='failed', error_json=?, updated_at=? WHERE status='running'",
+            (_json({"message": "The studio restarted while this flow was running. Run it again.", "block": None}), _now()))
+    return cur.rowcount

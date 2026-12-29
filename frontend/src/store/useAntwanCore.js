@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  api, authHeaders, getApiKey, getInstanceId,
+  api, authHeaders, ensureNotifyPermission, getApiKey, getInstanceId,
+  normalizeJobs, pushBrowserNotification,
   setApiKey as persistApiKey, setInstanceId as persistInstanceId,
 } from "../api";
 
@@ -17,6 +18,8 @@ export function useAntwanCore(message) {
   const [presets, setPresets] = useState([]);
   const [templates, setTemplates] = useState([]);
   const [jobs, setJobs] = useState([]);
+  const [liveJobs, setLiveJobs] = useState(false);
+  const knownStatusRef = useRef({});
 
   const [submitting, setSubmitting] = useState(false);
   const [validating, setValidating] = useState(false);
@@ -98,6 +101,64 @@ export function useAntwanCore(message) {
     return () => clearInterval(id);
   }, [loadCredentials, loadHealth, loadJobs]);
 
+  // Live job feed (SSE). Keeps progress/stage moving and lets us alert the
+  // moment a video finishes; the 5 s poller above is the fallback.
+  useEffect(() => {
+    const ctrl = new AbortController();
+    let alive = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/jobs/stream", {
+          headers: authHeaders(),
+          signal: ctrl.signal,
+        });
+        if (!res.ok || !res.body) return;
+        setLiveJobs(true);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        while (alive) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const parts = buf.split("\n\n");
+          buf = parts.pop() || "";
+          for (const part of parts) {
+            const line = part.split("\n").find((l) => l.startsWith("data:"));
+            if (!line) continue;
+            try {
+              const list = JSON.parse(line.slice(5).trim());
+              if (Array.isArray(list)) setJobs(normalizeJobs(list));
+            } catch { /* ignore a malformed chunk */ }
+          }
+        }
+      } catch {
+        // Stream blocked/unsupported — polling keeps the studio correct.
+      } finally {
+        if (alive) setLiveJobs(false);
+      }
+    })();
+    return () => { alive = false; ctrl.abort(); };
+  }, [instanceId, apiKey]);
+
+  // Alert on transitions we missed while away (queued/running -> terminal).
+  useEffect(() => {
+    const prev = knownStatusRef.current;
+    for (const j of jobs) {
+      const before = prev[j.id];
+      if (before && before !== j.status) {
+        const label = (j.prompt || j.mode || "Video").slice(0, 60);
+        if (j.status === "completed") {
+          message.success(`Video ready · ${label}`);
+          pushBrowserNotification("Antwan · video ready", label);
+        } else if (j.status === "failed") {
+          message.error(`Job ${String(j.id).slice(0, 8)} failed`);
+        }
+      }
+      prev[j.id] = j.status;
+    }
+  }, [jobs, message]);
+
   useEffect(() => {
     if (!sessionId) { setMessages([]); return; }
     api.session(sessionId)
@@ -110,6 +171,7 @@ export function useAntwanCore(message) {
     setSubmitting(true);
     try {
       await api.createJob(formData);
+      ensureNotifyPermission();   // ask now, while the click is a user gesture
       message.success("Video queued");
       await loadJobs();
       return true;
@@ -223,13 +285,12 @@ export function useAntwanCore(message) {
     try {
       const fd = new FormData();
       fd.append("message", text);
-      fd.append("session_id", sid);
-      fd.append("agent_profile", profile || "general");
+      fd.append("context", JSON.stringify({ profile: profile || "general" }));
       for (const f of files || []) {
         fd.append("files", f);
       }
 
-      const res = await fetch("/api/oris/chat/stream", {
+      const res = await fetch(`/api/oris/sessions/${encodeURIComponent(sid)}/messages/stream`, {
         method: "POST",
         headers: authHeaders(),
         body: fd,
@@ -256,13 +317,14 @@ export function useAntwanCore(message) {
               setMessages((prev) =>
                 prev.map((m) => (m.id === assistantId ? { ...m, content: `Thinking: ${evt.text}` } : m))
               );
-            } else if (evt.type === "tool" && evt.name) {
+            } else if (evt.type === "tool" && evt.step?.tool) {
+              const label = String(evt.step.tool).replace(/_/g, " ");
               setMessages((prev) =>
-                prev.map((m) => (m.id === assistantId ? { ...m, content: `Running ${evt.name}…` } : m))
+                prev.map((m) => (m.id === assistantId ? { ...m, content: `Running ${label}…` } : m))
               );
-            } else if (evt.type === "final" && evt.reply) {
+            } else if (evt.type === "final" && evt.text) {
               setMessages((prev) =>
-                prev.map((m) => (m.id === assistantId ? { ...m, content: evt.reply } : m))
+                prev.map((m) => (m.id === assistantId ? { ...m, content: evt.text } : m))
               );
             } else if (evt.type === "error" && evt.message) {
               setAgentError(evt.message);
@@ -299,6 +361,7 @@ export function useAntwanCore(message) {
     setApiKeyState(getApiKey());
     setSessionId(null);
     setMessages([]);
+    knownStatusRef.current = {};
     message.success(`Switched to instance "${clean}"`);
     loadHealth();
     loadCredentials();
@@ -314,7 +377,7 @@ export function useAntwanCore(message) {
   }), [credStatus, health, jobs]);
 
   return {
-    health, credStatus, models, presets, templates, jobs, loadJobs,
+    health, credStatus, models, presets, templates, jobs, liveJobs, loadJobs,
     instanceId, switchInstance,
     apiKey, updateApiKey,
     submitting, validating, formError, wangpResult, submitJob, validateJob,

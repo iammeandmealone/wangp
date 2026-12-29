@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import hashlib
 import io
 import json
 import mimetypes
@@ -43,6 +44,10 @@ FRONTEND_DIR = _DIST_DIR if (_DIST_DIR / "index.html").exists() else (_REPO_ROOT
 async def lifespan(_app: FastAPI):
     config.ensure_dirs()
     start_worker()
+    try:
+        db.fail_interrupted_runs()
+    except Exception:  # never block startup on bookkeeping
+        pass
     try:
         yield
     finally:
@@ -269,6 +274,38 @@ def list_jobs(limit: int = 100, x_instance_id: str | None = Header(default=None)
     inst = "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-") or None
     # Only expose basenames for outputs/inputs in list view + a playable URL.
     return {"jobs": [_public_job(j) for j in db.list_jobs(limit=max(1, min(limit, 500)), instance_id=inst)]}
+
+
+@app.get("/api/jobs/stream")
+async def stream_jobs(x_instance_id: str | None = Header(default=None)):
+    """Live job feed (Server-Sent Events): the same public rows as
+    GET /api/jobs, pushed whenever anything changes (1 Hz DB poll).
+
+    The studio uses this for live progress/stage and completion alerts;
+    the regular poller stays as the fallback when a proxy blocks SSE.
+    """
+    inst = "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-") or None
+
+    async def events():
+        last_sig = None
+        while True:
+            try:
+                rows = [_public_job(j) for j in db.list_jobs(200, instance_id=inst)]
+                payload = json.dumps(rows, separators=(",", ":"), sort_keys=True)
+                sig = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+                if sig != last_sig:
+                    last_sig = sig
+                    yield f"data: {payload}\n\n"
+            except Exception:
+                # A transient DB error must not kill the stream.
+                yield ": keep-alive\n\n"
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/api/jobs/{job_id}")
@@ -612,6 +649,136 @@ async def agent_send_message_stream(
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# --- Antwan Nodes: block graphs (Scratch-style) ------------------------------ #
+def _instance_scope(x_instance_id: str | None) -> str:
+    return "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-") or "default"
+
+
+@app.get("/api/nodes/kinds")
+def nodes_kinds():
+    from . import nodes
+    return {"kinds": nodes.KINDS, "max_blocks": nodes.MAX_BLOCKS}
+
+
+@app.post("/api/nodes/check")
+def nodes_check(payload: dict = Body(...), x_api_key: str | None = Header(default=None)):
+    from . import nodes
+    _check_key(x_api_key)
+    return nodes.check(payload.get("blocks") or [])
+
+
+@app.get("/api/nodes/graphs")
+def nodes_list(x_instance_id: str | None = Header(default=None), x_api_key: str | None = Header(default=None)):
+    _check_key(x_api_key)
+    return {"graphs": db.list_graphs(_instance_scope(x_instance_id))}
+
+
+@app.post("/api/nodes/graphs", status_code=201)
+def nodes_save(payload: dict = Body(...), x_instance_id: str | None = Header(default=None),
+               x_api_key: str | None = Header(default=None)):
+    """Save a graph. Drafts with errors are allowed; running them is not."""
+    from . import nodes
+    _check_key(x_api_key)
+    name = str(payload.get("name") or "Untitled graph").strip()[:80] or "Untitled graph"
+    blocks = payload.get("blocks") or []
+    if not isinstance(blocks, list) or len(blocks) > nodes.MAX_BLOCKS:
+        raise HTTPException(422, f"blocks must be a list of at most {nodes.MAX_BLOCKS}")
+    graph_id = payload.get("id") or None
+    saved = db.save_graph(_instance_scope(x_instance_id), name, blocks, graph_id=graph_id)
+    if saved is None:
+        raise HTTPException(404, "graph not found")
+    return {"graph": saved, "check": nodes.check(blocks)}
+
+
+@app.get("/api/nodes/graphs/{graph_id}")
+def nodes_get(graph_id: str, x_instance_id: str | None = Header(default=None), x_api_key: str | None = Header(default=None)):
+    _check_key(x_api_key)
+    graph = db.get_graph(graph_id, _instance_scope(x_instance_id))
+    if not graph:
+        raise HTTPException(404, "graph not found")
+    return graph
+
+
+@app.delete("/api/nodes/graphs/{graph_id}", status_code=204)
+def nodes_delete(graph_id: str, x_instance_id: str | None = Header(default=None), x_api_key: str | None = Header(default=None)):
+    _check_key(x_api_key)
+    if not db.delete_graph(graph_id, _instance_scope(x_instance_id)):
+        raise HTTPException(404, "graph not found")
+    return None
+
+
+@app.post("/api/nodes/graphs/{graph_id}/run", status_code=202)
+def nodes_run(graph_id: str, x_instance_id: str | None = Header(default=None), x_api_key: str | None = Header(default=None)):
+    from . import nodes
+    _check_key(x_api_key)
+    scope = _instance_scope(x_instance_id)
+    graph = db.get_graph(graph_id, scope)
+    if not graph:
+        raise HTTPException(404, "graph not found")
+    verdict = nodes.check(graph["blocks"])
+    if not verdict["ok"]:
+        raise HTTPException(422, verdict["errors"])
+    return nodes.start_run(scope, graph_id, verdict["blocks"])
+
+
+@app.get("/api/nodes/runs/{run_id}/output")
+def nodes_run_output(run_id: str):
+    """Stream a finished run's still or video. Media elements cannot send the
+    studio headers, so this is keyed by the run id (a random 128-bit hex); the
+    file must sit inside the outputs or uploads folder, like the job media route."""
+    if not re.fullmatch(r"[a-f0-9]{32}", run_id):
+        raise HTTPException(404, "output not found")
+    run_row = db.get_run(run_id)
+    raw = ((run_row or {}).get("output") or {}).get("path")
+    if not raw:
+        raise HTTPException(404, "output not found")
+    candidate = Path(raw).resolve()
+    roots = (config.OUTPUT_DIR.resolve(), config.UPLOAD_DIR.resolve())
+    if not candidate.is_file() or not any(candidate.is_relative_to(root) for root in roots):
+        raise HTTPException(404, "output not found")
+    media = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
+    return FileResponse(candidate, media_type=media, filename=candidate.name)
+
+
+@app.get("/api/nodes/runs/{run_id}")
+def nodes_run_status(run_id: str, x_instance_id: str | None = Header(default=None), x_api_key: str | None = Header(default=None)):
+    _check_key(x_api_key)
+    run_row = db.get_run(run_id, _instance_scope(x_instance_id))
+    if not run_row:
+        raise HTTPException(404, "run not found")
+    return run_row
+
+
+@app.post("/api/oris/script/check")
+def oris_script_check(payload: dict = Body(...), x_api_key: str | None = Header(default=None)):
+    """Parse + type-check an Oris Script without running it (for editors/linters)."""
+    from . import oscript
+    _check_key(x_api_key)
+    profile = payload.get("profile") or "general"
+    try:
+        program = oscript.check(oscript.parse(str(payload.get("source") or "")),
+                                set(oris.AGENT_PROFILES.get(profile, oris.AGENT_PROFILES["general"])["tools"]))
+    except oscript.ScriptError as exc:
+        return {"ok": False, "error": exc.to_dict()}
+    return {"ok": True, "statements": len(program.body), "tools": program.tools}
+
+
+@app.post("/api/oris/sessions/{session_id}/script")
+def oris_script_run(session_id: str, payload: dict = Body(...), x_api_key: str | None = Header(default=None)):
+    """Run an Oris Script in a chat session. Syntax/scope errors return 422 before anything is queued."""
+    _check_key(x_api_key)
+    if not agent.get_session(session_id):
+        raise HTTPException(404, "session not found")
+    context = payload.get("context") or {}
+    if not isinstance(context, dict):
+        raise HTTPException(422, "context must be a JSON object")
+    result = oris.run_script(session_id, str(payload.get("source") or ""),
+                             str(payload.get("profile") or "general"), context)
+    if not result["ok"] and result.get("stage") == "check":
+        raise HTTPException(422, result["error"])
+    return result
 
 
 @app.post("/api/antwan/sessions/{session_id}/series", status_code=201)

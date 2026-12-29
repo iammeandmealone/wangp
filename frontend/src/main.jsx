@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App as AntApp, ConfigProvider, theme } from "antd";
 import "antd/dist/reset.css";
 import App from "./App.jsx";
+import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import "./index.css";
 
 createRoot(document.getElementById("root")).render(
@@ -34,7 +35,9 @@ createRoot(document.getElementById("root")).render(
       }}
     >
       <AntApp>
-        <App />
+        <ErrorBoundary>
+          <App />
+        </ErrorBoundary>
       </AntApp>
     </ConfigProvider>
   </React.StrictMode>
