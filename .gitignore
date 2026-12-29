@@ -25,3 +25,5 @@ frontend/dist/
 WanGP/
 
 tests/data/
+
+e2e/node_modules/
