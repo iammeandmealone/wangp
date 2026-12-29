@@ -266,6 +266,18 @@ image inspection/vision, audio/3D/world tools, external MCP agents.
 
 ## Run it
 
+**Quick start (any Mac or Linux machine with Python 3, Node.js, and npm):**
+
+```bash
+./run.sh          # sets everything up on first run, then starts http://localhost:8000
+```
+
+`run.sh` creates the Python environment, installs the packages, builds the web
+app, and starts the server. Change the port with `PORT=9000 ./run.sh`. To use
+the built-in demo pipeline with no GPU, run `WANGP_MODE=live ./run.sh`. For AI
+generation, leave the default Colab mode and paste the bridge URL and token in
+Setup. Docker users can run `docker compose up --build` instead.
+
 ### 1. Live mode (no GPU, no WanGP) — works anywhere, real processing
 
 ```bash

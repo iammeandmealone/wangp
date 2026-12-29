@@ -75,3 +75,14 @@ class TestEntrypoint:
         r = self._run({"WANGP_API_KEY": "k" * 32})
         assert r.returncode == 0
         assert "WANGP_COLAB_URL is empty" in r.stderr
+
+
+def test_run_sh_is_executable_valid_bash_and_documented():
+    import os
+    import subprocess
+
+    script = Path(__file__).resolve().parents[1] / "run.sh"
+    assert os.access(script, os.X_OK)
+    assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
+    assert "uvicorn backend.app.main:app" in script.read_text()
+    assert "./run.sh" in (script.parent / "README.md").read_text()
