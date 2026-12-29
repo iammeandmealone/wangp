@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import hashlib
 import io
 import json
 import mimetypes
@@ -269,6 +270,38 @@ def list_jobs(limit: int = 100, x_instance_id: str | None = Header(default=None)
     inst = "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-") or None
     # Only expose basenames for outputs/inputs in list view + a playable URL.
     return {"jobs": [_public_job(j) for j in db.list_jobs(limit=max(1, min(limit, 500)), instance_id=inst)]}
+
+
+@app.get("/api/jobs/stream")
+async def stream_jobs(x_instance_id: str | None = Header(default=None)):
+    """Live job feed (Server-Sent Events): the same public rows as
+    GET /api/jobs, pushed whenever anything changes (1 Hz DB poll).
+
+    The studio uses this for live progress/stage and completion alerts;
+    the regular poller stays as the fallback when a proxy blocks SSE.
+    """
+    inst = "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-") or None
+
+    async def events():
+        last_sig = None
+        while True:
+            try:
+                rows = [_public_job(j) for j in db.list_jobs(200, instance_id=inst)]
+                payload = json.dumps(rows, separators=(",", ":"), sort_keys=True)
+                sig = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+                if sig != last_sig:
+                    last_sig = sig
+                    yield f"data: {payload}\n\n"
+            except Exception:
+                # A transient DB error must not kill the stream.
+                yield ": keep-alive\n\n"
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/api/jobs/{job_id}")

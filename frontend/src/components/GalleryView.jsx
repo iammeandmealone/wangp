@@ -1,19 +1,22 @@
 import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Button, Card, Col, Empty, Modal, Row, Select, Space, Typography, message } from "antd";
-import { CopyOutlined, DownloadOutlined, ExpandOutlined } from "@ant-design/icons";
+import { Button, Card, Col, Empty, Input, Modal, Row, Select, Space, Typography, message } from "antd";
+import { CopyOutlined, DownloadOutlined, ExpandOutlined, SearchOutlined } from "@ant-design/icons";
 
 const { Paragraph } = Typography;
 
 export default function GalleryView({ jobs = [], onGoCreate }) {
   const [modeFilter, setModeFilter] = useState("all");
+  const [search, setSearch] = useState("");
   const [previewItem, setPreviewItem] = useState(null);
 
   const items = useMemo(() => {
+    const q = search.trim().toLowerCase();
     const out = [];
     for (const j of jobs) {
       if (j.status !== "completed") continue;
       if (modeFilter !== "all" && j.mode !== modeFilter) continue;
+      if (q && !(j.prompt || "").toLowerCase().includes(q)) continue;
       for (const f of j.outputs || []) {
         const url = f.url || `/api/jobs/${j.id}/files/${f.filename}`;
         if (!String(url).match(/\.(mp4|webm|mov)$/i)) continue;
@@ -21,7 +24,7 @@ export default function GalleryView({ jobs = [], onGoCreate }) {
       }
     }
     return out;
-  }, [jobs, modeFilter]);
+  }, [jobs, modeFilter, search]);
 
   if (items.length === 0 && modeFilter === "all") {
     return (
@@ -45,6 +48,13 @@ export default function GalleryView({ jobs = [], onGoCreate }) {
               { value: "image_to_video", label: "Image → Video" },
               { value: "video_recreate", label: "Recreate" },
             ]}
+          />
+          <Input.Search
+            allowClear
+            placeholder="Search prompts…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{ width: 220 }}
           />
           <span>{items.length} {items.length === 1 ? "video" : "videos"}</span>
         </Space>

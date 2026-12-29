@@ -109,3 +109,14 @@ def test_ui_status_contract_completed_is_the_worker_succeeded():
     assert "api.jobs(" in core
     for view in ("JobsView.jsx", "GalleryView.jsx", "OrisView.jsx"):
         assert "completed" in _read(f"frontend/src/components/{view}")
+
+
+def test_core_streams_live_jobs_and_alerts_on_completion():
+    core = _read("frontend/src/store/useAntwanCore.js")
+    assert "/api/jobs/stream" in core
+    assert "liveJobs" in core
+    assert "pushBrowserNotification" in core and "ensureNotifyPermission" in core
+    jobs = _read("frontend/src/components/JobsView.jsx")
+    assert "job.stage" in jobs
+    gallery = _read("frontend/src/components/GalleryView.jsx")
+    assert "Search prompts" in gallery

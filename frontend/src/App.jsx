@@ -112,6 +112,7 @@ export default function App() {
           </button>
           <div className="studio-console-line">
             ~/antwan@{core.instanceId}$ {core.runningCount}r · {core.queuedCount}q
+            {core.liveJobs ? " · live" : ""}
           </div>
         </div>
       </aside>

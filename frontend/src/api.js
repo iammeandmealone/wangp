@@ -56,6 +56,29 @@ export function normalizeJobs(list) {
   return (Array.isArray(list) ? list : []).map(normalizeJob);
 }
 
+/** Ask (once, from a user gesture) so finished videos can alert you. */
+export function ensureNotifyPermission() {
+  try {
+    if (typeof Notification === "undefined") return "unsupported";
+    if (Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
+    }
+    return Notification.permission;
+  } catch {
+    return "unsupported";
+  }
+}
+
+export function pushBrowserNotification(title, body) {
+  try {
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return false;
+    new Notification(title, { body });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function apiJson(url, opts = {}) {
   const res = await fetch(url, {
     ...opts,

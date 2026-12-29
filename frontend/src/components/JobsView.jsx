@@ -131,7 +131,21 @@ export default function JobsView({
                   </Paragraph>
 
                   {(job.status === "running" || job.status === "queued") && (
-                    <Progress percent={Math.round(job.progress || 0)} size="small" style={{ marginBottom: 10 }} />
+                    <>
+                      <Progress
+                        percent={Math.round(job.progress || 0)}
+                        size="small"
+                        status={job.status === "queued" ? "normal" : "active"}
+                        style={{ marginBottom: 4 }}
+                      />
+                      <Text
+                        type="secondary"
+                        className="wv-job-stage"
+                        style={{ display: "block", fontSize: 12, marginBottom: 10 }}
+                      >
+                        {job.stage || (job.status === "queued" ? "Waiting in queue" : "Working…")}
+                      </Text>
+                    </>
                   )}
 
                   {job.error && (
