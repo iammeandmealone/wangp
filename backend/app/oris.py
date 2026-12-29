@@ -775,12 +775,6 @@ def _preflight(mode: str, params: dict, attachments: list[Path]) -> dict:
                     errors.append(f"{_label} must be at least 1 (got {params[_key]!r}).")
             except (TypeError, ValueError):
                 errors.append(f"{_label} must be a number (got {params[_key]!r}).")
-    frames = params.get("video_length")
-    try:
-        if frames is not None and int(frames) > 240 and config.WANGP_MODE == "live":
-            warnings.append(f"Live CPU pipeline caps frames at 240 (requested {frames}).")
-    except Exception:
-        pass
     if model_type == "ltx2_25_22B_distilled" and params.get("num_inference_steps") not in (None, 8):
         warnings.append(f"LTX 2.5 Distilled is an 8-step model (requested {params.get('num_inference_steps')} steps).")
     return {"ok": not errors, "errors": errors, "warnings": warnings,

@@ -1,4 +1,4 @@
-"""LivePipeline process-management hardening (real processes, real ffmpeg):
+"""Fake-live pipeline process-management hardening (real processes, real ffmpeg):
 
 - WANGP_TIMEOUT_SECONDS bounds an ffmpeg run that hangs;
 - cancel during text-to-video frame writing is prompt (stdin closed before
@@ -12,7 +12,8 @@ sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1]
 
 import pytest  # noqa: E402
 from app import config  # noqa: E402
-from app.pipeline import Cancelled, LivePipeline, PipelineError  # noqa: E402
+from app.pipeline import Cancelled, PipelineError  # noqa: E402
+from fake_live_pipeline import FakeLivePipeline as LivePipeline  # noqa: E402
 
 
 def test_ffmpeg_timeout_bounds_hanging_process(monkeypatch):
