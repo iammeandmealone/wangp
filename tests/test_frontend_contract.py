@@ -92,3 +92,14 @@ def test_app_uses_url_routes_for_every_page():
     assert 'path="*"' in app  # unknown client paths land on Oris, not a blank page
     main = (ROOT / "frontend/src/main.tsx").read_text()
     assert "<BrowserRouter>" in main
+
+
+def test_server_state_goes_through_react_query():
+    store = (ROOT / "frontend/src/store/useAntwanCore.ts").read_text()
+    # reads are queries, writes are mutations, SSE writes into the jobs cache
+    assert "useQuery(" in store and "useMutation(" in store
+    assert 'setQueryData<Job[]>(["jobs", ...scope]' in store
+    # cache keys carry the instance and access key so switching starts clean
+    assert 'queryKey: ["jobs", ...scope]' in store
+    main = (ROOT / "frontend/src/main.tsx").read_text()
+    assert "QueryClientProvider" in main

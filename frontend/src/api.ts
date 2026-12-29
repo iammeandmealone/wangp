@@ -141,7 +141,7 @@ export const api = {
   retryJob: (id: string) => apiJson<Job>(`/api/jobs/${id}/retry`, { method: "POST" }),
   deleteJob: (id: string) => apiJson<unknown>(`/api/jobs/${id}`, { method: "DELETE" }),
   validateWangp: (formData: FormData) => apiJson<Record<string, unknown>>("/api/wangp/dry-run", { method: "POST", body: formData }),
-  sessions: () => apiJson<OrisSession[]>("/api/oris/sessions"),
+  sessions: () => apiJson<OrisSession[] | { sessions?: OrisSession[] }>("/api/oris/sessions"),
   session: (id: string) => apiJson<OrisSession>(`/api/oris/sessions/${id}`),
   createSession: (title: string) =>
     apiJson<OrisSession>("/api/oris/sessions", {
