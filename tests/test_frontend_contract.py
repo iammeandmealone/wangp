@@ -58,3 +58,12 @@ def test_flow_editor_is_magnetic_and_id_based():
     assert "splitStack" in view and "joinStack" in view
     # Finish and the hat stay fixed; Run needs a valid stack
     assert "disabled={!verdict.ok" in view
+
+
+def test_long_press_drag_is_wired_with_guards():
+    view = (ROOT / "frontend/src/components/NodesView.jsx").read_text()
+    assert "HOLD_MS" in view and "HOLD_SLOP_PX" in view
+    # a press on a field or button never starts a drag
+    assert "NOT_DRAGGABLE" in view and "closest(NOT_DRAGGABLE)" in view
+    # moving before the hold completes cancels it, so page scrolling still works
+    assert "cancelHold" in view and "onPointerMove={onPressMove}" in view

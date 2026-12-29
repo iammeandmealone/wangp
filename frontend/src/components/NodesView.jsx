@@ -144,9 +144,43 @@ function BlockCard({ spec, block, error, running, grip, canUp, canDown, onUp, on
   );
 }
 
-/** A middle block inside the magnetic stack: lifts, follows, and snaps. */
+const HOLD_MS = 280;
+const HOLD_SLOP_PX = 8;
+const NOT_DRAGGABLE = "input, textarea, select, button, a, .ant-select, .ant-input-number, .ant-input, .ant-btn";
+
+/** A middle block inside the magnetic stack: lifts, follows, and snaps.
+ *  Pick it up by the grip, or hold the block body for a moment (touch or mouse).
+ *  Moving before the hold completes scrolls the page as usual. */
 function StackItem({ block, spec, error, running, index, count, onParam, onUp, onDown, onRemove }) {
   const controls = useDragControls();
+  const press = useRef(null);
+
+  const cancelHold = () => {
+    if (press.current) {
+      clearTimeout(press.current.timer);
+      press.current = null;
+    }
+  };
+  const onPressStart = (e) => {
+    if (running || e.button > 0) return;
+    if (e.target.closest(NOT_DRAGGABLE)) return;
+    const native = e.nativeEvent;
+    const origin = { x: e.clientX, y: e.clientY };
+    cancelHold();
+    press.current = {
+      origin,
+      timer: setTimeout(() => {
+        press.current = null;
+        controls.start(native);
+        if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(12);
+      }, HOLD_MS),
+    };
+  };
+  const onPressMove = (e) => {
+    const p = press.current;
+    if (p && Math.hypot(e.clientX - p.origin.x, e.clientY - p.origin.y) > HOLD_SLOP_PX) cancelHold();
+  };
+
   return (
     <Reorder.Item
       value={block}
@@ -154,6 +188,11 @@ function StackItem({ block, spec, error, running, index, count, onParam, onUp, o
       dragControls={controls}
       as="div"
       className="nodes-item"
+      onPointerDown={onPressStart}
+      onPointerMove={onPressMove}
+      onPointerUp={cancelHold}
+      onPointerCancel={cancelHold}
+      onPointerLeave={cancelHold}
       initial={{ opacity: 0, scale: 0.96 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.96 }}
