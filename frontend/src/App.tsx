@@ -5,6 +5,7 @@ import { Bot, CircleHelp, LayoutGrid, ListVideo, Plus, Settings, Workflow } from
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import { useAntwanCore } from "./store/useAntwanCore";
 import type { Job } from "./types";
+import { API_ERROR_EVENT, AUTH_REQUIRED_EVENT, ApiError, friendlyError } from "./api";
 import CreateView from "./components/CreateView";
 import JobsView from "./components/JobsView";
 import GalleryView from "./components/GalleryView";
@@ -47,6 +48,28 @@ export default function App() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const activeNav = navForPath(pathname);
+
+  // One place that explains API failures: a missing key sends you to Setup,
+  // and any other failure shows once (keyed, so a repeat updates the same toast).
+  useEffect(() => {
+    const onAuth = () => {
+      message.warning({ key: "auth", content: "This studio needs an access key. Add it in Setup.", duration: 5 });
+      if (!pathname.startsWith("/setup")) navigate("/setup");
+    };
+    const onError = (evt: Event) => {
+      const err = (evt as CustomEvent<unknown>).detail;
+      if (err instanceof ApiError && err.status === 401) return;
+      const key = err instanceof ApiError ? err.code : "error";
+      message.error({ key, content: friendlyError(err), duration: 4 });
+    };
+    window.addEventListener(AUTH_REQUIRED_EVENT, onAuth);
+    window.addEventListener(API_ERROR_EVENT, onError);
+    return () => {
+      window.removeEventListener(AUTH_REQUIRED_EVENT, onAuth);
+      window.removeEventListener(API_ERROR_EVENT, onError);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [message, navigate]);
   const page = activeNav.key;
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [reuseJob, setReuseJob] = useState<ReuseJob | null>(null);

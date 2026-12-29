@@ -83,23 +83,103 @@ export function pushBrowserNotification(title: string, body: string): boolean {
   }
 }
 
-export async function apiJson<T = unknown>(url: string, opts: RequestInit = {}): Promise<T> {
-  const res = await fetch(url, {
-    ...opts,
-    headers: authHeaders(opts.headers),
+export const AUTH_REQUIRED_EVENT = "antwan:auth-required";
+export const API_ERROR_EVENT = "antwan:api-error";
+
+export interface FieldError { loc: string; msg: string }
+
+/** A failed API call, with what the UI needs to explain it. */
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  requestId?: string;
+  fields?: FieldError[];
+  /** True for failures worth retrying (network drop, gateway/timeout). */
+  retryable: boolean;
+
+  constructor(message: string, opts: { status?: number; code?: string; requestId?: string; fields?: FieldError[]; retryable?: boolean } = {}) {
+    super(message);
+    this.name = "ApiError";
+    this.status = opts.status ?? 0;
+    this.code = opts.code ?? "error";
+    this.requestId = opts.requestId;
+    this.fields = opts.fields;
+    this.retryable = opts.retryable ?? false;
+  }
+}
+
+const NETWORK_MESSAGE = "Can't reach the studio server. Check your connection and try again.";
+const RETRY_STATUS = new Set([502, 503, 504]);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const FRIENDLY_BY_STATUS: Record<number, string> = {
+  400: "That request wasn't valid.",
+  401: "This studio needs an access key. Add it in Setup.",
+  403: "You don't have access to that.",
+  404: "That item no longer exists.",
+  409: "That conflicts with the current state. Refresh and try again.",
+  413: "That file is too large.",
+  429: "Too many requests. Wait a moment and try again.",
+  502: "The studio's GPU link is unavailable right now.",
+  503: "The studio is temporarily unavailable.",
+  504: "The studio took too long to respond. Try again.",
+};
+
+/** Build an ApiError from a failed response body (FastAPI detail or the unified error shape). */
+export function errorFromResponse(res: Response, text: string): ApiError {
+  let data: { detail?: unknown; error?: { code?: string; message?: string; request_id?: string; fields?: FieldError[] } } | null = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+  const requestId = data?.error?.request_id || res.headers.get("X-Request-ID") || undefined;
+  const serverMessage =
+    data?.error?.message ||
+    (typeof data?.detail === "string" ? data.detail : "");
+  const status = res.status;
+  // 422 and other 4xx messages from the server are specific: show them. Generic ones get our wording.
+  const message = status >= 500 || !serverMessage || status === 401 || status === 404
+    ? (FRIENDLY_BY_STATUS[status] || serverMessage || `Request failed (${status}).`)
+    : serverMessage;
+  return new ApiError(message, {
+    status,
+    code: data?.error?.code || (status === 401 ? "unauthorized" : `http_${status}`),
+    requestId,
+    fields: data?.error?.fields,
+    retryable: RETRY_STATUS.has(status),
   });
-  const text = await res.text();
-  let data: { detail?: unknown; message?: unknown } | null = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = null;
+}
+
+/** Text for a toast or inline alert. Server errors also carry a reference id for support. */
+export function friendlyError(err: unknown, fallback = "Something went wrong."): string {
+  if (err instanceof ApiError) {
+    if (err.status >= 500 && err.requestId) return `${err.message} (ref ${err.requestId.slice(0, 8)})`;
+    return err.message;
   }
-  if (!res.ok) {
-    const msg = data?.detail || data?.message || text || `Request failed (${res.status})`;
-    throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
+}
+
+export async function apiJson<T = unknown>(url: string, opts: RequestInit = {}): Promise<T> {
+  const method = (opts.method || "GET").toUpperCase();
+  // Reads are safe to retry on a blip; writes are not, so a job is never queued twice.
+  const attempts = method === "GET" ? 3 : 1;
+  for (let attempt = 0; ; attempt++) {
+    const last = attempt + 1 >= attempts;
+    let res: Response;
+    try {
+      res = await fetch(url, { ...opts, headers: authHeaders(opts.headers) });
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") throw err;
+      if (!last) { await sleep(400 * 2 ** attempt); continue; }
+      throw new ApiError(NETWORK_MESSAGE, { code: "network", retryable: true });
+    }
+    const text = await res.text();
+    if (res.ok) {
+      try { return (text ? JSON.parse(text) : null) as T; } catch { return null as T; }
+    }
+    if (RETRY_STATUS.has(res.status) && !last) { await sleep(400 * 2 ** attempt); continue; }
+    const error = errorFromResponse(res, text);
+    if (error.status === 401) window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT));
+    throw error;
   }
-  return data as T;
 }
 
 function jsonBody(method: string, payload: unknown): RequestInit {

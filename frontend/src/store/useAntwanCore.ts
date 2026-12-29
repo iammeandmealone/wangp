@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MessageInstance } from "antd/es/message/interface";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  api, authHeaders, ensureNotifyPermission, getApiKey, getInstanceId,
+  api, authHeaders, ensureNotifyPermission, errorFromResponse, friendlyError, getApiKey, getInstanceId,
   normalizeJobs, pushBrowserNotification,
   setApiKey as persistApiKey, setInstanceId as persistInstanceId,
 } from "../api";
@@ -29,8 +29,8 @@ function listOf<T>(data: ListLike<T>, key: string): T[] {
   return Array.isArray(wrapped) ? (wrapped as T[]) : [];
 }
 
-const errMsg = (err: unknown, fallback = ""): string =>
-  err instanceof Error ? err.message : fallback;
+const errMsg = (err: unknown, fallback = "Something went wrong."): string =>
+  friendlyError(err, fallback);
 
 const NO_JOBS: Job[] = [];
 const NO_MESSAGES: OrisMessage[] = [];
@@ -336,7 +336,7 @@ export function useAntwanCore(message: MessageInstance) {
         body: fd,
         signal: ctrl.signal,
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw errorFromResponse(res, await res.text());
       if (!res.body) throw new Error("Empty response from the chat stream");
 
       const reader = res.body.getReader();

@@ -103,3 +103,25 @@ def test_server_state_goes_through_react_query():
     assert 'queryKey: ["jobs", ...scope]' in store
     main = (ROOT / "frontend/src/main.tsx").read_text()
     assert "QueryClientProvider" in main
+
+
+def test_api_client_classifies_errors_and_retries_only_reads():
+    api = (ROOT / "frontend/src/api.ts").read_text()
+    assert "class ApiError extends Error" in api
+    # only GET retries; a write is never sent twice
+    assert 'method === "GET" ? 3 : 1' in api
+    # gateway blips are retryable, client errors are not
+    assert "RETRY_STATUS = new Set([502, 503, 504])" in api
+    # a missing or wrong key is announced, so the app can send you to Setup
+    assert "AUTH_REQUIRED_EVENT" in api and "status === 401" in api
+    # the unified error body is read, falling back to FastAPI's detail
+    assert "error?.message" in api and "data?.detail" in api
+
+
+def test_app_explains_api_failures_once():
+    app = (ROOT / "frontend/src/App.tsx").read_text()
+    assert "AUTH_REQUIRED_EVENT" in app and 'navigate("/setup")' in app
+    # keyed toasts update in place instead of stacking on every poll
+    assert "message.error({ key" in app
+    main = (ROOT / "frontend/src/main.tsx").read_text()
+    assert "QueryCache" in main and "API_ERROR_EVENT" in main
