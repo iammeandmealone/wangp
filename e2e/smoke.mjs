@@ -1,6 +1,6 @@
 // Browser smoke tests for a RUNNING Antwan Studio (start it with ./run.sh first).
 //   cd e2e && npm install && npm test
-//   BASE_URL=http://localhost:8000 FULL=1 npm test   # also submits jobs (slow; uses the live pipeline)
+//   BASE_URL=http://localhost:8000 FULL=1 npm test   # also submits jobs (slow; uses the configured pipeline, e.g. Colab)
 //   CHROMIUM_LIB_DIR=/path/with/libnss3  (only if Chromium reports missing shared libraries)
 // Checks: every page loads at phone width with no page errors or 5xx; the Create
 // form submits a text-to-video job; with FULL=1 also an image upload job and a

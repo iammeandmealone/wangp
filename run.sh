@@ -2,7 +2,6 @@
 # Antwan Studio: one command to set up and start the app.
 #   ./run.sh              set up anything missing, then start on http://localhost:8000
 #   PORT=9000 ./run.sh    use another port
-#   WANGP_MODE=live ./run.sh   the no-GPU demo pipeline (procedural video, no AI)
 # AI generation defaults to the Colab GPU bridge; paste its URL and token in Setup.
 set -euo pipefail
 

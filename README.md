@@ -119,7 +119,7 @@ FastAPI backend (backend/app/)
    ├── main.py        REST: POST/GET /api/jobs, cancel, retry, delete, file download
    ├── db.py          SQLite job store (queue, progress, inputs/outputs)
    ├── queue_worker.py  single FIFO worker — one GPU job at a time
-   ├── pipeline.py    Live (ffmpeg) | Cli (wgp.py --process) | Api (shared.api) | Colab (bridge) adapters
+   ├── pipeline.py    Cli (wgp.py --process) | Api (shared.api) | Colab (bridge) adapters
    └── oris.py        🤖 Oris (our own agent; Deepy as reference): sessions, model/template tools, planner → jobs above
    models_catalog.py  verified WanGP model ids shared by API + Oris
    │
@@ -137,7 +137,7 @@ optional `X-API-Key` auth, and a health banner showing which pipeline is live.
 Pipeline hardening: CLI stdout is read on a thread, so cancel/timeout fire even
 if WanGP goes silent, and CLI failures carry WanGP's last output in the job
 error; Colab polling tolerates transient tunnel blips (6 retries) before
-failing; `WANGP_TIMEOUT_SECONDS` optionally bounds cli/colab/api runs (0 = none); api mode polls `SessionJob.result(timeout=…)` so cancel/timeout work there too, understands WanGP's `StreamMessage`/`ProgressUpdate` callbacks, and surfaces `GenerationError` messages in the job error. Live ffmpeg runs honour the same timeout, cancel closes stdin before terminating (no 10s stall mid-render), and broken-pipe deaths report ffmpeg's real exit code instead of None. The Colab bridge itself bounds runs with `BRIDGE_JOB_TIMEOUT_SECONDS`, always reaps cancelled processes, compares tokens in constant time, and sweeps finished job dirs after `BRIDGE_RETENTION_SECONDS` (default 1h).
+failing; `WANGP_TIMEOUT_SECONDS` optionally bounds cli/colab/api runs (0 = none); api mode polls `SessionJob.result(timeout=…)` so cancel/timeout work there too, understands WanGP's `StreamMessage`/`ProgressUpdate` callbacks, and surfaces `GenerationError` messages in the job error. The Colab bridge itself bounds runs with `BRIDGE_JOB_TIMEOUT_SECONDS`, always reaps cancelled processes, compares tokens in constant time, and sweeps finished job dirs after `BRIDGE_RETENTION_SECONDS` (default 1h).
 The notebook steps also exist as runnable code — `python colab/colab_runner.py`
 (GPU check → clone/install WanGP → tunnel → bridge → READY box; `--detach`
 leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow` pauses between steps so you can follow along stage by stage (and check the website as each part comes up).
@@ -274,12 +274,11 @@ image inspection/vision, audio/3D/world tools, external MCP agents.
 ```
 
 `run.sh` creates the Python environment, installs the packages, builds the web
-app, and starts the server. Change the port with `PORT=9000 ./run.sh`. To use
-the built-in demo pipeline with no GPU, run `WANGP_MODE=live ./run.sh`. For AI
-generation, leave the default Colab mode and paste the bridge URL and token in
+app, and starts the server. Change the port with `PORT=9000 ./run.sh`. AI
+generation uses the default Colab mode: paste the bridge URL and token in
 Setup. Docker users can run `docker compose up --build` instead.
 
-### 1. Live mode (no GPU, no WanGP) — works anywhere, real processing
+### 1. Run locally (without Docker)
 
 ```bash
 # Frontend (Ant Design UI — React + Vite): build once, backend serves dist/
@@ -322,11 +321,11 @@ settings can be loaded back into Create with **Reuse settings** (mode, prompt,
 model, resolution, length, steps, seed, advanced JSON — re-attach media if
 the mode needs it).
 
-Live mode really renders/transforms video with ffmpeg: prompt→animated mp4,
-still image→zoompan mp4, reference video→keyword-graded mp4 (neon night, B&W,
-sepia, mirror, slow/fast, vertical...), prompt→PNG. It is classical processing,
-not AI diffusion — switch to `cli`/`api` on a GPU machine for WanGP models.
-There is deliberately no simulated/fake pipeline mode anywhere — every mode does real work. Tests:
+AI generation runs through the Colab GPU bridge (the default), or through `cli`/`api`
+on a GPU machine that has WanGP installed. There is no procedural or CPU-only
+mode in the product.
+
+Tests:
 
 ```bash
 pip install pytest httpx
@@ -477,7 +476,7 @@ recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`
 ```
 backend/app/{main,config,db,pipeline,queue_worker,oris,models_catalog}.py  API, config, SQLite, pipeline adapters, GPU queue, Oris model, model catalog  (+ antwan.py/agent.py/deepy.py shims)
 frontend/src/{main,App}.jsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Oris chat (Vite → dist/)
-tests/{test_api,test_oris,test_live_pipeline,test_colab_pipeline}.py  end-to-end tests (real live ffmpeg pipeline + real Colab bridge over HTTP)
+tests/{test_api,test_oris,test_live_pipeline,test_colab_pipeline}.py  end-to-end tests (a test-only ffmpeg stand-in pipeline + the real Colab bridge over HTTP)
 colab/                                             WanGP_Colab.ipynb + wangp_colab_bridge.py (runs inside a Colab GPU runtime)
 Dockerfile, docker-compose.yml, .env.example
 data/                                                    uploads/, outputs/, wangp.db (git-ignored)
