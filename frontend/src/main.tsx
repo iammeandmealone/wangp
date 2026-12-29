@@ -1,5 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { BrowserRouter } from "react-router";
 import { App as AntApp, ConfigProvider, theme } from "antd";
 import "antd/dist/reset.css";
 import App from "./App.jsx";
@@ -35,9 +36,11 @@ createRoot(document.getElementById("root")!).render(
       }}
     >
       <AntApp>
-        <ErrorBoundary>
-          <App />
-        </ErrorBoundary>
+        <BrowserRouter>
+          <ErrorBoundary>
+            <App />
+          </ErrorBoundary>
+        </BrowserRouter>
       </AntApp>
     </ConfigProvider>
   </React.StrictMode>

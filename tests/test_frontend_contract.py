@@ -84,3 +84,11 @@ def test_views_use_output_names_not_stripped_outputs():
         src = (ROOT / "frontend/src/components" / rel).read_text()
         assert ".outputs" not in src, rel
         assert "output_names" in src, rel
+
+
+def test_app_uses_url_routes_for_every_page():
+    app = (ROOT / "frontend/src/App.tsx").read_text()
+    assert "<Routes>" in app and 'path="/jobs"' in app and 'path="/flow"' in app
+    assert 'path="*"' in app  # unknown client paths land on Oris, not a blank page
+    main = (ROOT / "frontend/src/main.tsx").read_text()
+    assert "<BrowserRouter>" in main
