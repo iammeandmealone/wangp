@@ -3,7 +3,7 @@ import {
   Alert, Button, Card, Form, Input, Select, Space, Tag, Typography,
 } from "antd";
 import { ApiOutlined, SendOutlined } from "@ant-design/icons";
-import type { BridgeResult } from "../store/useAntwanCore";
+import type { BridgeResult, LlmResult } from "../store/useAntwanCore";
 import type { Credentials } from "../types";
 
 const { Paragraph } = Typography;
@@ -17,6 +17,9 @@ interface SetupViewProps {
   onSaveApiKey: (key: string) => void;
   onSave: (payload: Record<string, unknown>) => void;
   onTestBridge: () => void;
+  onTestLlm?: () => void;
+  llmTesting?: boolean;
+  llmResult?: LlmResult | null;
   onSendTestJob: () => void;
   saving: boolean;
   testing: boolean;
@@ -35,6 +38,9 @@ export default function SetupView({
   onSaveApiKey,
   onSave,
   onTestBridge,
+  onTestLlm,
+  llmTesting = false,
+  llmResult = null,
   onSendTestJob,
   saving,
   testing,
@@ -159,12 +165,27 @@ export default function SetupView({
             <Button icon={<ApiOutlined />} loading={testing} onClick={onTestBridge}>
               Test Colab bridge
             </Button>
+            {onTestLlm && (
+              <Button icon={<ApiOutlined />} loading={llmTesting} onClick={onTestLlm}>
+                Test LLM
+              </Button>
+            )}
             {onSendTestJob && (
               <Button onClick={onSendTestJob}>Send test job</Button>
             )}
             <Button onClick={applyOllamaPreset}>Use Ollama preset (no key)</Button>
           </Space>
         </Form>
+
+        {llmResult && (
+          <Alert
+            style={{ marginTop: 14 }}
+            type={llmResult.ok ? "success" : "error"}
+            showIcon
+            message={llmResult.ok ? "Oris LLM answered" : "Oris LLM check failed"}
+            description={llmResult.detail || ""}
+          />
+        )}
 
         {testResult && (
           <Alert
