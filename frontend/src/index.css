@@ -841,3 +841,14 @@ html, body { overflow-x: clip; }
   .studio-main, .studio-content, .wv-section-wrap { min-width: 0; }
   .wv-msg-body, .wv-job-card .ant-card-body, .job-error { overflow-wrap: anywhere; }
 }
+
+/* phone fix found in the browser pass: mode switcher and action row must fit the card */
+@media (max-width: 900px) {
+  .ant-segmented { display: flex; width: 100%; max-width: 100%; }
+  .ant-segmented-group { display: flex; width: 100%; }
+  .ant-segmented-item { flex: 1 1 0; min-width: 0; }
+  .ant-segmented .ant-segmented-item .ant-segmented-item-label { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; line-height: 1.2; padding: 7px 4px !important; font-size: 12.5px; text-align: center; }
+  .wv-submit-bar { flex-wrap: wrap; }
+  .wv-submit-bar .ant-btn { flex: 1 1 auto; min-width: 0; }
+  .wv-primary-btn { flex: 1 1 100%; }
+}
