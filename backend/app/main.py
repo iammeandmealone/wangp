@@ -647,6 +647,36 @@ async def agent_send_message_stream(
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+@app.post("/api/oris/script/check")
+def oris_script_check(payload: dict = Body(...), x_api_key: str | None = Header(default=None)):
+    """Parse + type-check an Oris Script without running it (for editors/linters)."""
+    from . import oscript
+    _check_key(x_api_key)
+    profile = payload.get("profile") or "general"
+    try:
+        program = oscript.check(oscript.parse(str(payload.get("source") or "")),
+                                set(oris.AGENT_PROFILES.get(profile, oris.AGENT_PROFILES["general"])["tools"]))
+    except oscript.ScriptError as exc:
+        return {"ok": False, "error": exc.to_dict()}
+    return {"ok": True, "statements": len(program.body), "tools": program.tools}
+
+
+@app.post("/api/oris/sessions/{session_id}/script")
+def oris_script_run(session_id: str, payload: dict = Body(...), x_api_key: str | None = Header(default=None)):
+    """Run an Oris Script in a chat session. Syntax/scope errors return 422 before anything is queued."""
+    _check_key(x_api_key)
+    if not agent.get_session(session_id):
+        raise HTTPException(404, "session not found")
+    context = payload.get("context") or {}
+    if not isinstance(context, dict):
+        raise HTTPException(422, "context must be a JSON object")
+    result = oris.run_script(session_id, str(payload.get("source") or ""),
+                             str(payload.get("profile") or "general"), context)
+    if not result["ok"] and result.get("stage") == "check":
+        raise HTTPException(422, result["error"])
+    return result
+
+
 @app.post("/api/antwan/sessions/{session_id}/series", status_code=201)
 @app.post("/api/oris/sessions/{session_id}/series", status_code=201)
 @app.post("/api/agent/sessions/{session_id}/series", status_code=201)

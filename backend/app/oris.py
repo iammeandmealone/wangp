@@ -38,7 +38,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, db, llm
+from . import config, db, llm, oscript
 from .models_catalog import NAMED_TEMPLATES, detect_model_alias, find_model, find_template, models_for_mode, template_by_alias, template_for
 from .pipeline import build_settings
 
@@ -1101,6 +1101,46 @@ def call_tool(session_id: str, name: str, params: dict, attachments: list[Path],
     so dispatch, error containment and result shape stay identical."""
     return execute_steps(session_id, [{"tool": name, "params": params or {}}],
                          attachments, context or {})[0]
+
+
+def run_script(session_id: str, source: str, profile: str = "general", context: dict | None = None) -> dict:
+    """Parse, check and run an Oris Script (see backend/app/oscript.py).
+
+    Static checks run before anything is queued: syntax, scope, and whether each
+    tool is allowed for the profile. Tool calls go through the normal dispatcher,
+    so queued generations use the same serial job queue as chat.
+    Returns {"ok": True, ...} on success; {"ok": False, "stage": "check"|"run", "error"}
+    otherwise. "check" failures never touch the database or the queue."""
+    prof = profile if profile in AGENT_PROFILES else "general"
+    try:
+        program = oscript.check(oscript.parse(source or ""), set(AGENT_PROFILES[prof]["tools"]))
+    except oscript.ScriptError as exc:
+        return {"ok": False, "stage": "check", "error": exc.to_dict()}
+
+    ctx = context or {}
+    trace: list[dict] = []
+
+    def call(name: str, params: dict) -> dict:
+        result = call_tool(session_id, name, params, [], ctx)
+        trace.append({"tool": name, "params": params, "result": result})
+        return result
+
+    user_msg = _add_message(session_id, "user", "[script]\n" + (source or "").strip())
+    try:
+        out = oscript.run(program, call)
+    except oscript.ScriptError as exc:
+        steps = [dict(t["result"], tool=t["tool"]) for t in trace]
+        _add_message(session_id, "assistant", f"Script stopped: {exc}", steps=steps)
+        return {"ok": False, "stage": "run", "error": exc.to_dict(), "steps": steps, "user_message": user_msg}
+
+    steps = [dict(t["result"], tool=t["tool"]) for t in trace]
+    reply = out["reply"] or f"Script finished ({out['calls']} tool call{'s' if out['calls'] != 1 else ''})."
+    job_ids = [t["result"]["job_id"] for t in trace if t["result"].get("job_id")]
+    if job_ids:
+        reply += f" Job(s) started: {', '.join(j[:8] + '…' for j in job_ids)}."
+    assistant_msg = _add_message(session_id, "assistant", reply, steps=steps)
+    return {"ok": True, "reply": reply, "steps": steps, "stopped": out["stopped"],
+            "user_message": user_msg, "assistant_message": assistant_msg}
 
 
 _VIDEO_OUT_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".gif"}  # WanGP may also return gifs
