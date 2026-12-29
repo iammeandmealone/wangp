@@ -1,0 +1,14 @@
+{
+  "name": "Antwan Studio",
+  "short_name": "Antwan",
+  "description": "AI video studio: create, track and download WanGP videos from your phone.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f6f4",
+  "theme_color": "#171717",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

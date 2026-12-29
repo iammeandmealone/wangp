@@ -153,6 +153,7 @@ export default function App() {
               <button
                 type="button"
                 className={`studio-copilot-toggle ${copilotOpen ? "active" : ""}`}
+                aria-expanded={copilotOpen}
                 onClick={() => setCopilotOpen((v) => !v)}
               >
                 <Bot size={14} />
@@ -259,7 +260,7 @@ export default function App() {
         >
           <div className="studio-copilot-head">
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Bot size={15} /> Oris</span>
-            <button type="button" className="studio-copilot-close" onClick={() => setCopilotOpen(false)}>×</button>
+            <button type="button" className="studio-copilot-close" aria-label="Close Oris" onClick={() => setCopilotOpen(false)}>×</button>
           </div>
           <div className="studio-copilot-body">
             <OrisView
@@ -288,6 +289,7 @@ export default function App() {
             key={item.key}
             type="button"
             className={page === item.key ? "active" : ""}
+            aria-current={page === item.key ? "page" : undefined}
             onClick={() => setPage(item.key)}
           >
             {item.icon}

@@ -739,9 +739,8 @@ html, body { overflow-x: clip; }
 .studio-copilot-body { padding: 12px; overflow-y: auto; flex: 1; }
 @media (max-width: 900px) {
   .studio-sidebar { display: none; }
-  .studio-copilot { display: none; }
   .studio-topbar { padding: 0 14px; }
-  .studio-content { padding: 14px 12px 84px; }
+  .studio-content { padding: 14px 12px calc(84px + env(safe-area-inset-bottom)); }
 }
 
 /* Prompt library + shortcut sheet */
@@ -762,3 +761,83 @@ html, body { overflow-x: clip; }
   border: 1px solid #d6d6d2; border-radius: 6px; font-family: inherit; background: #fff;
 }
 .studio-nav-kbd { margin-left: auto; font-size: 11px; opacity: 0.55; }
+
+/* ---------- phone pass (<=900px): app-style shell, thumb-reach actions ---------- */
+@media (max-width: 900px) {
+  /* Oris copilot becomes a full-screen sheet over the tab bar, not a hidden rail */
+  .studio-copilot {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    z-index: 1100;
+    border-left: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .studio-copilot-head { height: 56px; padding: 0 16px; padding-top: env(safe-area-inset-top); box-sizing: content-box; }
+  .studio-copilot-close { min-width: 44px; min-height: 44px; font-size: 22px; }
+  .studio-copilot-body { padding: 12px 12px 16px; }
+
+  /* topbar: one line, title + two actions; hide the mono status pill (it lives in Setup) */
+  .studio-topbar { height: 52px; padding-top: env(safe-area-inset-top); box-sizing: content-box; }
+  .studio-topbar-title { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .studio-topbar-meta { flex: none; }
+  .studio-copilot-toggle { min-height: 40px; padding: 6px 12px; font-size: 13px; }
+  .studio-meta-pill { display: none; }
+
+  /* tab bar: 44px+ targets, active state readable without colour alone */
+  .mobile-tabbar { height: calc(60px + env(safe-area-inset-bottom)); box-sizing: content-box; }
+  .mobile-tabbar button { min-height: 60px; min-width: 44px; }
+  .mobile-tabbar button.active span { text-decoration: underline; text-underline-offset: 4px; }
+  .mobile-tabbar button[aria-current="page"] { color: #171717; }
+
+  /* Create: the submit row docks above the tab bar so it is always in thumb reach */
+  .wv-submit-bar {
+    position: sticky;
+    bottom: calc(60px + env(safe-area-inset-bottom));
+    z-index: 5;
+    background: #ffffff;
+    border-top: 1px solid #e5e5e0;
+    padding: 10px 0 8px;
+    margin-top: 12px;
+  }
+  .wv-primary-btn { height: 50px; }
+  .wv-prompt-tools .ant-btn { min-height: 40px; }
+
+  /* Oris: sessions become a horizontal chip strip; chat fills the rest */
+  .wv-session-list {
+    flex-direction: row;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 4px;
+    margin-bottom: 8px;
+  }
+  .wv-session-list::-webkit-scrollbar { display: none; }
+  .wv-session-item { flex: none; max-width: 70vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 40px; }
+  .wv-chat-box { min-height: 0; max-height: calc(100dvh - 300px); }
+  .wv-chat-empty { padding: 36px 8px; }
+  .wv-chat-composer .ant-btn { min-height: 44px; }
+
+  /* Jobs/Gallery: tap targets and wrapping action rows */
+  .wv-job-card .ant-btn, .wv-gallery-card .ant-btn { min-height: 40px; }
+  .wv-job-head { flex-wrap: wrap; gap: 6px; }
+  .wv-toolbar { margin-bottom: 12px; }
+  .wv-toolbar .ant-select, .wv-toolbar .ant-input-affix-wrapper { min-width: 0; }
+}
+
+@media (max-width: 560px) {
+  .studio-brand-sub { display: none; }
+  .studio-copilot-toggle { padding: 6px 10px; }
+  .studio-content { padding-left: 10px; padding-right: 10px; }
+  .wv-section-wrap, .wv-create-wrap, .wv-setup-wrap { max-width: 100%; }
+  .wv-prompt-card textarea { font-size: 16px; }
+  .wv-prompt-library { width: min(300px, 80vw); }
+}
+
+/* keep the phone shell from scrolling sideways when a long prompt or path appears */
+@media (max-width: 900px) {
+  .studio-main, .studio-content, .wv-section-wrap { min-width: 0; }
+  .wv-msg-body, .wv-job-card .ant-card-body, .job-error { overflow-wrap: anywhere; }
+}
