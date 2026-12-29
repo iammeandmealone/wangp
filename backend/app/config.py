@@ -68,7 +68,7 @@ ORIS_LLM_API_KEY = (os.environ.get("ORIS_LLM_API_KEY") or os.environ.get("ANTWAN
 ORIS_LLM_BASE_URL = (os.environ.get("ORIS_LLM_BASE_URL") or os.environ.get("ANTWAN_LLM_BASE_URL") or "https://api.openai.com/v1").strip()
 ORIS_LLM_MODEL = (os.environ.get("ORIS_LLM_MODEL", "") or os.environ.get("ANTWAN_LLM_MODEL", "")).strip() or (ORIS_LLM_MODEL_DEFAULT if ORIS_LLM_API_KEY else "")
 ORIS_LLM_FALLBACK_MODEL = (os.environ.get("ORIS_LLM_FALLBACK_MODEL", "") or os.environ.get("ANTWAN_LLM_FALLBACK_MODEL", "")).strip() or ORIS_LLM_FALLBACK_MODEL_DEFAULT
-ORIS_LLM_TIMEOUT_SECONDS = int(os.environ.get("ORIS_LLM_TIMEOUT_SECONDS", "20") or 20)
+ORIS_LLM_TIMEOUT_SECONDS = int(os.environ.get("ORIS_LLM_TIMEOUT_SECONDS", "0") or 0)  # 0 = auto: 20s for OpenAI, 120s for self-hosted (Ollama)
 ORIS_LLM_MAX_RETRIES = int(os.environ.get("ORIS_LLM_MAX_RETRIES", "2") or 2)  # extra attempts per model on transient failures
 ORIS_LLM_RETRY_BACKOFF_SECONDS = float(os.environ.get("ORIS_LLM_RETRY_BACKOFF_SECONDS", "0.5") or 0.5)
 # app-name aliases (config.ANTWAN_LLM_* keeps working for older callers)
