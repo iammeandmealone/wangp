@@ -294,3 +294,33 @@ def test_public_job_lists_only_outputs_that_still_exist(tmp_path):
     gone = tmp_path / "deleted.mp4"
     out = m._public_job({"id": "j", "status": "succeeded", "outputs": [str(real), str(gone)]})
     assert out["output_names"] == ["kept.mp4"]
+
+
+def test_form_uploads_named_like_the_web_form_reach_the_job():
+    """The Create form posts start_image / ref_video, not `files`. Both must count as inputs,
+    otherwise image-to-video and recreate jobs fail with 'needs an upload'."""
+    png = (b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)  # only the extension is checked here
+    with TestClient(app) as client:
+        r = client.post("/api/jobs", data={"mode": "image_to_video", "prompt": "the still comes alive"},
+                        files={"start_image": ("still.png", png, "image/png")})
+        assert r.status_code == 201, r.text
+        assert r.json()["input_names"] == ["still.png"], r.json()
+
+        # with no image at all, the rule still rejects the job before it is queued
+        r = client.post("/api/jobs", data={"mode": "image_to_video", "prompt": "no image"})
+        assert r.status_code == 422, r.text
+
+        # the generic `files` list keeps working
+        r = client.post("/api/jobs", data={"mode": "image_to_video", "prompt": "generic"},
+                        files={"files": ("gen.png", png, "image/png")})
+        assert r.status_code == 201, r.text
+        assert r.json()["input_names"] == ["gen.png"], r.json()
+
+
+def test_recreate_reference_video_from_the_form_reaches_the_job():
+    fake_mp4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 16
+    with TestClient(app) as client:
+        r = client.post("/api/jobs", data={"mode": "video_recreate", "prompt": "same motion, new subject"},
+                        files={"ref_video": ("ref.mp4", fake_mp4, "video/mp4")})
+        assert r.status_code == 201, r.text
+        assert r.json()["input_names"] == ["ref.mp4"], r.json()

@@ -72,6 +72,12 @@ _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
 _VIDEO_SUFFIXES = (".mp4", ".mov", ".webm", ".mkv", ".avi")
 
 
+def _form_files(files, *named) -> list:
+    """The web form sends start_image / end_image / ref_video; the API also takes a generic
+    `files` list. Both end up in one list, so every mode's upload is seen."""
+    return [f for f in [*(files or []), *named] if f is not None and getattr(f, "filename", "")]
+
+
 def _validated_extra_settings(mode: str, prompt: str, files, settings_raw: str) -> dict:
     """Validate the shared job-form fields; return the parsed settings dict."""
     if mode not in JOB_MODES:
@@ -175,6 +181,9 @@ async def wangp_validate(
     seed: int = Form(-1),
     settings: str = Form("{}"),
     files: list[UploadFile] = File(default=[]),
+    start_image: UploadFile | None = File(default=None),
+    end_image: UploadFile | None = File(default=None),
+    ref_video: UploadFile | None = File(default=None),
     x_api_key: str | None = Header(default=None),
 ):
     """Build WanGP settings from these fields/files and dry-run them through
@@ -183,6 +192,7 @@ async def wangp_validate(
     Validation only: no job is queued and no generation/downloads happen.
     """
     _check_key(x_api_key)
+    files = _form_files(files, start_image, end_image, ref_video)
     extra = _validated_extra_settings(mode, prompt, files, settings)
 
     work = config.OUTPUT_DIR / "wangp_validation_uploads" / uuid.uuid4().hex
@@ -257,9 +267,13 @@ async def create_job(
     seed: int = Form(-1),
     settings: str = Form("{}"),  # advanced passthrough JSON (model-specific keys)
     files: list[UploadFile] = File(default=[]),
+    start_image: UploadFile | None = File(default=None),
+    end_image: UploadFile | None = File(default=None),
+    ref_video: UploadFile | None = File(default=None),
     x_api_key: str | None = Header(default=None),
 ):
     _check_key(x_api_key)
+    files = _form_files(files, start_image, end_image, ref_video)
     extra = _validated_extra_settings(mode, prompt, files, settings)
 
     job = db.create_job(
