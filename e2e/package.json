@@ -1,0 +1,13 @@
+{
+  "name": "antwan-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Browser smoke tests for the running Antwan Studio (not part of the pytest suite).",
+  "scripts": {
+    "test": "node smoke.mjs"
+  },
+  "dependencies": {
+    "@sparticuz/chromium": "^131.0.1",
+    "puppeteer-core": "^23.11.1"
+  }
+}
