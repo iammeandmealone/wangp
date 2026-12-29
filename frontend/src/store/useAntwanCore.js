@@ -285,13 +285,12 @@ export function useAntwanCore(message) {
     try {
       const fd = new FormData();
       fd.append("message", text);
-      fd.append("session_id", sid);
-      fd.append("agent_profile", profile || "general");
+      fd.append("context", JSON.stringify({ profile: profile || "general" }));
       for (const f of files || []) {
         fd.append("files", f);
       }
 
-      const res = await fetch("/api/oris/chat/stream", {
+      const res = await fetch(`/api/oris/sessions/${encodeURIComponent(sid)}/messages/stream`, {
         method: "POST",
         headers: authHeaders(),
         body: fd,
@@ -318,13 +317,14 @@ export function useAntwanCore(message) {
               setMessages((prev) =>
                 prev.map((m) => (m.id === assistantId ? { ...m, content: `Thinking: ${evt.text}` } : m))
               );
-            } else if (evt.type === "tool" && evt.name) {
+            } else if (evt.type === "tool" && evt.step?.tool) {
+              const label = String(evt.step.tool).replace(/_/g, " ");
               setMessages((prev) =>
-                prev.map((m) => (m.id === assistantId ? { ...m, content: `Running ${evt.name}…` } : m))
+                prev.map((m) => (m.id === assistantId ? { ...m, content: `Running ${label}…` } : m))
               );
-            } else if (evt.type === "final" && evt.reply) {
+            } else if (evt.type === "final" && evt.text) {
               setMessages((prev) =>
-                prev.map((m) => (m.id === assistantId ? { ...m, content: evt.reply } : m))
+                prev.map((m) => (m.id === assistantId ? { ...m, content: evt.text } : m))
               );
             } else if (evt.type === "error" && evt.message) {
               setAgentError(evt.message);

@@ -76,7 +76,7 @@ def test_setup_view_ollama_and_status_badges():
 
 def test_app_core_owns_state_and_streaming():
     core = _read("frontend/src/store/useAntwanCore.js")
-    assert "/api/oris/chat/stream" in core
+    assert "/messages/stream`" in core  # real route; see test_frontend_contract
     assert "AbortController" in core
     assert "submitJob" in core and "validateJob" in core
     assert "saveCredentials" in core and "testBridge" in core

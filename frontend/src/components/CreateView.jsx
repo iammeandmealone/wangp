@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from "react";
 import {
-  Alert, AutoComplete, Button, Col, Collapse, Form, Input, InputNumber,
-  Row, Segmented, Select, Space, Tag, Typography, Upload,
+  Alert, App as AntApp, AutoComplete, Button, Col, Collapse, Form, Input, InputNumber,
+  Popconfirm, Popover, Row, Segmented, Select, Space, Tag, Typography, Upload,
 } from "antd";
 import {
-  CloudUploadOutlined, DeleteOutlined, ExperimentOutlined,
-  ReloadOutlined, SendOutlined,
+  CloudUploadOutlined, DeleteOutlined, ExperimentOutlined, FolderOpenOutlined,
+  ReloadOutlined, SaveOutlined, SendOutlined,
 } from "@ant-design/icons";
+import { usePromptLibrary } from "../store/usePromptLibrary";
 
 const { Text } = Typography;
 
@@ -84,6 +85,9 @@ export default function CreateView({
   const [endImage, setEndImage] = useState(null);
   const [refVideo, setRefVideo] = useState(null);
   const [templateName, setTemplateName] = useState("");
+  const [promptMenuOpen, setPromptMenuOpen] = useState(false);
+  const { message } = AntApp.useApp();
+  const { prompts, save, remove, clear } = usePromptLibrary(message);
 
   useEffect(() => {
     if (!reuseJob) return;
@@ -205,6 +209,70 @@ export default function CreateView({
               }
             />
           </Form.Item>
+
+          <div className="wv-prompt-tools">
+            <Popover
+              open={promptMenuOpen}
+              onOpenChange={setPromptMenuOpen}
+              trigger="click"
+              placement="bottomLeft"
+              title={`Saved prompts (${prompts.length})`}
+              content={
+                <div className="wv-prompt-library">
+                  {prompts.length === 0 ? (
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      Nothing saved yet — write a prompt and hit “Save prompt”.
+                    </Text>
+                  ) : (
+                    <Space direction="vertical" size={4} style={{ width: "100%" }}>
+                      {prompts.slice(0, 12).map((p) => (
+                        <div key={p.id} className="wv-prompt-row">
+                          <button
+                            type="button"
+                            className="wv-prompt-use"
+                            title={p.text}
+                            onClick={() => { setPrompt(p.text); setPromptMenuOpen(false); }}
+                          >
+                            {p.text.length > 72 ? `${p.text.slice(0, 72)}…` : p.text}
+                          </button>
+                          <Button
+                            type="text"
+                            size="small"
+                            danger
+                            icon={<DeleteOutlined />}
+                            aria-label="Delete saved prompt"
+                            onClick={() => remove(p.id)}
+                          />
+                        </div>
+                      ))}
+                      {prompts.length > 12 && (
+                        <Text type="secondary" style={{ fontSize: 12 }}>
+                          +{prompts.length - 12} more
+                        </Text>
+                      )}
+                      <Popconfirm title="Clear all saved prompts?" onConfirm={clear}>
+                        <Button size="small" danger type="text" style={{ paddingLeft: 0 }}>
+                          Clear all
+                        </Button>
+                      </Popconfirm>
+                    </Space>
+                  )}
+                </div>
+              }
+            >
+              <Button size="small" icon={<FolderOpenOutlined />}>
+                Prompts{prompts.length ? ` (${prompts.length})` : ""}
+              </Button>
+            </Popover>
+            <Button
+              size="small"
+              icon={<SaveOutlined />}
+              disabled={!prompt.trim()}
+              onClick={() => save(prompt)}
+            >
+              Save prompt
+            </Button>
+          </div>
 
           <div className="wv-media-row">
             {mode === "image_to_video" && (

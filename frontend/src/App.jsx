@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { App as AntApp, Badge } from "antd";
+import { App as AntApp, Badge, Modal, Typography } from "antd";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bot, LayoutGrid, ListVideo, Plus, Settings } from "lucide-react";
+import { Bot, CircleHelp, LayoutGrid, ListVideo, Plus, Settings } from "lucide-react";
 import { useAntwanCore } from "./store/useAntwanCore";
 import CreateView from "./components/CreateView";
 import JobsView from "./components/JobsView";
@@ -22,6 +22,7 @@ export default function App() {
   const [page, setPage] = useState("oris");
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [reuseJob, setReuseJob] = useState(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const core = useAntwanCore(message);
 
   useEffect(() => {
@@ -30,6 +31,11 @@ export default function App() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = e.target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) return;
+      if (e.key === "?") {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
       if (map[e.key]) {
         e.preventDefault();
         setPage(map[e.key]);
@@ -115,6 +121,15 @@ export default function App() {
             {core.liveJobs ? " · live" : ""}
           </div>
         </div>
+        <button
+          type="button"
+          className="studio-nav-item studio-help-item"
+          onClick={() => setShortcutsOpen(true)}
+        >
+          <span className="studio-nav-icon"><CircleHelp size={16} /></span>
+          <span className="studio-nav-label">Shortcuts</span>
+          <span className="studio-nav-kbd">?</span>
+        </button>
       </aside>
 
       <div className="studio-main">
@@ -280,6 +295,35 @@ export default function App() {
           </button>
         ))}
       </nav>
+
+      <Modal
+        title="Keyboard shortcuts"
+        open={shortcutsOpen}
+        onCancel={() => setShortcutsOpen(false)}
+        footer={null}
+        width={360}
+      >
+        <table className="wv-shortcuts">
+          <tbody>
+            {[
+              ["1", "Oris (copilot hub)"],
+              ["2", "Create video"],
+              ["3", "Jobs"],
+              ["4", "Gallery"],
+              ["5", "Setup"],
+              ["?", "Toggle this sheet"],
+            ].map(([k, label]) => (
+              <tr key={k}>
+                <td><kbd>{k}</kbd></td>
+                <td>{label}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 12, marginBottom: 0 }}>
+          Shortcuts are off while you type in a field.
+        </Typography.Paragraph>
+      </Modal>
     </div>
   );
 }
