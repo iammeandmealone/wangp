@@ -533,6 +533,11 @@ export default function NodesView({ onOpenJobs }: NodesViewProps) {
           {run.status === "failed" && run.error && "message" in run.error && run.error.message && (
             <Typography.Text type="danger">{run.error.message}</Typography.Text>
           )}
+          {run.status === "failed" && (
+            <Button size="middle" className="nodes-retry" onClick={startRun} loading={running}>
+              Try again
+            </Button>
+          )}
           {run.status !== "running" && lastJob && onOpenJobs && (
             <Button size="middle" className="nodes-open-jobs" onClick={onOpenJobs}>Open in Jobs</Button>
           )}
