@@ -154,3 +154,43 @@ def test_path_helpers_sanitize_traversal_ids():
     # real uuid-hex ids pass through untouched
     assert db.job_dir("b" * 32).name == "b" * 32
     assert oris._safe_session_id("AbC_123-x") == "AbC_123-x"
+
+
+def test_list_jobs_accepts_the_ui_word_completed():
+    """The studio UI says 'completed'; the worker writes 'succeeded'."""
+    sid = _session()
+    job = oris._queue_job(sid, "text_to_video", {"prompt": "done-job"}, [])
+    db.update_job(job["id"], status="succeeded", progress=100, stage="Done")
+    r = _run(sid, "list_jobs", {"status": "completed"})
+    assert "with status succeeded" in r["summary"] and "done-job" in r["summary"]
+    plan = oris.local_plan("What jobs completed?", [])
+    assert plan["steps"][0]["params"].get("status") == "succeeded"
+
+
+def test_wait_for_job_treats_succeeded_as_terminal():
+    sid = _session()
+    job = oris._queue_job(sid, "text_to_video", {"prompt": "finished"}, [])
+    db.update_job(job["id"], status="succeeded", progress=100, stage="Done",
+                  outputs=["/tmp/out.mp4"])
+    r = _run(sid, "wait_for_job", {"job_id": job["id"], "timeout_s": 5})
+    assert r["ok"] is True and r["job_status"] == "succeeded" and r["outputs"] == ["/tmp/out.mp4"]
+
+
+def test_chain_jobs_chains_from_succeeded_and_refuses_unfinished():
+    sid = _session()
+    src = oris._queue_job(sid, "text_to_video", {"prompt": "chain-src"}, [])
+    db.update_job(src["id"], status="succeeded", progress=100, stage="Done",
+                  outputs=["/tmp/out.mp4"])
+    r = _run(sid, "chain_jobs", {"source_job_id": src["id"], "prompt": "chain-child"})
+    assert r["ok"] and r["source_job_id"] == src["id"] and r["status"] == "queued"
+    assert db.get_job(r["job_id"])["mode"] == "video_recreate"
+
+    other = oris._queue_job(sid, "text_to_video", {"prompt": "chain-bad"}, [])
+    r2 = _run(sid, "chain_jobs", {"source_job_id": other["id"]})
+    assert r2["status"] == "error" and "queued" in r2["summary"]
+
+
+def test_terminal_statuses_constant_matches_worker():
+    from app.queue_worker import run_job  # noqa: F401  (import side: module importable)
+    assert oris.TERMINAL_STATUSES == ("succeeded", "failed", "cancelled")
+    assert "completed" not in oris.TERMINAL_STATUSES

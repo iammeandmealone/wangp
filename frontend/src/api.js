@@ -40,6 +40,22 @@ export function authHeaders(extra = {}) {
   return headers;
 }
 
+/**
+ * The queue worker writes `succeeded`; the studio UI speaks `completed`
+ * (Jobs filters, Gallery, Oris "Attach latest"). Normalize once, at the API
+ * boundary, so every view agrees — and keep the raw value for anything that
+ * needs the worker's exact word.
+ */
+export function normalizeJob(job) {
+  if (!job || typeof job !== "object") return job;
+  const status = job.status === "succeeded" ? "completed" : job.status;
+  return { ...job, status, status_raw: job.status };
+}
+
+export function normalizeJobs(list) {
+  return (Array.isArray(list) ? list : []).map(normalizeJob);
+}
+
 export async function apiJson(url, opts = {}) {
   const res = await fetch(url, {
     ...opts,
@@ -72,7 +88,9 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   testColabBridge: () => apiJson("/api/credentials/test-colab", { method: "POST" }),
-  jobs: (limit = 200) => apiJson(`/api/jobs?limit=${limit}`),
+  jobs: (limit = 200) => apiJson(`/api/jobs?limit=${limit}`).then((d) =>
+    normalizeJobs(Array.isArray(d) ? d : d?.jobs || [])),
+  job: (id) => apiJson(`/api/jobs/${id}`).then(normalizeJob),
   createJob: (formData) => apiJson("/api/jobs", { method: "POST", body: formData }),
   cancelJob: (id) => apiJson(`/api/jobs/${id}/cancel`, { method: "POST" }),
   retryJob: (id) => apiJson(`/api/jobs/${id}/retry`, { method: "POST" }),

@@ -93,3 +93,19 @@ def test_api_client_supports_instance_and_auth():
     assert "X-API-Key" in api_js
     assert "Switch instance" in setup
     assert "App access key" in setup
+
+
+def test_ui_status_contract_completed_is_the_worker_succeeded():
+    """The queue worker writes `succeeded`; the studio UI speaks `completed`.
+
+    Normalize once in the API client so Jobs filters, Gallery and Oris
+    "Attach latest" all agree with the backend instead of silently showing
+    an empty Gallery.
+    """
+    api_js = _read("frontend/src/api.js")
+    assert "normalizeJob" in api_js
+    assert 'job.status === "succeeded" ? "completed"' in api_js
+    core = _read("frontend/src/store/useAntwanCore.js")
+    assert "api.jobs(" in core
+    for view in ("JobsView.jsx", "GalleryView.jsx", "OrisView.jsx"):
+        assert "completed" in _read(f"frontend/src/components/{view}")

@@ -72,6 +72,9 @@ CREATE INDEX IF NOT EXISTS idx_oris_sessions_updated ON oris_sessions(updated_at
 """
 
 TOOL_NAMES = {"plan_shots", "build_settings", "generate_video", "generate_series", "check_job", "wait_for_job", "chain_jobs", "list_jobs", "list_models", "model_info", "validate_settings", "inspect_media", "regenerate_job", "list_templates", "list_presets", "set_default_template", "clear_default_template", "cancel_job", "delete_job"}
+# The queue worker's terminal states (db.py documents them). Kept in ONE place so
+# no tool ever waits for / chains from a status the worker never writes.
+TERMINAL_STATUSES = ("succeeded", "failed", "cancelled")
 MODES = {"text_to_video", "image_to_video", "video_recreate"}  # video-only
 
 TOOL_DEFS = [
@@ -391,8 +394,8 @@ def local_plan(message: str, attachments: list[Path], context: dict | None = Non
     if (not re.search(r"[a-f0-9]{32}", msg) and re.search(r"\bjobs\b", msg)
             and _has(msg, "what", "which", "list", "show", "all", "my", "recent", "how many")
             and not re.search(r"\b(make|create|generate|animate)\b", msg)):
-        sm = re.search(r"\b(succeeded|failed|cancelled|canceled|running|queued)\b", msg)
-        lparams = {"status": {"canceled": "cancelled"}.get(sm.group(1), sm.group(1))} if sm else {}
+        sm = re.search(r"\b(succeeded|completed|failed|cancelled|canceled|running|queued)\b", msg)
+        lparams = {"status": {"canceled": "cancelled", "completed": "succeeded"}.get(sm.group(1), sm.group(1))} if sm else {}
         return {"reply": (f"Jobs with status {lparams['status']}:" if sm else "Here are your recent jobs."),
                 "steps": [{"tool": "list_jobs", "params": lparams}]}
 
@@ -953,68 +956,83 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                                     "summary": f"Deleted job {job['id'][:8]}… and its files."})
             elif tool == "chain_jobs":
                 src_id = (params.get("source_job_id") or "").strip()
+                src = None
                 if not src_id or src_id == "latest":
-                    recent = [j for j in db.list_jobs(20) if j["status"] == "completed" and (j.get("outputs") or [])]
-                    if not recent:
-                        return {"ok": False, "error": "no completed job with outputs to chain from"}
-                    src = recent[0]
+                    recent = [j for j in db.list_jobs(20) if j["status"] == "succeeded" and (j.get("outputs") or [])]
+                    src = recent[0] if recent else None
+                    if src is None:
+                        results.append({"tool": tool, "status": "error",
+                                        "summary": "No finished job with outputs to chain from yet."})
                 else:
-                    src = db.get_job(src_id)
-                if not src:
-                    return {"ok": False, "error": f"source job {src_id} not found"}
-                outs = src.get("outputs") or []
-                if not outs:
-                    return {"ok": False, "error": f"source job {src['id'][:8]} has no output files"}
-                prompt = (params.get("prompt") or src.get("prompt") or "").strip()
-                if not prompt:
-                    return {"ok": False, "error": "prompt is required for chain_jobs"}
-                new_job = db.create_job(
-                    mode=params.get("mode") or "video_recreate",
-                    prompt=prompt,
-                    model_type=params.get("model_type") or src.get("model_type") or "",
-                    resolution=params.get("resolution") or src.get("resolution") or "832x480",
-                    video_length=src.get("video_length") or 81,
-                    num_inference_steps=int(params.get("steps") or src.get("num_inference_steps") or 24),
-                    seed=-1,
-                    inputs=[{"role": "ref_video", "path": outs[0]}],
-                )
-                return {
-                    "ok": True,
-                    "job_id": new_job["id"],
-                    "source_job_id": src["id"],
-                    "summary": f"Chained job {new_job['id'][:8]} from {src['id'][:8]} ({new_job['mode']}).",
-                }
+                    src = _find_job(src_id)
+                    if src is None:
+                        results.append({"tool": tool, "status": "error",
+                                        "summary": f"Source job {src_id} not found."})
+                    elif src["status"] != "succeeded":
+                        results.append({"tool": tool, "status": "error",
+                                        "summary": f"Source job {src['id'][:8]}… is {src['status']} — only a finished job can be chained from."})
+                if src is not None and src["status"] == "succeeded":
+                    outs = src.get("outputs") or []
+                    prompt = (params.get("prompt") or src.get("prompt") or "").strip()
+                    if not outs:
+                        results.append({"tool": tool, "status": "error",
+                                        "summary": f"Source job {src['id'][:8]}… has no output files."})
+                    elif not prompt:
+                        results.append({"tool": tool, "status": "error",
+                                        "summary": "A prompt is required to chain a job."})
+                    else:
+                        new_job = db.create_job(
+                            mode=params.get("mode") or "video_recreate",
+                            prompt=prompt,
+                            model_type=params.get("model_type") or src.get("model_type") or "",
+                            resolution=params.get("resolution") or src.get("resolution") or "832x480",
+                            video_length=src.get("video_length") or 81,
+                            num_inference_steps=int(params.get("steps") or src.get("num_inference_steps") or 24),
+                            seed=-1,
+                            # inputs are plain path strings (the worker and the
+                            # API's _public_job both do Path(p) on them).
+                            inputs=[str(outs[0])],
+                        )
+                        results.append({
+                            "tool": tool, "status": "queued", "ok": True,
+                            "job_id": new_job["id"], "source_job_id": src["id"],
+                            "summary": f"Chained job {new_job['id'][:8]}… from {src['id'][:8]}… ({new_job['mode']}).",
+                        })
             elif tool == "wait_for_job":
                 import time as _time
                 jid = (params.get("job_id") or "").strip()
                 if not jid or jid == "latest":
                     recent = db.list_jobs(1)
                     if not recent:
-                        return {"ok": False, "error": "no jobs found"}
+                        results.append({"tool": tool, "status": "error", "summary": "No jobs found yet."})
+                        break
                     jid = recent[0]["id"]
                 timeout_s = max(1, min(int(params.get("timeout_s") or 30), 60))
                 deadline = _time.monotonic() + timeout_s
                 job = db.get_job(jid)
                 if not job:
-                    return {"ok": False, "error": f"job {jid} not found"}
-                while job["status"] not in ("completed", "failed", "cancelled") and _time.monotonic() < deadline:
+                    results.append({"tool": tool, "status": "error", "summary": f"Job {jid} not found."})
+                    break
+                while job["status"] not in TERMINAL_STATUSES and _time.monotonic() < deadline:
                     _time.sleep(0.5)
                     job = db.get_job(jid) or job
-                return {
-                    "ok": job["status"] == "completed",
+                finished = job["status"] in TERMINAL_STATUSES
+                results.append({
+                    "tool": tool, "status": "done", "ok": job["status"] == "succeeded",
                     "job_id": job["id"],
-                    "status": job["status"],
+                    "job_status": job["status"],
                     "outputs": job.get("outputs") or [],
-                    "summary": f"Job {job['id'][:8]} finished with status={job['status']} ({len(job.get('outputs') or [])} outputs)"
-                    if job["status"] in ("completed", "failed", "cancelled")
-                    else f"Job {job['id'][:8]} still {job['status']} after {timeout_s}s",
-                }
+                    "summary": f"Job {job['id'][:8]}… finished with status={job['status']} ({len(job.get('outputs') or [])} outputs)"
+                    if finished
+                    else f"Job {job['id'][:8]}… still {job['status']} after {timeout_s}s",
+                })
             elif tool == "list_presets":
                 from . import presets as _presets
                 mode = (params.get("mode") or "").strip() or None
                 items = _presets.list_presets(mode)
                 names = ", ".join(p["name"] for p in items)
-                return {"ok": True, "presets": items, "summary": f"Antwan presets ({len(items)}): {names}"}
+                results.append({"tool": tool, "status": "done", "ok": True, "presets": items,
+                                "summary": f"Antwan presets ({len(items)}): {names}"})
             elif tool == "list_templates":
                 pref = _default_template(session_id)
                 pub = [{"name": t["name"], "mode": t["mode"], "model_type": t["model_type"],
@@ -1058,7 +1076,9 @@ def execute_steps(session_id: str, steps: list[dict], attachments: list[Path], c
                                                + (f" · error: {job['error']}" if job.get("error") else "")})
             elif tool == "list_jobs":
                 limit = max(1, min(_params_int(params, "limit", 10), 25))
-                status_filter = str(params.get("status") or "")
+                # Accept the UI's word "completed" for the worker's "succeeded".
+                status_filter = {"completed": "succeeded", "canceled": "cancelled"}.get(
+                    str(params.get("status") or ""), str(params.get("status") or ""))
                 recent = db.list_jobs(200 if status_filter else limit)
                 if status_filter:
                     recent = [j for j in recent if j["status"] == status_filter][:limit]
