@@ -1,4 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
+import type { MessageInstance } from "antd/es/message/interface";
+
+export interface SavedPrompt {
+  id: string;
+  text: string;
+  createdAt: number;
+}
 
 /**
  * Saved prompts, per browser (like the access key / instance). Kept local so
@@ -7,18 +14,18 @@ import { useCallback, useEffect, useState } from "react";
 const STORAGE_KEY = "antwan.promptLibrary";
 const MAX_PROMPTS = 50;
 
-export function loadPromptLibrary() {
+export function loadPromptLibrary(): SavedPrompt[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    const list = raw ? JSON.parse(raw) : [];
+    const list: unknown = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(list)) return [];
-    return list.filter((p) => p && typeof p.text === "string" && p.text.trim());
+    return (list as SavedPrompt[]).filter((p) => p && typeof p.text === "string" && p.text.trim());
   } catch {
     return [];
   }
 }
 
-export function usePromptLibrary(message) {
+export function usePromptLibrary(message?: MessageInstance) {
   const [prompts, setPrompts] = useState(loadPromptLibrary);
 
   useEffect(() => {
@@ -27,7 +34,7 @@ export function usePromptLibrary(message) {
     } catch { /* storage full/blocked — the list still works this session */ }
   }, [prompts]);
 
-  const save = useCallback((text) => {
+  const save = useCallback((text: string) => {
     const clean = (text || "").trim();
     if (!clean) return false;
     let added = false;
@@ -45,7 +52,7 @@ export function usePromptLibrary(message) {
     return added;
   }, [message]);
 
-  const remove = useCallback((id) => {
+  const remove = useCallback((id: string) => {
     setPrompts((prev) => prev.filter((p) => p.id !== id));
   }, []);
 

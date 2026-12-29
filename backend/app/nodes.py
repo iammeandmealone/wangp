@@ -313,9 +313,14 @@ def start_run(instance_id: str, graph_id: str, blocks: list[dict], executor_fact
             db.update_run(run_row["id"], status="succeeded", steps=steps, output=out["output"])
         except NodeError as exc:
             db.update_run(run_row["id"], status="failed", steps=steps, error=exc.to_dict())
-        except Exception as exc:  # never leave a run stuck in "running"
+        except Exception:  # never leave a run stuck in "running"
+            import traceback
+
+            traceback.print_exc()
             db.update_run(run_row["id"], status="failed", steps=steps,
-                          error={"message": str(exc)[:300], "block": None})
+                          error={"message": "The Flow hit an unexpected error. Try again; "
+                                            "if it fails again, check the server log.",
+                                 "block": None})
 
     threading.Thread(target=worker, name=f"node-run-{run_row['id'][:8]}", daemon=True).start()
     return db.get_run(run_row["id"], instance_id)

@@ -8,6 +8,8 @@ import {
   ReloadOutlined, SaveOutlined, SendOutlined,
 } from "@ant-design/icons";
 import { usePromptLibrary } from "../store/usePromptLibrary";
+import type { WangpResult } from "../store/useAntwanCore";
+import type { Credentials, Health, Job, ModelInfo, Preset } from "../types";
 
 const { Text } = Typography;
 
@@ -17,7 +19,7 @@ export const MODE_OPTIONS = [
   { label: "Recreate", value: "video_recreate" },
 ];
 
-export const MODE_HELP = {
+export const MODE_HELP: Record<string, string> = {
   text_to_video: "Describe a scene in words and generate a new video.",
   image_to_video: "Animate a starting image with your prompt.",
   video_recreate: "Keep the motion and camera from a reference video, restyle the look.",
@@ -26,7 +28,14 @@ export const MODE_HELP = {
 const COLAB_URL =
   "https://colab.research.google.com/github/iammeandmealone/wangp/blob/arena/22a1aac7-wangp/colab/WanGP_Colab.ipynb";
 
-function MediaDropSlot({ file, onChange, label, accept }) {
+interface MediaDropSlotProps {
+  file: File | null;
+  onChange: (f: File | null) => void;
+  label: string;
+  accept: string;
+}
+
+function MediaDropSlot({ file, onChange, label, accept }: MediaDropSlotProps) {
   return (
     <div className="wv-media-slot">
       {file ? (
@@ -40,7 +49,7 @@ function MediaDropSlot({ file, onChange, label, accept }) {
         <Upload.Dragger
           accept={accept}
           showUploadList={false}
-          beforeUpload={(f) => {
+          beforeUpload={(f: File) => {
             onChange(f);
             return false;
           }}
@@ -53,6 +62,23 @@ function MediaDropSlot({ file, onChange, label, accept }) {
       )}
     </div>
   );
+}
+
+interface CreateViewProps {
+  health: Health | null;
+  credStatus: Credentials | null;
+  models?: ModelInfo[];
+  presets?: Preset[];
+  templates?: Preset[];
+  onGoSetup?: () => void;
+  onSubmit?: (fd: FormData) => void;
+  onValidate?: (fd: FormData) => void;
+  submitting?: boolean;
+  validating?: boolean;
+  formError?: string;
+  wangpResult?: WangpResult | null;
+  reuseJob?: Partial<Job> | null;
+  onAskOris?: (text: string) => void;
 }
 
 export default function CreateView({
@@ -70,7 +96,7 @@ export default function CreateView({
   wangpResult,
   reuseJob,
   onAskOris,
-}) {
+}: CreateViewProps) {
   const [mode, setMode] = useState("text_to_video");
   const [prompt, setPrompt] = useState("");
   const [negativePrompt, setNegativePrompt] = useState("");
@@ -81,9 +107,9 @@ export default function CreateView({
   const [seed, setSeed] = useState(-1);
   const [settingsText, setSettingsText] = useState("");
   const [apiKey, setApiKey] = useState("");
-  const [startImage, setStartImage] = useState(null);
-  const [endImage, setEndImage] = useState(null);
-  const [refVideo, setRefVideo] = useState(null);
+  const [startImage, setStartImage] = useState<File | null>(null);
+  const [endImage, setEndImage] = useState<File | null>(null);
+  const [refVideo, setRefVideo] = useState<File | null>(null);
   const [templateName, setTemplateName] = useState("");
   const [promptMenuOpen, setPromptMenuOpen] = useState(false);
   const { message } = AntApp.useApp();
@@ -110,7 +136,7 @@ export default function CreateView({
 
   const allStarters = [...presets, ...templates];
 
-  const applyTemplate = (name) => {
+  const applyTemplate = (name?: string) => {
     setTemplateName(name || "");
     const t = allStarters.find((x) => x.name === name);
     if (!t) return;
@@ -119,8 +145,9 @@ export default function CreateView({
     if (t.resolution) setResolution(t.resolution);
     if (t.video_length) setVideoLength(t.video_length);
     if (t.steps) setSteps(t.steps);
-    if (t.prompt_suffix && !prompt.includes(t.prompt_suffix)) {
-      setPrompt((p) => (p.trim() ? `${p.trim()}, ${t.prompt_suffix}` : t.prompt_suffix));
+    const suffix = t.prompt_suffix;
+    if (suffix && !prompt.includes(suffix)) {
+      setPrompt((p) => (p.trim() ? `${p.trim()}, ${suffix}` : suffix));
     }
   };
 
@@ -171,7 +198,7 @@ export default function CreateView({
             className="mode-segmented"
             size="large"
             value={mode}
-            onChange={setMode}
+            onChange={(v) => setMode(String(v))}
             options={MODE_OPTIONS}
           />
           {allStarters.length > 0 && (
@@ -179,7 +206,7 @@ export default function CreateView({
               allowClear
               placeholder="Antwan preset"
               value={templateName || undefined}
-              onChange={applyTemplate}
+              onChange={(v?: string) => applyTemplate(v)}
               style={{ minWidth: 190 }}
               options={allStarters.map((t) => ({ value: t.name, label: t.name }))}
             />
@@ -304,7 +331,7 @@ export default function CreateView({
                         <Segmented
                           block
                           value={["832x480", "1280x720", "720x1280", "1024x1024"].includes(resolution) ? resolution : undefined}
-                          onChange={setResolution}
+                          onChange={(v) => setResolution(String(v))}
                           options={[
                             { label: "Wide", value: "832x480" },
                             { label: "HD", value: "1280x720" },
@@ -318,7 +345,7 @@ export default function CreateView({
                         <Segmented
                           block
                           value={videoLength <= 81 ? 73 : videoLength <= 150 ? 121 : 193}
-                          onChange={setVideoLength}
+                          onChange={(v) => setVideoLength(Number(v))}
                           options={[
                             { label: "~3s", value: 73 },
                             { label: "~5s", value: 121 },
@@ -331,7 +358,7 @@ export default function CreateView({
                         <Segmented
                           block
                           value={steps <= 10 ? 8 : steps <= 22 ? 20 : 30}
-                          onChange={setSteps}
+                          onChange={(v) => setSteps(Number(v))}
                           options={[
                             { label: "Fast", value: 8 },
                             { label: "Balanced", value: 20 },
@@ -352,12 +379,11 @@ export default function CreateView({
                           <AutoComplete
                             allowClear
                             value={modelType}
-                            onChange={setModelType}
+                            onChange={(v: string) => setModelType(v)}
                             placeholder="bernini / vace_14B / t2v_2_2 …"
-                            options={models.filter((m) => m.model_type).map((m) => ({
-                              value: m.model_type,
-                              label: `${m.model_type} — ${m.name}`,
-                            }))}
+                            options={models.flatMap((m) => (m.model_type
+                              ? [{ value: m.model_type, label: `${m.model_type} — ${m.name}` }]
+                              : []))}
                           />
                         </Form.Item>
                       </Col>
@@ -365,7 +391,7 @@ export default function CreateView({
                         <Form.Item label="Exact resolution">
                           <Select
                             value={resolution}
-                            onChange={setResolution}
+                            onChange={(v: string) => setResolution(v)}
                             options={["832x480", "1280x720", "720x1280", "1024x1024", "640x360"].map((v) => ({
                               value: v,
                               label: v,
@@ -376,7 +402,7 @@ export default function CreateView({
                       <Col xs={12} md={8}>
                         <Form.Item label="Seed (-1 = random)">
                           <Space.Compact style={{ width: "100%" }}>
-                            <InputNumber value={seed} onChange={setSeed} style={{ width: "100%" }} />
+                            <InputNumber value={seed} onChange={(v) => setSeed(Number(v ?? -1))} style={{ width: "100%" }} />
                             <Button
                               icon={<ReloadOutlined />}
                               aria-label="Random seed"

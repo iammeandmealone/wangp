@@ -3,8 +3,25 @@ import {
   Alert, Button, Card, Form, Input, Select, Space, Tag, Typography,
 } from "antd";
 import { ApiOutlined, SendOutlined } from "@ant-design/icons";
+import type { BridgeResult } from "../store/useAntwanCore";
+import type { Credentials } from "../types";
 
 const { Paragraph } = Typography;
+
+interface SetupViewProps {
+  credStatus: Credentials | null;
+  instanceId?: string;
+  onSwitchInstance: (id: string) => void;
+  apiKey?: string;
+  authRequired?: boolean;
+  onSaveApiKey: (key: string) => void;
+  onSave: (payload: Record<string, unknown>) => void;
+  onTestBridge: () => void;
+  onSendTestJob: () => void;
+  saving: boolean;
+  testing: boolean;
+  testResult: BridgeResult | null;
+}
 
 const COLAB_URL =
   "https://colab.research.google.com/github/iammeandmealone/wangp/blob/arena/22a1aac7-wangp/colab/WanGP_Colab.ipynb";
@@ -22,7 +39,7 @@ export default function SetupView({
   saving,
   testing,
   testResult,
-}) {
+}: SetupViewProps) {
   const [mode, setMode] = useState("colab");
   const [colabUrl, setColabUrl] = useState("");
   const [colabToken, setColabToken] = useState("");
@@ -44,7 +61,7 @@ export default function SetupView({
   }, [credStatus]);
 
   const handleSave = () => {
-    const payload = {
+    const payload: Record<string, unknown> = {
       mode,
       colab_url: colabUrl.trim(),
       llm_base_url: llmBaseUrl.trim(),

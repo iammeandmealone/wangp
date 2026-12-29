@@ -56,6 +56,10 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Antwan", version="1.0.0", lifespan=lifespan)
 
+from . import errors as _errors  # noqa: E402
+
+_errors.install(app)
+
 
 def _check_key(x_api_key: str | None) -> None:
     if config.API_KEY and x_api_key != config.API_KEY:
@@ -231,7 +235,8 @@ def _public_job(job: dict) -> dict:
     """Strip absolute server paths; expose basenames only."""
     out = {k: v for k, v in job.items() if k not in {"inputs", "outputs"}}
     out["input_names"] = [Path(p).name for p in job.get("inputs", [])]
-    out["output_names"] = [Path(p).name for p in job.get("outputs", [])]
+    # Only files that still exist: a deleted output must not show as a broken card.
+    out["output_names"] = [Path(p).name for p in job.get("outputs", []) if Path(p).is_file()]
     return out
 
 
@@ -843,5 +848,21 @@ async def agent_generate_series(
 
 
 # Serve the static frontend at / (mounted last so /api/* wins)
+from starlette.exceptions import HTTPException as _StarletteHTTPException  # noqa: E402
+
+
+class _SPAFiles(StaticFiles):
+    """Serve the built React app. Client routes (/jobs, /flow, ...) fall back to
+    index.html; unknown /api paths and asset-looking paths stay real 404s."""
+
+    async def get_response(self, path: str, scope):  # type: ignore[override]
+        try:
+            return await super().get_response(path, scope)
+        except _StarletteHTTPException as exc:
+            if exc.status_code != 404 or path.startswith("api") or Path(path).suffix:
+                raise
+            return await super().get_response("index.html", scope)
+
+
 if FRONTEND_DIR.is_dir():
-    app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
+    app.mount("/", _SPAFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")

@@ -281,3 +281,16 @@ def test_jobs_stream_scoped_to_instance():
                     assert not any(j["prompt"] == "scoped-stream-job" for j in rows)
                     assert all(j.get("instance_id") == "studio-a" for j in rows)
                     break
+
+
+def test_public_job_lists_only_outputs_that_still_exist(tmp_path):
+    import sys
+    from pathlib import Path as P
+    sys.path.insert(0, str(P(__file__).resolve().parents[1] / "backend"))
+    from app import main as m
+
+    real = tmp_path / "kept.mp4"
+    real.write_bytes(b"x")
+    gone = tmp_path / "deleted.mp4"
+    out = m._public_job({"id": "j", "status": "succeeded", "outputs": [str(real), str(gone)]})
+    assert out["output_names"] == ["kept.mp4"]

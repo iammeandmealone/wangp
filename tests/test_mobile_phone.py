@@ -48,7 +48,7 @@ def test_thumb_reach_submit_and_tab_bar():
     phone = _phone_block(css)
     assert ".wv-submit-bar" in phone and "position: sticky" in phone
     assert "env(safe-area-inset-bottom)" in phone
-    app = _read("src/App.jsx")
+    app = _read("src/App.tsx")
     assert 'aria-current={page === item.key' in app
     assert 'aria-label="Close Oris"' in app
     assert 'aria-expanded={copilotOpen}' in app

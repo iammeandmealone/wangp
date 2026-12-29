@@ -2,7 +2,10 @@ import React, { useEffect, useState } from "react";
 import { App as AntApp, Badge, Modal, Typography } from "antd";
 import { AnimatePresence, motion } from "framer-motion";
 import { Bot, CircleHelp, LayoutGrid, ListVideo, Plus, Settings, Workflow } from "lucide-react";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import { useAntwanCore } from "./store/useAntwanCore";
+import type { Job } from "./types";
+import { API_ERROR_EVENT, AUTH_REQUIRED_EVENT, ApiError, friendlyError } from "./api";
 import CreateView from "./components/CreateView";
 import JobsView from "./components/JobsView";
 import GalleryView from "./components/GalleryView";
@@ -10,29 +13,76 @@ import OrisView from "./components/OrisView";
 import SetupView from "./components/SetupView";
 import NodesView from "./components/NodesView";
 
-const NAV_ITEMS = [
-  { key: "oris", label: "Oris", icon: <Bot size={16} />, title: "Oris — Studio Agent" },
-  { key: "create", label: "Create", icon: <Plus size={16} />, title: "Create video" },
-  { key: "jobs", label: "Jobs", icon: <ListVideo size={16} />, title: "Jobs queue" },
-  { key: "gallery", label: "Gallery", icon: <LayoutGrid size={16} />, title: "Gallery" },
-  { key: "nodes", label: "Flow", icon: <Workflow size={16} />, title: "Flow" },
-  { key: "setup", label: "Setup", icon: <Settings size={16} />, title: "Setup & GPU" },
+/** A job (or a prompt from Oris) loaded into Create; _nonce re-fires the prefill. */
+type ReuseJob = Partial<Job> & { _nonce?: number };
+
+interface NavItem {
+  key: string;
+  path: string;
+  label: string;
+  icon: React.ReactNode;
+  title: string;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { key: "oris", path: "/oris", label: "Oris", icon: <Bot size={16} />, title: "Oris — Studio Agent" },
+  { key: "create", path: "/create", label: "Create", icon: <Plus size={16} />, title: "Create video" },
+  { key: "jobs", path: "/jobs", label: "Jobs", icon: <ListVideo size={16} />, title: "Jobs queue" },
+  { key: "gallery", path: "/gallery", label: "Gallery", icon: <LayoutGrid size={16} />, title: "Gallery" },
+  { key: "nodes", path: "/flow", label: "Flow", icon: <Workflow size={16} />, title: "Flow" },
+  { key: "setup", path: "/setup", label: "Setup", icon: <Settings size={16} />, title: "Setup & GPU" },
 ];
+
+/** Number keys 1-6 jump to a page, in nav order. */
+const SHORTCUT_PATHS: Record<string, string> = {
+  "1": "/oris", "2": "/create", "3": "/jobs", "4": "/gallery", "5": "/flow", "6": "/setup",
+};
+
+/** The nav item whose path matches the URL; unknown paths land on Oris. */
+function navForPath(pathname: string): NavItem {
+  return NAV_ITEMS.find((n) => pathname === n.path || pathname.startsWith(`${n.path}/`)) || NAV_ITEMS[0];
+}
 
 export default function App() {
   const { message } = AntApp.useApp();
-  const [page, setPage] = useState("oris");
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const activeNav = navForPath(pathname);
+
+  // One place that explains API failures: a missing key sends you to Setup,
+  // and any other failure shows once (keyed, so a repeat updates the same toast).
+  useEffect(() => {
+    const onAuth = () => {
+      message.warning({ key: "auth", content: "This studio needs an access key. Add it in Setup.", duration: 5 });
+      if (!pathname.startsWith("/setup")) navigate("/setup");
+    };
+    const onError = (evt: Event) => {
+      const err = (evt as CustomEvent<unknown>).detail;
+      if (err instanceof ApiError && err.status === 401) return;
+      const key = err instanceof ApiError ? err.code : "error";
+      message.error({ key, content: friendlyError(err), duration: 4 });
+    };
+    window.addEventListener(AUTH_REQUIRED_EVENT, onAuth);
+    window.addEventListener(API_ERROR_EVENT, onError);
+    return () => {
+      window.removeEventListener(AUTH_REQUIRED_EVENT, onAuth);
+      window.removeEventListener(API_ERROR_EVENT, onError);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [message, navigate]);
+  const page = activeNav.key;
   const [copilotOpen, setCopilotOpen] = useState(false);
-  const [reuseJob, setReuseJob] = useState(null);
+  const [reuseJob, setReuseJob] = useState<ReuseJob | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const core = useAntwanCore(message);
 
   useEffect(() => {
-    const map = { "1": "oris", "2": "create", "3": "jobs", "4": "gallery", "5": "nodes", "6": "setup" };
-    const onKey = (e) => {
+    const map = SHORTCUT_PATHS;
+    const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const tag = e.target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
       if (e.key === "?") {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
@@ -40,19 +90,17 @@ export default function App() {
       }
       if (map[e.key]) {
         e.preventDefault();
-        setPage(map[e.key]);
+        navigate(map[e.key]);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [navigate]);
 
-  const handleCreateSubmit = async (formData) => {
+  const handleCreateSubmit = async (formData: FormData) => {
     const ok = await core.submitJob(formData);
-    if (ok) setPage("jobs");
+    if (ok) navigate("/jobs");
   };
-
-  const activeNav = NAV_ITEMS.find((n) => n.key === page) || NAV_ITEMS[0];
 
   return (
     <div className="studio-shell">
@@ -71,7 +119,7 @@ export default function App() {
               key={item.key}
               type="button"
               className={`studio-nav-item ${page === item.key ? "active" : ""}`}
-              onClick={() => setPage(item.key)}
+              onClick={() => navigate(item.path)}
             >
               {page === item.key && (
                 <motion.span
@@ -98,7 +146,7 @@ export default function App() {
                   key={j.id}
                   type="button"
                   className="studio-recent-item"
-                  onClick={() => setPage("jobs")}
+                  onClick={() => navigate("/jobs")}
                 >
                   <span className={`studio-dot ${j.status === "completed" ? "ok" : j.status === "failed" ? "err" : "warn"}`} />
                   <span className="studio-recent-text">{(j.prompt || j.mode || "Video").slice(0, 26)}</span>
@@ -109,7 +157,7 @@ export default function App() {
           <button
             type="button"
             className="studio-status-btn"
-            onClick={() => setPage("setup")}
+            onClick={() => navigate("/setup")}
           >
             <span className={`studio-dot ${core.gpuConnected ? "ok" : "warn"}`} />
             <span>
@@ -139,13 +187,13 @@ export default function App() {
           <h1 className="studio-topbar-title">{activeNav.title}</h1>
           <div className="studio-topbar-meta">
             <span className="studio-meta-pill">
-              {core.health?.mode || "colab"} · {core.health?.wangp_found ? "wangp ready" : "checking"}
+              {String(core.health?.mode || "colab")} · {core.health?.wangp_found ? "wangp ready" : "checking"}
             </span>
             {page !== "create" && (
               <button
                 type="button"
                 className="studio-copilot-toggle"
-                onClick={() => setPage("create")}
+                onClick={() => navigate("/create")}
               >
                 <Plus size={14} />
                 <span>New video</span>
@@ -167,85 +215,102 @@ export default function App() {
 
         <main className="studio-content">
           <motion.div
-            key={page}
+            key={pathname}
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.16, ease: "easeOut" }}
           >
-          {page === "oris" && (
-            <OrisView
-              sessions={core.sessions}
-              sessionId={core.sessionId}
-              onSelectSession={core.setSessionId}
-              onNewSession={core.newSession}
-              onDeleteSession={core.deleteSession}
-              messages={core.messages}
-              sending={core.agentSending}
-              error={core.agentError}
-              onSend={core.sendToOris}
-              onStop={core.stopOris}
-              onUsePrompt={(text) => { setReuseJob({ prompt: text, _nonce: Date.now() }); setPage("create"); }}
-              jobs={core.jobs}
+          <Routes>
+            <Route path="/" element={<Navigate to="/oris" replace />} />
+            <Route
+              path="/oris"
+              element={
+                <OrisView
+                  sessions={core.sessions}
+                  sessionId={core.sessionId}
+                  onSelectSession={core.setSessionId}
+                  onNewSession={core.newSession}
+                  onDeleteSession={core.deleteSession}
+                  messages={core.messages}
+                  sending={core.agentSending}
+                  error={core.agentError}
+                  onSend={core.sendToOris}
+                  onStop={core.stopOris}
+                  onUsePrompt={(text) => { setReuseJob({ prompt: text, _nonce: Date.now() }); navigate("/create"); }}
+                  jobs={core.jobs}
+                />
+              }
             />
-          )}
-          {page === "create" && (
-            <CreateView
-              health={core.health}
-              credStatus={core.credStatus}
-              models={core.models}
-              presets={core.presets}
-              templates={core.templates}
-              onGoSetup={() => setPage("setup")}
-              onSubmit={handleCreateSubmit}
-              onValidate={core.validateJob}
-              submitting={core.submitting}
-              validating={core.validating}
-              formError={core.formError}
-              wangpResult={core.wangpResult}
-              reuseJob={reuseJob}
-              onAskOris={(text) => { setCopilotOpen(true); core.sendToOris(text, "general"); }}
+            <Route
+              path="/create"
+              element={
+                <CreateView
+                  health={core.health}
+                  credStatus={core.credStatus}
+                  models={core.models}
+                  presets={core.presets}
+                  templates={core.templates}
+                  onGoSetup={() => navigate("/setup")}
+                  onSubmit={handleCreateSubmit}
+                  onValidate={core.validateJob}
+                  submitting={core.submitting}
+                  validating={core.validating}
+                  formError={core.formError}
+                  wangpResult={core.wangpResult}
+                  reuseJob={reuseJob}
+                  onAskOris={(text) => { setCopilotOpen(true); core.sendToOris(text, "general", []); }}
+                />
+              }
             />
-          )}
-          {page === "jobs" && (
-            <JobsView
-              jobs={core.jobs}
-              onRefresh={core.loadJobs}
-              onCancel={core.cancelJob}
-              onRetry={core.retryJob}
-              onDelete={core.deleteJob}
-              onReuse={(job) => { setReuseJob({ ...job, _nonce: Date.now() }); setPage("create"); }}
-              onGoCreate={() => setPage("create")}
+            <Route
+              path="/jobs"
+              element={
+                <JobsView
+                  jobs={core.jobs}
+                  onRefresh={core.loadJobs}
+                  onCancel={core.cancelJob}
+                  onRetry={core.retryJob}
+                  onDelete={core.deleteJob}
+                  onReuse={(job) => { setReuseJob({ ...job, _nonce: Date.now() }); navigate("/create"); }}
+                  onGoCreate={() => navigate("/create")}
+                />
+              }
             />
-          )}
-          {page === "gallery" && (
-            <GalleryView jobs={core.jobs} onGoCreate={() => setPage("create")} />
-          )}
-          {page === "nodes" && <NodesView onOpenJobs={() => setPage("jobs")} />}
-          {page === "setup" && (
-            <SetupView
-              credStatus={core.credStatus}
-              instanceId={core.instanceId}
-              onSwitchInstance={core.switchInstance}
-              apiKey={core.apiKey}
-              authRequired={core.authRequired}
-              onSaveApiKey={core.updateApiKey}
-              onSave={core.saveCredentials}
-              onTestBridge={core.testBridge}
-              onSendTestJob={async () => {
-                const fd = new FormData();
-                fd.append("mode", "text_to_video");
-                fd.append("prompt", "A calm ocean wave at sunrise, slow cinematic shot");
-                fd.append("resolution", "640x360");
-                fd.append("video_length", "24");
-                fd.append("num_inference_steps", "8");
-                fd.append("seed", "42");
-                if (await core.submitJob(fd)) setPage("jobs");
-              }}
-              saving={core.credSaving}
-              testing={core.bridgeTesting}
-              testResult={core.bridgeResult}
+            <Route
+              path="/gallery"
+              element={<GalleryView jobs={core.jobs} onGoCreate={() => navigate("/create")} />}
             />
-          )}
+            <Route path="/flow" element={<NodesView onOpenJobs={() => navigate("/jobs")} />} />
+            <Route
+              path="/setup"
+              element={
+                <SetupView
+                  credStatus={core.credStatus}
+                  instanceId={core.instanceId}
+                  onSwitchInstance={core.switchInstance}
+                  apiKey={core.apiKey}
+                  authRequired={core.authRequired}
+                  onSaveApiKey={core.updateApiKey}
+                  onSave={core.saveCredentials}
+                  onTestBridge={core.testBridge}
+                  onSendTestJob={async () => {
+                    const fd = new FormData();
+                    fd.append("mode", "text_to_video");
+                    fd.append("prompt", "A calm ocean wave at sunrise, slow cinematic shot");
+                    fd.append("resolution", "640x360");
+                    fd.append("video_length", "24");
+                    fd.append("num_inference_steps", "8");
+                    fd.append("seed", "42");
+                    if (await core.submitJob(fd)) navigate("/jobs");
+                  }}
+                  saving={core.credSaving}
+                  testing={core.bridgeTesting}
+                  testResult={core.bridgeResult}
+                />
+              }
+            />
+            <Route path="*" element={<Navigate to="/oris" replace />} />
+          </Routes>
           </motion.div>
         </main>
       </div>
@@ -277,7 +342,7 @@ export default function App() {
               error={core.agentError}
               onSend={core.sendToOris}
               onStop={core.stopOris}
-              onUsePrompt={(text) => { setReuseJob({ prompt: text, _nonce: Date.now() }); setPage("create"); }}
+              onUsePrompt={(text) => { setReuseJob({ prompt: text, _nonce: Date.now() }); navigate("/create"); }}
               jobs={core.jobs}
               compact
             />
@@ -293,7 +358,7 @@ export default function App() {
             type="button"
             className={page === item.key ? "active" : ""}
             aria-current={page === item.key ? "page" : undefined}
-            onClick={() => setPage(item.key)}
+            onClick={() => navigate(item.path)}
           >
             {item.icon}
             <span>{item.label}</span>

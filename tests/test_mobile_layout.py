@@ -8,14 +8,14 @@ def _read(rel: str) -> str:
 
 
 def test_modular_frontend_structure():
-    assert (ROOT / "frontend/src/api.js").exists()
-    assert (ROOT / "frontend/src/store/useAntwanCore.js").exists()
-    for view in ("CreateView.jsx", "JobsView.jsx", "GalleryView.jsx", "OrisView.jsx", "SetupView.jsx"):
+    assert (ROOT / "frontend/src/api.ts").exists()
+    assert (ROOT / "frontend/src/store/useAntwanCore.ts").exists()
+    for view in ("CreateView.tsx", "JobsView.tsx", "GalleryView.tsx", "OrisView.tsx", "SetupView.tsx"):
         assert (ROOT / "frontend/src/components" / view).exists()
 
 
 def test_app_shell_uses_core_and_five_tabs():
-    app = _read("frontend/src/App.jsx")
+    app = _read("frontend/src/App.tsx")
     assert "useAntwanCore" in app
     for tab in ("Oris", "Create", "Jobs", "Gallery", "Setup"):
         assert tab in app
@@ -29,7 +29,7 @@ def test_app_shell_uses_core_and_five_tabs():
 
 
 def test_editorial_light_theme_present():
-    main = _read("frontend/src/main.jsx")
+    main = _read("frontend/src/main.tsx")
     css = _read("frontend/src/index.css")
     assert "defaultAlgorithm" in main
     assert "#171717" in main
@@ -38,7 +38,7 @@ def test_editorial_light_theme_present():
 
 
 def test_create_view_wan_video_style():
-    create = _read("frontend/src/components/CreateView.jsx")
+    create = _read("frontend/src/components/CreateView.tsx")
     assert "Text → Video" in create
     assert "Image → Video" in create
     assert "Recreate" in create
@@ -48,15 +48,15 @@ def test_create_view_wan_video_style():
 
 
 def test_jobs_and_gallery_views():
-    jobs = _read("frontend/src/components/JobsView.jsx")
-    gallery = _read("frontend/src/components/GalleryView.jsx")
+    jobs = _read("frontend/src/components/JobsView.tsx")
+    gallery = _read("frontend/src/components/GalleryView.tsx")
     assert "statusFilter" in jobs and "modeFilter" in jobs
     assert "Cancel" in jobs and "Retry" in jobs and "MP4" in jobs and "Delete" in jobs
     assert "Completed videos will appear here" in gallery
 
 
 def test_oris_view_clean_chat():
-    oris = _read("frontend/src/components/OrisView.jsx")
+    oris = _read("frontend/src/components/OrisView.tsx")
     assert "messages.length === 0" in oris
     assert "Read-only" in oris and '"creator"' in oris
     assert "Stop" in oris and "Send" in oris
@@ -66,7 +66,7 @@ def test_oris_view_clean_chat():
 
 
 def test_setup_view_ollama_and_status_badges():
-    setup = _read("frontend/src/components/SetupView.jsx")
+    setup = _read("frontend/src/components/SetupView.tsx")
     assert "GPU connected" in setup
     assert "GPU not connected" in setup
     assert "Use Ollama preset (no key)" in setup
@@ -75,7 +75,7 @@ def test_setup_view_ollama_and_status_badges():
 
 
 def test_app_core_owns_state_and_streaming():
-    core = _read("frontend/src/store/useAntwanCore.js")
+    core = _read("frontend/src/store/useAntwanCore.ts")
     assert "/messages/stream`" in core  # real route; see test_frontend_contract
     assert "AbortController" in core
     assert "submitJob" in core and "validateJob" in core
@@ -87,8 +87,8 @@ def test_app_core_owns_state_and_streaming():
 
 
 def test_api_client_supports_instance_and_auth():
-    api_js = _read("frontend/src/api.js")
-    setup = _read("frontend/src/components/SetupView.jsx")
+    api_js = _read("frontend/src/api.ts")
+    setup = _read("frontend/src/components/SetupView.tsx")
     assert "X-Instance-Id" in api_js
     assert "X-API-Key" in api_js
     assert "Switch instance" in setup
@@ -102,21 +102,21 @@ def test_ui_status_contract_completed_is_the_worker_succeeded():
     "Attach latest" all agree with the backend instead of silently showing
     an empty Gallery.
     """
-    api_js = _read("frontend/src/api.js")
+    api_js = _read("frontend/src/api.ts")
     assert "normalizeJob" in api_js
     assert 'job.status === "succeeded" ? "completed"' in api_js
-    core = _read("frontend/src/store/useAntwanCore.js")
+    core = _read("frontend/src/store/useAntwanCore.ts")
     assert "api.jobs(" in core
-    for view in ("JobsView.jsx", "GalleryView.jsx", "OrisView.jsx"):
+    for view in ("JobsView.tsx", "GalleryView.tsx", "OrisView.tsx"):
         assert "completed" in _read(f"frontend/src/components/{view}")
 
 
 def test_core_streams_live_jobs_and_alerts_on_completion():
-    core = _read("frontend/src/store/useAntwanCore.js")
+    core = _read("frontend/src/store/useAntwanCore.ts")
     assert "/api/jobs/stream" in core
     assert "liveJobs" in core
     assert "pushBrowserNotification" in core and "ensureNotifyPermission" in core
-    jobs = _read("frontend/src/components/JobsView.jsx")
+    jobs = _read("frontend/src/components/JobsView.tsx")
     assert "job.stage" in jobs
-    gallery = _read("frontend/src/components/GalleryView.jsx")
+    gallery = _read("frontend/src/components/GalleryView.tsx")
     assert "Search prompts" in gallery

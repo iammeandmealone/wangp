@@ -22,6 +22,21 @@ def _is_cancelled(job_id: str) -> bool:
     return job_id in _cancel_requested
 
 
+UNEXPECTED_FAILURE = (
+    "Generation hit an unexpected error. Retry it; if it fails again, check the server log."
+)
+
+
+def failure_message(exc: BaseException) -> str:
+    """What a user sees for a failed job. Our own PipelineError text is written for people;
+    anything else (a bug, a missing binary) is logged in full but shown as a plain line."""
+    from .pipeline import PipelineError
+
+    if isinstance(exc, PipelineError):
+        return str(exc)[:1000]
+    return UNEXPECTED_FAILURE
+
+
 def run_job(job: dict) -> None:
     job_id = job["id"]
     _cancel_requested.discard(job_id)
@@ -42,7 +57,7 @@ def run_job(job: dict) -> None:
         db.update_job(job_id, status="cancelled", stage="Cancelled", progress=0)
     except Exception as exc:  # PipelineError or anything from WanGP
         traceback.print_exc()
-        db.update_job(job_id, status="failed", stage="Failed", error=str(exc)[:1000])
+        db.update_job(job_id, status="failed", stage="Failed", error=failure_message(exc))
     finally:
         _cancel_requested.discard(job_id)
 

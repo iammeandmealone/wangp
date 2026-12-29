@@ -1,12 +1,25 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { BrowserRouter } from "react-router";
+import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { API_ERROR_EVENT } from "./api";
 import { App as AntApp, ConfigProvider, theme } from "antd";
 import "antd/dist/reset.css";
 import App from "./App.jsx";
 import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import "./index.css";
 
-createRoot(document.getElementById("root")).render(
+const queryClient = new QueryClient({
+  // Background reads (polling) report failures to the App once, not per poll.
+  queryCache: new QueryCache({
+    onError: (error) => window.dispatchEvent(new CustomEvent(API_ERROR_EVENT, { detail: error })),
+  }),
+  defaultOptions: {
+    queries: { retry: 1, refetchOnWindowFocus: false },
+  },
+});
+
+createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <ConfigProvider
       theme={{
@@ -35,9 +48,13 @@ createRoot(document.getElementById("root")).render(
       }}
     >
       <AntApp>
-        <ErrorBoundary>
-          <App />
-        </ErrorBoundary>
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
+            <ErrorBoundary>
+              <App />
+            </ErrorBoundary>
+          </BrowserRouter>
+        </QueryClientProvider>
       </AntApp>
     </ConfigProvider>
   </React.StrictMode>

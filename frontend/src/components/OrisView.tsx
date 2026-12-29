@@ -6,7 +6,28 @@ import {
   DeleteOutlined, DownloadOutlined, PaperClipOutlined, PlusOutlined, SendOutlined, StopOutlined,
 } from "@ant-design/icons";
 
+import type { Job, OrisMessage, OrisSession } from "../types";
+
 const { Text } = Typography;
+
+interface OrisViewProps {
+  sessions?: OrisSession[];
+  sessionId?: string | null;
+  onSelectSession?: (id: string) => void;
+  onNewSession?: () => void;
+  onDeleteSession?: () => void;
+  messages?: OrisMessage[];
+  sending?: boolean;
+  error?: string;
+  onSend?: (text: string, profile: string, files: File[]) => void;
+  onStop?: () => void;
+  onUsePrompt?: (text: string) => void;
+  jobs?: Job[];
+  compact?: boolean;
+}
+
+/** A completed job that has at least one output file (listed by output_names). */
+const hasOutput = (j: Job) => j.status === "completed" && (j.output_names || []).length > 0;
 
 const STARTERS = [
   "What Antwan presets do you have?",
@@ -29,10 +50,10 @@ export default function OrisView({
   onUsePrompt,
   jobs = [],
   compact = false,
-}) {
+}: OrisViewProps) {
   const [input, setInput] = useState("");
   const [profile, setProfile] = useState("general");
-  const [files, setFiles] = useState([]);
+  const [files, setFiles] = useState<File[]>([]);
 
   const handleSend = () => {
     const text = input.trim();
@@ -57,14 +78,14 @@ export default function OrisView({
   };
 
   const handleAttachLatest = async () => {
-    const latest = jobs.find((j) => j.status === "completed" && (j.outputs || []).length > 0);
+    const latest = jobs.find(hasOutput);
     if (!latest) {
       message.info("No completed outputs yet");
       return;
     }
-    const f = latest.outputs[0];
-    const url = f.url || `/api/jobs/${latest.id}/files/${f.filename}`;
-    const name = f.filename || `output-${String(latest.id).slice(0, 8)}.mp4`;
+    const base = (latest.output_names || [])[0] || "";
+    const url = `/api/jobs/${latest.id}/files/${encodeURIComponent(base)}`;
+    const name = base || `output-${String(latest.id).slice(0, 8)}.mp4`;
     try {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -72,7 +93,7 @@ export default function OrisView({
       setFiles((prev) => [...prev, new File([blob], name, { type: blob.type || "video/mp4" })]);
       message.success(`Attached ${name}`);
     } catch (err) {
-      message.error(`Could not attach latest output: ${err.message}`);
+      message.error(`Could not attach latest output: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -82,8 +103,8 @@ export default function OrisView({
         {!compact && (
         <Col xs={24} lg={6}>
           <Space style={{ marginBottom: 10 }}>
-            <Button icon={<PlusOutlined />} onClick={onNewSession}>New chat</Button>
-            <Button danger icon={<DeleteOutlined />} disabled={!sessionId} onClick={onDeleteSession}>
+            <Button icon={<PlusOutlined />} onClick={() => onNewSession?.()}>New chat</Button>
+            <Button danger icon={<DeleteOutlined />} disabled={!sessionId} onClick={() => onDeleteSession?.()}>
               Delete
             </Button>
           </Space>
@@ -159,14 +180,14 @@ export default function OrisView({
               <Segmented
                 size="small"
                 value={profile}
-                onChange={setProfile}
+                onChange={(v) => setProfile(String(v))}
                 options={[
                   { label: "Chat", value: "general" },
                   { label: "Read-only", value: "media" },
                   { label: "Creator", value: "creator" },
                 ]}
               />
-              {jobs.some((j) => j.status === "completed" && (j.outputs || []).length > 0) && (
+              {jobs.some(hasOutput) && (
                 <Button size="small" icon={<PaperClipOutlined />} onClick={handleAttachLatest}>
                   Attach latest
                 </Button>
@@ -182,7 +203,7 @@ export default function OrisView({
                 multiple
                 accept="video/*,image/*,audio/*"
                 showUploadList={false}
-                beforeUpload={(file) => {
+                beforeUpload={(file: File) => {
                   setFiles((prev) => [...prev, file]);
                   return false;
                 }}
@@ -195,13 +216,13 @@ export default function OrisView({
                 onChange={(e) => setInput(e.target.value)}
                 onPressEnter={handleSend}
                 onPaste={(e) => {
-                  const pasted = Array.from(e.clipboardData?.files || []);
+                  const pasted: File[] = Array.from(e.clipboardData?.files || []);
                   if (pasted.length > 0) setFiles((prev) => [...prev, ...pasted]);
                 }}
                 placeholder="Ask Oris to create a video or check a job…"
               />
               {sending ? (
-                <Button size="large" danger icon={<StopOutlined />} onClick={onStop}>Stop</Button>
+                <Button size="large" danger icon={<StopOutlined />} onClick={() => onStop?.()}>Stop</Button>
               ) : (
                 <Button size="large" type="primary" icon={<SendOutlined />} onClick={handleSend}>Send</Button>
               )}

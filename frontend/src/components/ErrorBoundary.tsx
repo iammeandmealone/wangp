@@ -4,17 +4,20 @@ import { Button, Result } from "antd";
 /**
  * Last-resort guard: one bad render must not white-screen the whole studio.
  */
-export default class ErrorBoundary extends React.Component {
-  constructor(props) {
+interface Props { children?: React.ReactNode }
+interface State { error: unknown }
+
+export default class ErrorBoundary extends React.Component<Props, State> {
+  constructor(props: Props) {
     super(props);
     this.state = { error: null };
   }
 
-  static getDerivedStateFromError(error) {
+  static getDerivedStateFromError(error: unknown): State {
     return { error };
   }
 
-  componentDidCatch(error, info) {
+  componentDidCatch(error: unknown, info: React.ErrorInfo) {
     // eslint-disable-next-line no-console
     console.error("Antwan studio error:", error, info?.componentStack);
   }
@@ -26,7 +29,7 @@ export default class ErrorBoundary extends React.Component {
         <Result
           status="500"
           title="Something went wrong"
-          subTitle={String(this.state.error?.message || this.state.error)}
+          subTitle={String((this.state.error as { message?: string } | null)?.message || this.state.error)}
           extra={[
             <Button
               type="primary"
