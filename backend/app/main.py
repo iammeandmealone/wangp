@@ -56,6 +56,10 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Antwan", version="1.0.0", lifespan=lifespan)
 
+from . import errors as _errors  # noqa: E402
+
+_errors.install(app)
+
 
 def _check_key(x_api_key: str | None) -> None:
     if config.API_KEY and x_api_key != config.API_KEY:
