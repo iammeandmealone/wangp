@@ -1,4 +1,9 @@
-# Stage 1: build the Ant Design (React + Vite) frontend
+# syntax=docker/dockerfile:1
+# Antwan Studio: the React studio built once, served by the FastAPI backend.
+# AI generation runs on a Colab GPU bridge (WANGP_MODE=colab), so this image
+# needs no GPU and no WanGP checkout.
+
+# Stage 1: build the frontend
 FROM node:22-alpine AS web
 WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json ./
@@ -6,18 +11,36 @@ RUN npm ci --no-audit --no-fund
 COPY frontend ./
 RUN npm run build
 
-# Stage 2: backend serving the built bundle from frontend/dist
-FROM python:3.11-slim
+# Stage 2: runtime
+FROM python:3.11-slim AS runtime
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    WANGP_MODE=colab \
+    DATA_DIR=/app/data \
+    PORT=8000
 WORKDIR /app
+
 COPY backend/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install -r requirements.txt
+
 COPY backend ./backend
+COPY deploy ./deploy
 COPY --from=web /web/dist ./frontend/dist
-WORKDIR /app/backend
-ENV WANGP_MODE=live DATA_DIR=/app/data
+
+# Non-root runtime user; only the data folder is writable.
+RUN useradd --system --uid 10001 --home-dir /app antwan \
+ && mkdir -p /app/data \
+ && chown -R antwan:antwan /app/data \
+ && chmod 0755 /app/deploy/entrypoint.sh
+
+USER antwan
 VOLUME ["/app/data"]
-# For real generation mount a WanGP checkout and set WANGP_MODE=cli|api, e.g.
-# docker run -e WANGP_MODE=cli -e WANGP_ROOT=/opt/WanGP -v /path/to/WanGP:/opt/WanGP:ro -v wangp-data:/app/data -p 8000:8000 ...
-# On a GPU host use docker-compose.yml (GPU reservation) instead.
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/api/health' % os.environ.get('PORT','8000'), timeout=4)" || exit 1
+
+WORKDIR /app/backend
+ENTRYPOINT ["/app/deploy/entrypoint.sh"]
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]

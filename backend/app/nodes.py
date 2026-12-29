@@ -232,7 +232,9 @@ def run(blocks: list[dict], executor: Executor, log: Callable[[dict], None] | No
             elif kind == "output":
                 emit({"block": i, "kind": kind, "status": "done", "output": state["media"]})
                 return {"output": {"kind": state["kind"], "path": state["media"]}, "steps": steps}
-        except NodeError:
+        except NodeError as exc:
+            if exc.block is None:  # e.g. executor timeout: name the block that was running
+                raise NodeError(exc.message, i) from exc
             raise
         except Exception as exc:  # a step failed; report which block, keep the trace
             raise NodeError(str(exc)[:300] or exc.__class__.__name__, i) from exc

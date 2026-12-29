@@ -1,0 +1,77 @@
+"""Deployment contracts: the container must not default to CPU processing,
+must refuse to start open, must not bake secrets in, and must run as non-root."""
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _read(rel):
+    return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def test_dockerfile_defaults_to_colab_and_runs_as_non_root():
+    df = _read("Dockerfile")
+    assert "WANGP_MODE=colab" in df
+    assert "WANGP_MODE=live" not in df
+    assert "USER antwan" in df and "--uid 10001" in df
+    assert "HEALTHCHECK" in df and "/api/health" in df
+    assert 'ENTRYPOINT ["/app/deploy/entrypoint.sh"]' in df
+    # frontend is built in its own stage and copied in, not built at runtime
+    assert "npm run build" in df and "COPY --from=web" in df
+
+
+def test_secrets_never_enter_the_image():
+    ignore = _read(".dockerignore").splitlines()
+    for entry in (".env", "data", "WanGP", "credentials.json", "*.db"):
+        assert entry in ignore, entry
+    assert "!.env.example" in ignore
+    assert ".env" in _read(".gitignore").splitlines()
+
+
+def test_compose_has_no_gpu_reservation_and_no_inline_secrets():
+    compose = _read("docker-compose.yml")
+    assert "WANGP_MODE: ${WANGP_MODE:-colab}" in compose
+    assert "WANGP_MODE: ${WANGP_MODE:-live}" not in compose
+    assert "nvidia" not in compose
+    assert "WANGP_API_KEY=" not in compose and "WANGP_COLAB_TOKEN=" not in compose
+    assert "required: false" in compose  # .env is optional, not mandatory
+
+
+def test_docs_match_the_contract():
+    doc = _read("docs/DEPLOY.md")
+    assert "WANGP_API_KEY" in doc and "refuses to start" in doc
+    assert "WANGP_MODE` defaults to `colab`" in doc
+
+
+@pytest.mark.skipif(shutil.which("sh") is None or os.name != "posix", reason="POSIX shell only")
+class TestEntrypoint:
+    script = str(ROOT / "deploy/entrypoint.sh")
+
+    def _run(self, env):
+        base = {"PATH": "/usr/bin:/bin"}
+        return subprocess.run(["sh", self.script, "echo", "started"], env={**base, **env},
+                              capture_output=True, text=True, timeout=20)
+
+    def test_refuses_to_start_without_a_key(self):
+        r = self._run({})
+        assert r.returncode == 1
+        assert "refusing to start without WANGP_API_KEY" in r.stderr
+        assert "started" not in r.stdout
+
+    def test_starts_with_a_key(self):
+        r = self._run({"WANGP_API_KEY": "k" * 32, "WANGP_COLAB_URL": "https://bridge.example"})
+        assert r.returncode == 0 and "started" in r.stdout
+
+    def test_open_mode_needs_an_explicit_flag(self):
+        assert self._run({"WANGP_ALLOW_OPEN": "1"}).returncode == 0
+        assert self._run({"WANGP_ALLOW_OPEN": "0"}).returncode == 1
+
+    def test_warns_when_colab_has_no_bridge_url(self):
+        r = self._run({"WANGP_API_KEY": "k" * 32})
+        assert r.returncode == 0
+        assert "WANGP_COLAB_URL is empty" in r.stderr

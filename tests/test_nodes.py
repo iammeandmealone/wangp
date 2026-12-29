@@ -252,3 +252,29 @@ def test_interrupted_runs_are_failed_on_restart():
     db.fail_interrupted_runs()
     done = db.get_run(run_row["id"], "nodes-test-restart")
     assert done["status"] == "failed" and "restarted" in done["error"]["message"]
+
+
+class _TimeoutExecutor:
+    """Executor whose wait() times out with no block index, as LiveExecutor does."""
+
+    def queue_video(self, mode, prompt, params, attachments):
+        return "job"
+
+    def wait(self, job_id):
+        raise nodes.NodeError("the generation took too long", None)
+
+    def still(self, video, seconds):
+        return ""
+
+
+def test_timeout_from_executor_is_attributed_to_the_generate_block():
+    blocks = [
+        {"kind": "start", "params": {}},
+        {"kind": "prompt", "params": {"text": "a fox running"}},
+        {"kind": "generate", "params": {"length": 49, "resolution": "832x480"}},
+        {"kind": "output", "params": {}},
+    ]
+    with pytest.raises(nodes.NodeError) as info:
+        nodes.run(blocks, _TimeoutExecutor())
+    assert info.value.block == 2
+    assert info.value.to_dict() == {"message": "the generation took too long", "block": 2}
