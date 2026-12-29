@@ -1,6 +1,7 @@
 // Browser smoke tests for a RUNNING Antwan Studio (start it with ./run.sh first).
 //   cd e2e && npm install && npm test
-//   BASE_URL=http://localhost:8000 FULL=1 npm test   # also submits jobs (slow; uses the configured pipeline, e.g. Colab)
+//   BASE_URL=http://localhost:8000 JOBS=1 npm test   # also submits a text-to-video job (needs a working pipeline, e.g. a Colab GPU bridge)
+//   BASE_URL=http://localhost:8000 FULL=1 npm test   # JOBS plus image-to-video and recreate jobs (slow)
 //   CHROMIUM_LIB_DIR=/path/with/libnss3  (only if Chromium reports missing shared libraries)
 // Checks: every page loads at phone width with no page errors or 5xx; the Create
 // form submits a text-to-video job; with FULL=1 also an image upload job and a
@@ -19,6 +20,9 @@ if (process.env.CHROMIUM_LIB_DIR) {
 }
 const BASE = (process.env.BASE_URL || "http://localhost:8000").replace(/\/$/, "");
 const FULL = process.env.FULL === "1";
+// Job checks need a configured generation pipeline (Colab GPU bridge). Without one the
+// Create form won't submit, so they are skipped unless asked for.
+const JOBS = FULL || process.env.JOBS === "1";
 const VIDEO = process.env.VIDEO_FIXTURE || ""; // optional mp4 for the recreate check
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
@@ -82,12 +86,16 @@ try {
   // 2) text-to-video from the Create form
   await page.goto(BASE + "/create", { waitUntil: "domcontentloaded" });
   await page.waitForSelector("textarea", { timeout: 30000 });
+  if (!JOBS) {
+    console.log("SKIP  create: job checks (set JOBS=1 with a working pipeline, e.g. Colab GPU)");
+  } else {
   const marker = "smoke text " + Date.now();
   const before = new Set((await getJobs()).map((j) => j.id));
   await page.type("textarea", marker);
   await page.evaluate(() => [...document.querySelectorAll("button.ant-btn-primary")].find((b) => !b.disabled && !/validate/i.test(b.textContent))?.click());
   const t2v = await waitForNewJob(before, marker);
   check("create: text to video job succeeds", t2v?.status === "succeeded", t2v ? `${t2v.status} ${t2v.error || ""}`.trim() : "no job seen");
+  }
 
   if (FULL) {
     // 3) image-to-video with an uploaded still: the upload must reach the job

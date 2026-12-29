@@ -14,6 +14,11 @@ export interface BridgeResult {
   [key: string]: unknown;
 }
 
+export interface LlmResult {
+  ok: boolean;
+  detail?: string;
+}
+
 export interface WangpResult {
   ok?: boolean;
   errors?: string[];
@@ -58,6 +63,7 @@ export function useAntwanCore(message: MessageInstance) {
   const [formError, setFormError] = useState("");
   const [wangpResult, setWangpResult] = useState<WangpResult | null>(null);
   const [bridgeResult, setBridgeResult] = useState<BridgeResult | null>(null);
+  const [llmResult, setLlmResult] = useState<LlmResult | null>(null);
   const [agentError, setAgentError] = useState("");
   const [agentSending, setAgentSending] = useState(false);
 
@@ -194,6 +200,7 @@ export function useAntwanCore(message: MessageInstance) {
   const createJobM = useMutation({ mutationFn: (fd: FormData) => api.createJob(fd) });
   const validateM = useMutation({ mutationFn: (fd: FormData) => api.validateWangp(fd) });
   const bridgeM = useMutation({ mutationFn: () => api.testColabBridge() });
+  const llmM = useMutation({ mutationFn: () => api.testLlm() });
   const saveCredM = useMutation({ mutationFn: (payload: Record<string, unknown>) => api.saveCredentials(payload) });
   const createSessionM = useMutation({ mutationFn: (title: string) => api.createSession(title) });
   const deleteSessionM = useMutation({ mutationFn: (id: string) => api.deleteSession(id) });
@@ -264,6 +271,20 @@ export function useAntwanCore(message: MessageInstance) {
       setBridgeResult(await bridgeM.mutateAsync() as BridgeResult);
     } catch (err) {
       setBridgeResult({ ok: false, detail: errMsg(err) });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const testLlm = useCallback(async () => {
+    setLlmResult(null);
+    try {
+      const r = await llmM.mutateAsync() as Record<string, unknown>;
+      const ok = r.ok === true;
+      const model = String(r.model || "");
+      const ms = typeof r.latency_ms === "number" ? ` in ${r.latency_ms} ms` : "";
+      setLlmResult({ ok, detail: ok ? `${model} answered${ms}.` : String(r.error || "No response from the model.") });
+    } catch (err) {
+      setLlmResult({ ok: false, detail: errMsg(err) });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -418,6 +439,7 @@ export function useAntwanCore(message: MessageInstance) {
     formError, wangpResult, submitJob, validateJob,
     cancelJob, retryJob, deleteJob,
     credSaving: saveCredM.isPending, bridgeTesting: bridgeM.isPending, bridgeResult,
+    llmTesting: llmM.isPending, llmResult, testLlm,
     saveCredentials, testBridge,
     sessions, sessionId, setSessionId, messages, agentSending, agentError,
     newSession, deleteSession, sendToOris, stopOris,

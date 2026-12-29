@@ -213,6 +213,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   testColabBridge: () => apiJson<Record<string, unknown>>("/api/credentials/test-colab", { method: "POST" }),
+  testLlm: () => apiJson<Record<string, unknown>>("/api/credentials/test-llm", { method: "POST" }),
   jobs: (limit = 200) => apiJson<Job[] | { jobs?: Job[] }>(`/api/jobs?limit=${limit}`).then((d) =>
     normalizeJobs(Array.isArray(d) ? d : d?.jobs || [])),
   job: (id: string) => apiJson<Job>(`/api/jobs/${id}`).then((j) => normalizeJob(j)),

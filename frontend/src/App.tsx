@@ -293,6 +293,9 @@ export default function App() {
                   onSaveApiKey={core.updateApiKey}
                   onSave={core.saveCredentials}
                   onTestBridge={core.testBridge}
+                  onTestLlm={core.testLlm}
+                  llmTesting={core.llmTesting}
+                  llmResult={core.llmResult}
                   onSendTestJob={async () => {
                     const fd = new FormData();
                     fd.append("mode", "text_to_video");
