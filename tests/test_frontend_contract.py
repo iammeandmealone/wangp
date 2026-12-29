@@ -67,3 +67,11 @@ def test_long_press_drag_is_wired_with_guards():
     assert "NOT_DRAGGABLE" in view and "closest(NOT_DRAGGABLE)" in view
     # moving before the hold completes cancels it, so page scrolling still works
     assert "cancelHold" in view and "onPointerMove={onPressMove}" in view
+
+
+def test_flow_shows_its_output_inline():
+    view = (ROOT / "frontend/src/components/NodesView.jsx").read_text()
+    assert "api.nodeOutputUrl(run.id)" in view and "nodes-preview" in view
+    api_js = (ROOT / "frontend/src/api.js").read_text()
+    assert "/api/nodes/runs/${encodeURIComponent(id)}/output" in api_js
+    assert '@app.get("/api/nodes/runs/{run_id}/output")' in MAIN

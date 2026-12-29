@@ -957,3 +957,7 @@ html, body { overflow-x: clip; }
 @media (prefers-reduced-motion: reduce) {
   .nodes-item, .nodes-run { transition: none !important; }
 }
+.nodes-preview {
+  display: block; width: 100%; max-height: 360px; object-fit: contain;
+  border-radius: 10px; background: #111111; margin-top: 6px;
+}

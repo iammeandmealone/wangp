@@ -220,3 +220,35 @@ def test_run_is_scoped_to_its_instance(client):
     run_id = client.post(f"/api/nodes/graphs/{gid}/run", headers=h).json()["id"]
     _wait_run(client, run_id, h)
     assert client.get(f"/api/nodes/runs/{run_id}", headers={"X-Instance-Id": "nodes-test-x"}).status_code == 404
+
+
+def test_run_output_streams_only_files_inside_outputs(client):
+    from app import config, db
+    folder = config.OUTPUT_DIR / "nodes-test-output"
+    folder.mkdir(parents=True, exist_ok=True)
+    still = folder / "frame.png"
+    still.write_bytes(b"\x89PNG-test")
+    run_row = db.create_run("nodes-test-media", "graph-x")
+    db.update_run(run_row["id"], status="succeeded", output={"kind": "image", "path": str(still)})
+    ok = client.get(f"/api/nodes/runs/{run_row['id']}/output")
+    assert ok.status_code == 200 and ok.content == b"\x89PNG-test"
+
+    # a path outside the outputs/uploads folders must never be served
+    secret = config.DATA_DIR / "nodes-test-secret.txt"
+    secret.write_text("nope")
+    db.update_run(run_row["id"], output={"kind": "image", "path": str(secret)})
+    assert client.get(f"/api/nodes/runs/{run_row['id']}/output").status_code == 404
+    # traversal via the stored path is resolved away first
+    db.update_run(run_row["id"], output={"kind": "image", "path": str(folder / ".." / ".." / "nodes-test-secret.txt")})
+    assert client.get(f"/api/nodes/runs/{run_row['id']}/output").status_code == 404
+    # malformed run ids never reach the database
+    assert client.get("/api/nodes/runs/..%2Fetc/output").status_code == 404
+
+
+def test_interrupted_runs_are_failed_on_restart():
+    from app import db
+    run_row = db.create_run("nodes-test-restart", "graph-y")
+    assert db.get_run(run_row["id"], "nodes-test-restart")["status"] == "running"
+    db.fail_interrupted_runs()
+    done = db.get_run(run_row["id"], "nodes-test-restart")
+    assert done["status"] == "failed" and "restarted" in done["error"]["message"]

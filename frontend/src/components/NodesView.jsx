@@ -472,9 +472,16 @@ export default function NodesView({ onOpenJobs }) {
             ))}
           </ol>
           {run.status === "succeeded" && (
-            <Typography.Text type="secondary">
-              Output: {run.output?.kind === "image" ? "a still image" : "a video"}.
-            </Typography.Text>
+            <>
+              <Typography.Text type="secondary">
+                Output: {run.output?.kind === "image" ? "a still image" : "a video"}.
+              </Typography.Text>
+              {run.output?.kind === "image" ? (
+                <img className="nodes-preview" src={api.nodeOutputUrl(run.id)} alt="Flow output" />
+              ) : (
+                <video className="nodes-preview" src={api.nodeOutputUrl(run.id)} controls playsInline preload="metadata" />
+              )}
+            </>
           )}
           {run.status === "failed" && run.error?.message && (
             <Typography.Text type="danger">{run.error.message}</Typography.Text>

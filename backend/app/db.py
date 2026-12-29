@@ -283,10 +283,14 @@ def update_run(run_id: str, status: str | None = None, steps: list | None = None
         conn.execute(f"UPDATE node_runs SET {assignments} WHERE id=?", (*fields.values(), run_id))
 
 
-def get_run(run_id: str, instance_id: str) -> dict | None:
+def get_run(run_id: str, instance_id: str | None = None) -> dict | None:
+    """Fetch a run. instance_id=None skips the scope check (media playback only)."""
     with _lock, connect() as conn:
         _ensure_nodes_schema(conn)
-        row = conn.execute("SELECT * FROM node_runs WHERE id=? AND instance_id=?", (run_id, instance_id)).fetchone()
+        if instance_id is None:
+            row = conn.execute("SELECT * FROM node_runs WHERE id=?", (run_id,)).fetchone()
+        else:
+            row = conn.execute("SELECT * FROM node_runs WHERE id=? AND instance_id=?", (run_id, instance_id)).fetchone()
     if not row:
         return None
     d = dict(row)
@@ -294,3 +298,14 @@ def get_run(run_id: str, instance_id: str) -> dict | None:
     d["output"] = json.loads(d.pop("output_json") or "{}")
     d["error"] = json.loads(d.pop("error_json") or "{}")
     return d
+
+
+def fail_interrupted_runs() -> int:
+    """A run lives in a background thread. After a restart, any run still marked
+    running was interrupted: mark it failed so the Flow screen does not spin forever."""
+    with _lock, connect() as conn:
+        _ensure_nodes_schema(conn)
+        cur = conn.execute(
+            "UPDATE node_runs SET status='failed', error_json=?, updated_at=? WHERE status='running'",
+            (_json({"message": "The studio restarted while this flow was running. Run it again.", "block": None}), _now()))
+    return cur.rowcount

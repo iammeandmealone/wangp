@@ -45,6 +45,10 @@ async def lifespan(_app: FastAPI):
     config.ensure_dirs()
     start_worker()
     try:
+        db.fail_interrupted_runs()
+    except Exception:  # never block startup on bookkeeping
+        pass
+    try:
         yield
     finally:
         stop_worker()
@@ -717,6 +721,25 @@ def nodes_run(graph_id: str, x_instance_id: str | None = Header(default=None), x
     if not verdict["ok"]:
         raise HTTPException(422, verdict["errors"])
     return nodes.start_run(scope, graph_id, verdict["blocks"])
+
+
+@app.get("/api/nodes/runs/{run_id}/output")
+def nodes_run_output(run_id: str):
+    """Stream a finished run's still or video. Media elements cannot send the
+    studio headers, so this is keyed by the run id (a random 128-bit hex); the
+    file must sit inside the outputs or uploads folder, like the job media route."""
+    if not re.fullmatch(r"[a-f0-9]{32}", run_id):
+        raise HTTPException(404, "output not found")
+    run_row = db.get_run(run_id)
+    raw = ((run_row or {}).get("output") or {}).get("path")
+    if not raw:
+        raise HTTPException(404, "output not found")
+    candidate = Path(raw).resolve()
+    roots = (config.OUTPUT_DIR.resolve(), config.UPLOAD_DIR.resolve())
+    if not candidate.is_file() or not any(candidate.is_relative_to(root) for root in roots):
+        raise HTTPException(404, "output not found")
+    media = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
+    return FileResponse(candidate, media_type=media, filename=candidate.name)
 
 
 @app.get("/api/nodes/runs/{run_id}")

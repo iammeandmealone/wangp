@@ -120,6 +120,7 @@ export const api = {
   nodeDelete: (id) => apiJson(`/api/nodes/graphs/${encodeURIComponent(id)}`, { method: "DELETE" }),
   nodeStartRun: (id) => apiJson(`/api/nodes/graphs/${encodeURIComponent(id)}/run`, { method: "POST" }),
   nodeRun: (id) => apiJson(`/api/nodes/runs/${encodeURIComponent(id)}`),
+  nodeOutputUrl: (id) => `/api/nodes/runs/${encodeURIComponent(id)}/output`,
   credentials: () => apiJson("/api/credentials"),
   saveCredentials: (payload) =>
     apiJson("/api/credentials", {
