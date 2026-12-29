@@ -324,3 +324,13 @@ def test_recreate_reference_video_from_the_form_reaches_the_job():
                         files={"ref_video": ("ref.mp4", fake_mp4, "video/mp4")})
         assert r.status_code == 201, r.text
         assert r.json()["input_names"] == ["ref.mp4"], r.json()
+
+
+def test_delete_job_returns_204_with_no_body():
+    """A 204 must have an empty body; a 'null' body made the server log a Content-Length error."""
+    with TestClient(app) as client:
+        r = client.post("/api/jobs", data={"mode": "text_to_video", "prompt": "delete me please"})
+        assert r.status_code == 201, r.text
+        d = client.delete(f"/api/jobs/{r.json()['id']}")
+        assert d.status_code == 204
+        assert d.content == b""

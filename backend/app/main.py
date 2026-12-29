@@ -19,7 +19,7 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 
 from fastapi import Body, FastAPI, File, Form, Header, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import config, credentials, db, oris, presets
@@ -385,7 +385,7 @@ def delete_job(job_id: str, x_api_key: str | None = Header(default=None)):
     shutil.rmtree(db.job_dir(job_id), ignore_errors=True)
     shutil.rmtree(db.job_output_dir(job_id), ignore_errors=True)
     db.delete_job(job_id)
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=204)  # a 204 must have no body
 
 
 @app.get("/api/jobs/{job_id}/files/{filename}")
@@ -549,7 +549,7 @@ def agent_delete_session(session_id: str, x_api_key: str | None = Header(default
     if not agent.get_session(session_id):
         raise HTTPException(404, "session not found")
     agent.delete_session(session_id)
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=204)  # a 204 must have no body
 
 
 async def _save_agent_uploads(session_id: str, files) -> list[Path]:
