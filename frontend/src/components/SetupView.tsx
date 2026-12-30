@@ -1,12 +1,31 @@
 import React, { useEffect, useState } from "react";
 import {
-  Alert, Button, Card, Form, Input, Select, Space, Tag, Typography,
+  Alert, Button, Card, Form, Input, message, Select, Space, Tag, Typography,
 } from "antd";
-import { ApiOutlined, SendOutlined } from "@ant-design/icons";
+import { ApiOutlined, CopyOutlined, SendOutlined } from "@ant-design/icons";
 import type { BridgeResult, LlmResult } from "../store/useAntwanCore";
 import type { Credentials } from "../types";
 
 const { Paragraph } = Typography;
+
+function CopyUrlButton({ value, label }: { value: string; label: string }) {
+  return (
+    <Button
+      type="text"
+      size="small"
+      aria-label={`Copy ${label}`}
+      title={`Copy ${label}`}
+      icon={<CopyOutlined />}
+      disabled={!value.trim()}
+      onClick={() =>
+        navigator.clipboard
+          ?.writeText(value.trim())
+          .then(() => message.success(`${label} copied`))
+          .catch(() => message.error(`Could not copy ${label}`))
+      }
+    />
+  );
+}
 
 interface SetupViewProps {
   credStatus: Credentials | null;
@@ -127,6 +146,7 @@ export default function SetupView({
               value={colabUrl}
               onChange={(e) => setColabUrl(e.target.value)}
               placeholder="https://your-session.trycloudflare.com"
+              addonAfter={<CopyUrlButton value={colabUrl} label="bridge URL" />}
             />
           </Form.Item>
           <Form.Item label="Colab bridge token">
@@ -141,6 +161,7 @@ export default function SetupView({
               value={llmBaseUrl}
               onChange={(e) => setLlmBaseUrl(e.target.value)}
               placeholder="http://127.0.0.1:11434/v1"
+              addonAfter={<CopyUrlButton value={llmBaseUrl} label="Oris AI URL" />}
             />
           </Form.Item>
           <Form.Item label="Oris AI model (optional)">
