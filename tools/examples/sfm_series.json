@@ -1,0 +1,24 @@
+{
+  "series": "Seeing in 3D",
+  "style": "saturated colors, fast cuts, bold type, glowing point clouds on a dark background",
+  "mode": "text_to_video",
+  "resolution": "832x480",
+  "video_length": 81,
+  "num_inference_steps": 30,
+  "seed": -1,
+  "episodes": [
+    {"title": "Photos to 3D in 60 seconds",
+     "shots": ["hook: a mug on a turntable, title card 'Photos to 3D'",
+               "orbit the mug while thirty photo frames pop in around it",
+               "the point cloud grows out of the frames, camera pushes in",
+               "final hero shot: a finished 3D mug spins on the dark background"]},
+    {"title": "Why your camera path matters",
+     "shots": ["two cameras, one object: a bad path (straight walk) and a good path (orbit)",
+               "the bad path: the point cloud breaks into scattered pieces",
+               "the good path: a clean, complete point cloud locks into place"]},
+    {"title": "Where SfM breaks",
+     "shots": ["a shiny metal spoon and a blank white wall, both labelled 'hard'",
+               "the reconstruction smears on the spoon, holes appear in the wall",
+               "fix shot: matte spray and extra angles, then the model comes together"]}
+  ]
+}

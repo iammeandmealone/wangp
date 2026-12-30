@@ -824,15 +824,33 @@ async def agent_generate_series(
     video_length: int = Form(81),
     num_inference_steps: int = Form(30),
     seed: int = Form(-1),
+    shot_prompts: str = Form(""),
     files: list[UploadFile] = File(default=[]),
     x_api_key: str | None = Header(default=None),
 ):
-    """Simple Series UI backend: plan N shots, queue one job per shot in order."""
+    """Simple Series UI backend: plan N shots, queue one job per shot in order.
+
+    shot_prompts (optional): a JSON list of 1-12 shot descriptions written by the
+    user; when given, they replace the generic beats and shot_count is ignored.
+    """
     _check_key(x_api_key)
     if not agent.get_session(session_id):
         raise HTTPException(404, "session not found")
     if not topic.strip():
         raise HTTPException(422, "topic is required")
+    explicit_shots: list[str] = []
+    if shot_prompts.strip():
+        try:
+            parsed = json.loads(shot_prompts)
+        except ValueError:
+            raise HTTPException(422, "shot_prompts must be a JSON list of strings")
+        if not isinstance(parsed, list) or not (1 <= len(parsed) <= 12):
+            raise HTTPException(422, "shot_prompts needs 1 to 12 shots")
+        for item in parsed:
+            if not isinstance(item, str) or not item.strip() or len(item) > 500:
+                raise HTTPException(422, "each shot needs text of 1 to 500 characters")
+            explicit_shots.append(item.strip())
+        shot_count = len(explicit_shots)
     if mode not in oris.MODES:
         raise HTTPException(422, f"Unknown mode {mode!r}")
     upload_dir = oris.oris_upload_dir(session_id)
@@ -862,6 +880,7 @@ async def agent_generate_series(
         "template": template,
         "style_prompt": style_prompt, "resolution": resolution,
         "video_length": video_length, "num_inference_steps": num_inference_steps, "seed": seed,
+        **({"shot_prompts": explicit_shots} if explicit_shots else {}),
     }, attachments)
     if result["status"] == "needs_input":
         raise HTTPException(422, result["summary"])
