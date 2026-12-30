@@ -598,13 +598,18 @@ def generate_series_jobs(session_id: str, params: dict, attachments: list[Path])
     Jobs carry series_id/shot_index so the UI can group them as one series.
     """
     params = _effective_params(params)
+    explicit = params.pop("shot_prompts", None)  # writer-supplied shots; never sent to the model as a setting
     topic = str(params.get("topic") or params.get("prompt") or "").strip()
     mode = params.get("mode") if params.get("mode") in MODES else "text_to_video"
     preflight = _preflight(mode, {**params, "prompt": topic}, attachments)
     if not preflight["ok"]:
         return {"status": "needs_input", "summary": " ".join(preflight["errors"]),
                 "preflight": preflight, "series_id": "", "shots": []}
-    shots = _shots_for(topic, _params_int(params, "shot_count", 3), str(params.get("style_prompt") or ""))
+    if explicit:
+        suffix = f" — style: {str(params.get('style_prompt') or '').strip()}" if str(params.get("style_prompt") or "").strip() else ""
+        shots = [{"shot": i + 1, "prompt": f"{text}{suffix}"} for i, text in enumerate(explicit)]
+    else:
+        shots = _shots_for(topic, _params_int(params, "shot_count", 3), str(params.get("style_prompt") or ""))
     series_id = uuid.uuid4().hex
     out_shots = []
     for shot in shots:
