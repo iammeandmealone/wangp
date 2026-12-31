@@ -112,7 +112,10 @@ jobs:
         working-directory: e2e
         run: |
           npm ci
-          node smoke.mjs
+          node smoke.mjs 2>&1 | tee smoke.out
+          status=${PIPESTATUS[0]}
+          grep -E "^FAIL" smoke.out | while IFS= read -r line; do echo "::error::$line"; done || true
+          exit $status
       - name: Stop the studio (dump its log on failure)
         if: always()
         run: |
