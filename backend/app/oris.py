@@ -2176,26 +2176,40 @@ def execute_steps(
                         }
                     )
                     break
+                deleted = False
                 while (
                     job["status"] not in TERMINAL_STATUSES
                     and _time.monotonic() < deadline
                 ):
                     _time.sleep(0.5)
-                    job = db.get_job(jid) or job
-                finished = job["status"] in TERMINAL_STATUSES
-                results.append(
-                    {
-                        "tool": tool,
-                        "status": "done",
-                        "ok": job["status"] == "succeeded",
-                        "job_id": job["id"],
-                        "job_status": job["status"],
-                        "outputs": job.get("outputs") or [],
-                        "summary": f"Job {job['id'][:8]}… finished with status={job['status']} ({len(job.get('outputs') or [])} outputs)"
-                        if finished
-                        else f"Job {job['id'][:8]}… still {job['status']} after {timeout_s}s",
-                    }
-                )
+                    fresh = db.get_job(jid)
+                    if fresh is None:
+                        deleted = True  # deleted mid-wait: say so, don't spin
+                        break
+                    job = fresh
+                if deleted:
+                    results.append(
+                        {
+                            "tool": tool,
+                            "status": "error",
+                            "summary": f"Job {jid[:8]}… was deleted while waiting for it.",
+                        }
+                    )
+                else:
+                    finished = job["status"] in TERMINAL_STATUSES
+                    results.append(
+                        {
+                            "tool": tool,
+                            "status": "done",
+                            "ok": job["status"] == "succeeded",
+                            "job_id": job["id"],
+                            "job_status": job["status"],
+                            "outputs": job.get("outputs") or [],
+                            "summary": f"Job {job['id'][:8]}… finished with status={job['status']} ({len(job.get('outputs') or [])} outputs)"
+                            if finished
+                            else f"Job {job['id'][:8]}… still {job['status']} after {timeout_s}s",
+                        }
+                    )
             elif tool == "list_presets":
                 from . import presets as _presets
 
