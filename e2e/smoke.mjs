@@ -162,16 +162,25 @@ try {
   const filterBack = await page.evaluate(() => document.querySelector('input[aria-label="Search prompts"]')?.value || "");
   check("state: Jobs search survives navigation", filterBack === filterMarker, filterBack);
 
-  // 6) invalid custom-settings JSON is caught in the browser: inline error on
-  // the field, and Create submits nothing (no 422 round-trip, no queued job)
+  // 6) invalid custom settings JSON is caught in the browser: inline error on
+  // the field, and Create submits nothing (no 422 round-trip, no queued job).
+  // The custom settings field lives in the Advanced collapse panel, which
+  // mounts its content only once expanded — open the panel first, then fill
+  // by the field's unique placeholder.
   await page.goto(BASE + "/create", { waitUntil: "domcontentloaded" });
   await page.waitForSelector("textarea", { timeout: 30000 });
   const badMarker = "smoke badjson " + Date.now();
   const badBefore = new Set((await getJobs()).map((j) => j.id));
   await page.type("textarea", badMarker);
+  await page.evaluate(() => {
+    const header = [...document.querySelectorAll(".ant-collapse-header")]
+      .find((h) => /advanced/i.test(h.textContent || ""));
+    header?.click();
+  });
+  await page.waitForSelector('textarea[placeholder*="denoising"]', { timeout: 10000 }).catch(() => {});
+  await wait(400);
   const filled = await page.evaluate(() => {
-    const ta = [...document.querySelectorAll("textarea")].find((t) =>
-      /custom settings/i.test(t.closest(".ant-form-item")?.textContent || ""));
+    const ta = document.querySelector('textarea[placeholder*="denoising"]');
     if (!ta) return false;
     const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
     setter.call(ta, "{not json");
