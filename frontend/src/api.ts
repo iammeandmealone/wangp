@@ -1,7 +1,7 @@
 // Typed API client for the Antwan FastAPI backend.
 import type {
   Credentials, Health, Job, ModelInfo, NodeBlock, NodeCheck, NodeGraph, NodeRun,
-  NodeKinds, OrisSession, OrisTemplate, Preset,
+  NodeKinds, OrisMemory, OrisSession, OrisTemplate, PipelineBundleStatus, Preset,
 } from "./types";
 
 const INSTANCE_STORAGE = "antwan.instanceId";
@@ -199,12 +199,21 @@ export const api = {
   nodeCheck: (blocks: NodeBlock[]) => apiJson<NodeCheck>("/api/nodes/check", jsonBody("POST", { blocks })),
   nodeGraphs: () => apiJson<{ graphs?: NodeGraph[] }>("/api/nodes/graphs"),
   nodeGraph: (id: string) => apiJson<NodeGraph>(`/api/nodes/graphs/${encodeURIComponent(id)}`),
-  nodeSave: ({ id, name, blocks }: { id?: string | null; name: string; blocks: NodeBlock[] }) =>
-    apiJson<{ graph: NodeGraph; check: NodeCheck }>("/api/nodes/graphs", jsonBody("POST", { id: id || null, name, blocks })),
+  nodeSave: ({ id, name, blocks, schedule_cron, schedule_enabled }: {
+    id?: string | null; name: string; blocks: NodeBlock[];
+    schedule_cron?: string; schedule_enabled?: boolean;
+  }) =>
+    apiJson<{ graph: NodeGraph; check: NodeCheck }>("/api/nodes/graphs", jsonBody("POST", {
+      id: id || null, name, blocks,
+      ...(schedule_cron !== undefined ? { schedule_cron } : {}),
+      ...(schedule_enabled !== undefined ? { schedule_enabled } : {}),
+    })),
   nodeDelete: (id: string) => apiJson<unknown>(`/api/nodes/graphs/${encodeURIComponent(id)}`, { method: "DELETE" }),
   nodeStartRun: (id: string) => apiJson<NodeRun>(`/api/nodes/graphs/${encodeURIComponent(id)}/run`, { method: "POST" }),
   nodeRun: (id: string) => apiJson<NodeRun>(`/api/nodes/runs/${encodeURIComponent(id)}`),
   nodeOutputUrl: (id: string) => `/api/nodes/runs/${encodeURIComponent(id)}/output`,
+  /** Served file for one job output (jobs list exposes output basenames). */
+  jobOutputUrl: (id: string, name: string) => `/api/jobs/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`,
   credentials: () => apiJson<Credentials>("/api/credentials"),
   saveCredentials: (payload: Record<string, unknown>) =>
     apiJson<Credentials>("/api/credentials", {
@@ -213,22 +222,32 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   testColabBridge: () => apiJson<Record<string, unknown>>("/api/credentials/test-colab", { method: "POST" }),
+  pipelineBundleInstall: (url?: string) =>
+    apiJson<PipelineBundleStatus>("/api/pipeline-bundle/install", jsonBody("POST", url ? { url } : {})),
+  pipelineBundleStatus: () => apiJson<PipelineBundleStatus>("/api/pipeline-bundle/status"),
   testLlm: () => apiJson<Record<string, unknown>>("/api/credentials/test-llm", { method: "POST" }),
   jobs: (limit = 200) => apiJson<Job[] | { jobs?: Job[] }>(`/api/jobs?limit=${limit}`).then((d) =>
     normalizeJobs(Array.isArray(d) ? d : d?.jobs || [])),
-  job: (id: string) => apiJson<Job>(`/api/jobs/${id}`).then((j) => normalizeJob(j)),
+  job: (id: string) => apiJson<Job>(`/api/jobs/${encodeURIComponent(id)}`).then((j) => normalizeJob(j)),
   createJob: (formData: FormData) => apiJson<Job>("/api/jobs", { method: "POST", body: formData }),
-  cancelJob: (id: string) => apiJson<Job>(`/api/jobs/${id}/cancel`, { method: "POST" }),
-  retryJob: (id: string) => apiJson<Job>(`/api/jobs/${id}/retry`, { method: "POST" }),
-  deleteJob: (id: string) => apiJson<unknown>(`/api/jobs/${id}`, { method: "DELETE" }),
-  validateWangp: (formData: FormData) => apiJson<Record<string, unknown>>("/api/wangp/dry-run", { method: "POST", body: formData }),
+  cancelJob: (id: string) => apiJson<Job>(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  retryJob: (id: string) => apiJson<Job>(`/api/jobs/${encodeURIComponent(id)}/retry`, { method: "POST" }),
+  deleteJob: (id: string) => apiJson<unknown>(`/api/jobs/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  validateWangp: (formData: FormData) => apiJson<Record<string, unknown>>("/api/wangp/validate", { method: "POST", body: formData }),
   sessions: () => apiJson<OrisSession[] | { sessions?: OrisSession[] }>("/api/oris/sessions"),
-  session: (id: string) => apiJson<OrisSession>(`/api/oris/sessions/${id}`),
+  session: (id: string) => apiJson<OrisSession>(`/api/oris/sessions/${encodeURIComponent(id)}`),
   createSession: (title: string) =>
     apiJson<OrisSession>("/api/oris/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title }),
     }),
-  deleteSession: (id: string) => apiJson<unknown>(`/api/oris/sessions/${id}`, { method: "DELETE" }),
+  deleteSession: (id: string) => apiJson<unknown>(`/api/oris/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  memories: (query = "") => {
+    const qs = new URLSearchParams({ limit: "50" });
+    if (query.trim()) qs.set("query", query.trim());
+    return apiJson<OrisMemory[] | { memories?: OrisMemory[] }>(`/api/oris/memories?${qs}`)
+      .then((d) => (Array.isArray(d) ? d : d?.memories || []));
+  },
+  deleteMemory: (id: string) => apiJson<unknown>(`/api/oris/memories/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };

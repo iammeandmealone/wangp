@@ -68,8 +68,10 @@ Any violation raises `ScriptError(message, line, col)`. The module has no
 dependencies so it can be tested in isolation; `oris.run_script` plugs in the
 real tool dispatcher.
 """
+
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -78,8 +80,24 @@ MAX_SOURCE_CHARS = 8000
 MAX_STATEMENTS = 80
 MAX_BLOCK_DEPTH = 4
 MAX_TOOL_CALLS = 20
+MAX_EXPR_DEPTH = 64  # parenthesis / `not` nesting (parser recursion guard)
+MAX_ELIF_DEPTH = 32  # else-if ladder nesting (parser recursion guard)
+MAX_AST_DEPTH = 100  # statement+expression tree depth (checker/evaluator guard)
 
-KEYWORDS = {"let", "run", "say", "stop", "if", "else", "and", "or", "not", "true", "false", "null"}
+KEYWORDS = {
+    "let",
+    "run",
+    "say",
+    "stop",
+    "if",
+    "else",
+    "and",
+    "or",
+    "not",
+    "true",
+    "false",
+    "null",
+}
 CMP_OPS = {"==", "!=", "<", "<=", ">", ">="}
 
 
@@ -96,23 +114,27 @@ class ScriptError(Exception):
 
 # ---------------------------------------------------------------- lexer
 
+
 @dataclass(frozen=True)
 class Token:
-    kind: str   # IDENT, KW, NUMBER, STRING, VAR, PUNCT, EOF
+    kind: str  # IDENT, KW, NUMBER, STRING, VAR, PUNCT, EOF
     text: str
     value: Any
     line: int
     col: int
 
 
-_TOKEN_RE = re.compile(r"""
+_TOKEN_RE = re.compile(
+    r"""
     (?P<ws>[ \t\r\n]+|\#[^\n]*)
   | (?P<string>"(?:[^"\\\n]|\\["\\nt])*")
   | (?P<number>-?[0-9]+(?:\.[0-9]+)?)
   | (?P<var>\$[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)
   | (?P<ident>[A-Za-z_][A-Za-z0-9_]*)
   | (?P<punct>==|!=|<=|>=|[(){},=.<>])
-""", re.VERBOSE)
+""",
+    re.VERBOSE,
+)
 
 _ESCAPES = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
 
@@ -135,7 +157,14 @@ def tokenize(source: str) -> list[Token]:
             value = re.sub(r"\\(.)", lambda e: _ESCAPES[e.group(1)], body)
             tokens.append(Token("STRING", text, value, line, col))
         elif kind == "number":
-            value = float(text) if "." in text else int(text)
+            try:
+                value = float(text) if "." in text else int(text)
+            except ValueError:
+                # e.g. an integer literal past Python's digit cap: a script
+                # error, never a bare ValueError escaping tokenize()
+                raise ScriptError("number literal is too large", line, col) from None
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ScriptError("number literal is out of range", line, col)
             tokens.append(Token("NUMBER", text, value, line, col))
         elif kind == "var":
             tokens.append(Token("VAR", text, text[1:], line, col))
@@ -155,6 +184,7 @@ def tokenize(source: str) -> list[Token]:
 
 # ---------------------------------------------------------------- AST
 
+
 @dataclass
 class Lit:
     value: Any
@@ -163,20 +193,20 @@ class Lit:
 
 @dataclass
 class Ref:
-    path: list[str]          # ["jobs", "count"]
+    path: list[str]  # ["jobs", "count"]
     at: tuple
 
 
 @dataclass
 class Unary:
-    op: str                  # "not"
+    op: str  # "not"
     operand: Any
     at: tuple
 
 
 @dataclass
 class Binary:
-    op: str                  # and, or, ==, !=, <, <=, >, >=
+    op: str  # and, or, ==, !=, <, <=, >, >=
     left: Any
     right: Any
     at: tuple
@@ -230,13 +260,28 @@ class Program:
 
 # ---------------------------------------------------------------- parser
 
+
 class _Parser:
     def __init__(self, tokens: list[Token]):
         self.toks = tokens
         self.i = 0
         self.statements = 0
+        self._expr_depth = 0
+        self._elif_depth = 0
 
     # helpers
+    def _push_expr(self, tok: Token) -> None:
+        self._expr_depth += 1
+        if self._expr_depth > MAX_EXPR_DEPTH:
+            raise ScriptError(
+                f"expression nested too deeply (max {MAX_EXPR_DEPTH})",
+                tok.line,
+                tok.col,
+            )
+
+    def _pop_expr(self) -> None:
+        self._expr_depth -= 1
+
     def peek(self) -> Token:
         return self.toks[self.i]
 
@@ -271,7 +316,9 @@ class _Parser:
     def block(self, depth: int) -> list:
         if depth + 1 > MAX_BLOCK_DEPTH:
             t = self.peek()
-            raise ScriptError(f"blocks may nest at most {MAX_BLOCK_DEPTH} deep", t.line, t.col)
+            raise ScriptError(
+                f"blocks may nest at most {MAX_BLOCK_DEPTH} deep", t.line, t.col
+            )
         self.expect("PUNCT", "{")
         body = []
         while not self.at("PUNCT", "}"):
@@ -285,7 +332,9 @@ class _Parser:
         t = self.peek()
         self.statements += 1
         if self.statements > MAX_STATEMENTS:
-            raise ScriptError(f"programs may have at most {MAX_STATEMENTS} statements", t.line, t.col)
+            raise ScriptError(
+                f"programs may have at most {MAX_STATEMENTS} statements", t.line, t.col
+            )
         at = (t.line, t.col)
         if self.at("KW", "let"):
             self.take()
@@ -303,8 +352,13 @@ class _Parser:
             return Stop(at)
         if self.at("KW", "if"):
             return self.if_stmt(depth)
-        raise ScriptError(f"expected a statement (let, run, say, stop or if), found {t.text!r}"
-                          if t.kind != "EOF" else "expected a statement", t.line, t.col)
+        raise ScriptError(
+            f"expected a statement (let, run, say, stop or if), found {t.text!r}"
+            if t.kind != "EOF"
+            else "expected a statement",
+            t.line,
+            t.col,
+        )
 
     def if_stmt(self, depth: int) -> If:
         at = self.pos()
@@ -315,7 +369,18 @@ class _Parser:
         if self.at("KW", "else"):
             self.take()
             if self.at("KW", "if"):
-                otherwise = [self.if_stmt(depth)]
+                self._elif_depth += 1
+                if self._elif_depth > MAX_ELIF_DEPTH:
+                    tok = self.peek()
+                    raise ScriptError(
+                        f"'else if' chains may nest at most {MAX_ELIF_DEPTH} deep",
+                        tok.line,
+                        tok.col,
+                    )
+                try:
+                    otherwise = [self.if_stmt(depth)]
+                finally:
+                    self._elif_depth -= 1
             else:
                 otherwise = self.block(depth)
         return If(cond, then, otherwise, at)
@@ -329,7 +394,9 @@ class _Parser:
             while True:
                 key = self.expect("IDENT", what="an argument name")
                 if key.text in args:
-                    raise ScriptError(f"argument {key.text!r} given twice", key.line, key.col)
+                    raise ScriptError(
+                        f"argument {key.text!r} given twice", key.line, key.col
+                    )
                 self.expect("PUNCT", "=")
                 args[key.text] = self.value()
                 if self.at("PUNCT", ","):
@@ -351,8 +418,12 @@ class _Parser:
         if t.kind == "VAR":
             self.take()
             return Ref(t.text[1:].split("."), at)
-        raise ScriptError(f"expected a value (string, number, true/false/null or $variable), "
-                          f"found {('end of input' if t.kind == 'EOF' else repr(t.text))}", t.line, t.col)
+        raise ScriptError(
+            f"expected a value (string, number, true/false/null or $variable), "
+            f"found {('end of input' if t.kind == 'EOF' else repr(t.text))}",
+            t.line,
+            t.col,
+        )
 
     def expr(self) -> Any:
         left = self.and_()
@@ -373,8 +444,12 @@ class _Parser:
     def not_(self) -> Any:
         if self.at("KW", "not"):
             at = self.pos()
-            self.take()
-            return Unary("not", self.not_(), at)
+            tok = self.take()
+            self._push_expr(tok)
+            try:
+                return Unary("not", self.not_(), at)
+            finally:
+                self._pop_expr()
         return self.cmp()
 
     def cmp(self) -> Any:
@@ -387,8 +462,12 @@ class _Parser:
 
     def primary(self) -> Any:
         if self.at("PUNCT", "("):
-            self.take()
-            e = self.expr()
+            tok = self.take()
+            self._push_expr(tok)
+            try:
+                e = self.expr()
+            finally:
+                self._pop_expr()
             self.expect("PUNCT", ")")
             return e
         return self.value()
@@ -404,6 +483,7 @@ def parse(source: str) -> Program:
 
 # ---------------------------------------------------------------- checker
 
+
 def _walk_calls(body: list, out: list[Call]) -> None:
     for node in body:
         if isinstance(node, (Let, Run)):
@@ -413,8 +493,42 @@ def _walk_calls(body: list, out: list[Call]) -> None:
             _walk_calls(node.otherwise, out)
 
 
+def _assert_depth_ok(program: Program) -> None:
+    """Bound the statement+expression tree depth, iteratively (no recursion
+    of its own). The parser guards its own recursion (parens/`not`/else-if);
+    this catches left-deep operator chains (`a or a or ...`) whose depth
+    would otherwise overflow the recursive checker/evaluator."""
+    stack = [(stmt, 1) for stmt in reversed(program.body)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > MAX_AST_DEPTH:
+            at = getattr(node, "at", (0, 0)) or (0, 0)
+            raise ScriptError(
+                f"program is nested too deeply (max {MAX_AST_DEPTH})", at[0], at[1]
+            )
+        if isinstance(node, If):
+            stack.append((node.cond, depth + 1))
+            for st in reversed(node.then):
+                stack.append((st, depth + 1))
+            for st in reversed(node.otherwise):
+                stack.append((st, depth + 1))
+        elif isinstance(node, Binary):
+            stack.append((node.left, depth + 1))
+            stack.append((node.right, depth + 1))
+        elif isinstance(node, Unary):
+            stack.append((node.operand, depth + 1))
+        elif isinstance(node, (Let, Run)):
+            stack.append((node.call, depth + 1))
+        elif isinstance(node, Call):
+            for value in node.args.values():
+                stack.append((value, depth + 1))
+        elif isinstance(node, Say):
+            stack.append((node.value, depth + 1))
+
+
 def check(program: Program, allowed_tools: set[str] | None = None) -> Program:
     """Static checks: known/allowed tools, and every $name is bound in scope."""
+    _assert_depth_ok(program)
     calls: list[Call] = []
     _walk_calls(program.body, calls)
     for c in calls:
@@ -423,7 +537,9 @@ def check(program: Program, allowed_tools: set[str] | None = None) -> Program:
 
     def check_value(v: Any, scope: set[str]) -> None:
         if isinstance(v, Ref) and v.path[0] not in scope:
-            raise ScriptError(f"${v.path[0]} is not defined here (bind it with let first)", *v.at)
+            raise ScriptError(
+                f"${v.path[0]} is not defined here (bind it with let first)", *v.at
+            )
 
     def check_expr(e: Any, scope: set[str]) -> None:
         if isinstance(e, Ref):
@@ -460,6 +576,7 @@ def check(program: Program, allowed_tools: set[str] | None = None) -> Program:
 
 # ---------------------------------------------------------------- interpreter
 
+
 class _Halt(Exception):
     pass
 
@@ -479,10 +596,17 @@ def _lookup(env: dict, path: list[str]) -> Any:
 
 
 def _ordered(op: str, a: Any, b: Any, at: tuple) -> bool:
-    numbers = isinstance(a, (int, float)) and not isinstance(a, bool) and isinstance(b, (int, float)) and not isinstance(b, bool)
+    numbers = (
+        isinstance(a, (int, float))
+        and not isinstance(a, bool)
+        and isinstance(b, (int, float))
+        and not isinstance(b, bool)
+    )
     strings = isinstance(a, str) and isinstance(b, str)
     if not (numbers or strings):
-        raise ScriptError(f"cannot compare {type(a).__name__} {op} {type(b).__name__}", *at)
+        raise ScriptError(
+            f"cannot compare {type(a).__name__} {op} {type(b).__name__}", *at
+        )
     return {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
 
 
@@ -515,6 +639,7 @@ def run(program: Program, call_tool: Callable[[str, dict], dict]) -> dict:
     raises ScriptError; calls made before the failure stay in the trace the
     caller already holds (the executor records them as they happen).
     """
+    _assert_depth_ok(program)  # defense in depth for callers that skip check()
     env: dict[str, Any] = {}
     out: list[str] = []
     trace: list[dict] = []
@@ -522,7 +647,9 @@ def run(program: Program, call_tool: Callable[[str, dict], dict]) -> dict:
 
     def do_call(c: Call) -> dict:
         if stats["calls"] >= MAX_TOOL_CALLS:
-            raise ScriptError(f"programs may make at most {MAX_TOOL_CALLS} tool calls", *c.at)
+            raise ScriptError(
+                f"programs may make at most {MAX_TOOL_CALLS} tool calls", *c.at
+            )
         stats["calls"] += 1
         params = {k: _eval(v, env) for k, v in c.args.items()}
         result = call_tool(c.tool, params)
@@ -555,4 +682,9 @@ def run(program: Program, call_tool: Callable[[str, dict], dict]) -> dict:
         exec_body(program.body)
     except _Halt:
         stopped = True
-    return {"reply": "\n".join(out), "trace": trace, "stopped": stopped, "calls": stats["calls"]}
+    return {
+        "reply": "\n".join(out),
+        "trace": trace,
+        "stopped": stopped,
+        "calls": stats["calls"],
+    }

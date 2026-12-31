@@ -21,6 +21,7 @@ Spec file (JSON):
 Each episode is queued through the existing series endpoint, so its shots run in order on the
 normal job queue. A manifest with every job id is written to data/series/<series>.json.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -61,15 +62,22 @@ def load_spec(path: Path) -> dict:
             raise ValueError(f"episode {n} needs 1 to 12 shots")
         for k, text in enumerate(shots, 1):
             if not isinstance(text, str) or not text.strip() or len(text) > 500:
-                raise ValueError(f"episode {n}, shot {k}: write 1 to 500 characters of text")
+                raise ValueError(
+                    f"episode {n}, shot {k}: write 1 to 500 characters of text"
+                )
     return spec
 
 
 def plan(spec: dict) -> list[dict]:
     """The episode list exactly as it would be queued (no network)."""
-    return [{"episode": n, "title": str(ep.get("title") or f"Episode {n}"),
-             "shots": [s.strip() for s in ep["shots"]]}
-            for n, ep in enumerate(spec["episodes"], 1)]
+    return [
+        {
+            "episode": n,
+            "title": str(ep.get("title") or f"Episode {n}"),
+            "shots": [s.strip() for s in ep["shots"]],
+        }
+        for n, ep in enumerate(spec["episodes"], 1)
+    ]
 
 
 def _post(api: str, path: str, fields: dict, key: str) -> dict:
@@ -77,17 +85,25 @@ def _post(api: str, path: str, fields: dict, key: str) -> dict:
     headers = {"Content-Type": "application/x-www-form-urlencoded"}
     if key:
         headers["X-API-Key"] = key
-    req = urllib.request.Request(api.rstrip("/") + path, data=data, headers=headers, method="POST")
+    req = urllib.request.Request(
+        api.rstrip("/") + path, data=data, headers=headers, method="POST"
+    )
     with urllib.request.urlopen(req, timeout=60) as r:
-        return json.loads(r.read().decode("utf-8"))
+        return json.loads(r.read(2_000_000).decode("utf-8"))
 
 
 def _create_session(api: str, key: str) -> str:
-    req = urllib.request.Request(api.rstrip("/") + "/api/oris/sessions", data=b"{}",
-                                 headers={"Content-Type": "application/json",
-                                          **({"X-API-Key": key} if key else {})}, method="POST")
+    req = urllib.request.Request(
+        api.rstrip("/") + "/api/oris/sessions",
+        data=b"{}",
+        headers={
+            "Content-Type": "application/json",
+            **({"X-API-Key": key} if key else {}),
+        },
+        method="POST",
+    )
     with urllib.request.urlopen(req, timeout=30) as r:
-        return json.loads(r.read().decode("utf-8"))["id"]
+        return json.loads(r.read(2_000_000).decode("utf-8"))["id"]
 
 
 def queue(spec: dict, api: str, key: str) -> dict:
@@ -106,10 +122,17 @@ def queue(spec: dict, api: str, key: str) -> dict:
             "shot_prompts": json.dumps(ep["shots"]),
         }
         result = _post(api, f"/api/oris/sessions/{session_id}/series", fields, key)
-        manifest["episodes"].append({"episode": ep["episode"], "title": ep["title"],
-                                     "series_id": result.get("series_id", ""),
-                                     "shots": result.get("shots", [])})
-        print(f"queued episode {ep['episode']}: {ep['title']} ({len(ep['shots'])} shots)")
+        manifest["episodes"].append(
+            {
+                "episode": ep["episode"],
+                "title": ep["title"],
+                "series_id": result.get("series_id", ""),
+                "shots": result.get("shots", []),
+            }
+        )
+        print(
+            f"queued episode {ep['episode']}: {ep['title']} ({len(ep['shots'])} shots)"
+        )
     out_dir = ROOT / "data" / "series"
     out_dir.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-z0-9]+", "-", spec["series"].lower()).strip("-") or "series"
@@ -120,10 +143,16 @@ def queue(spec: dict, api: str, key: str) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("spec", type=Path, help="series spec JSON file")
-    ap.add_argument("--api", default="http://127.0.0.1:8000", help="Antwan server address")
-    ap.add_argument("--dry-run", action="store_true", help="check the spec and print the plan only")
+    ap.add_argument(
+        "--api", default="http://127.0.0.1:8000", help="Antwan server address"
+    )
+    ap.add_argument(
+        "--dry-run", action="store_true", help="check the spec and print the plan only"
+    )
     args = ap.parse_args(argv)
     try:
         spec = load_spec(args.spec)
@@ -132,7 +161,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     eps = plan(spec)
     total = sum(len(e["shots"]) for e in eps)
-    print(f"Series: {spec['series']} — {len(eps)} episode(s), {total} shot(s), mode {spec.get('mode', 'text_to_video')}")
+    print(
+        f"Series: {spec['series']} — {len(eps)} episode(s), {total} shot(s), mode {spec.get('mode', 'text_to_video')}"
+    )
     for e in eps:
         print(f"  Episode {e['episode']}: {e['title']}")
         for k, s in enumerate(e["shots"], 1):

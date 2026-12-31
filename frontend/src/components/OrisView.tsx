@@ -1,21 +1,24 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  Alert, Button, Col, Empty, Input, Row, Segmented, Space, Tag, Typography, Upload, message,
+  Alert, Button, Col, Empty, Input, Popconfirm, Row, Segmented, Space, Tag, Typography, Upload, message,
 } from "antd";
 import {
   DeleteOutlined, DownloadOutlined, PaperClipOutlined, PlusOutlined, SendOutlined, StopOutlined,
 } from "@ant-design/icons";
 
+import { api, authHeaders } from "../api";
 import type { Job, OrisMessage, OrisSession } from "../types";
+import MemoriesPanel from "./MemoriesPanel";
 
 const { Text } = Typography;
 
 interface OrisViewProps {
   sessions?: OrisSession[];
+  sessionsLoading?: boolean;
   sessionId?: string | null;
   onSelectSession?: (id: string) => void;
-  onNewSession?: () => void;
-  onDeleteSession?: () => void;
+  onNewSession?: () => void | Promise<void>;
+  onDeleteSession?: () => void | Promise<void>;
   messages?: OrisMessage[];
   sending?: boolean;
   error?: string;
@@ -24,6 +27,16 @@ interface OrisViewProps {
   onUsePrompt?: (text: string) => void;
   jobs?: Job[];
   compact?: boolean;
+  // Composer state is owned by the store (keyed by session) so a draft
+  // survives navigation and full-page/copilot switches; this view is pure.
+  input: string;
+  onInputChange: (v: string) => void;
+  profile: string;
+  onProfileChange: (v: string) => void;
+  files: File[];
+  onAddFiles: (incoming: File[]) => number;
+  onRemoveFile: (index: number) => void;
+  onClearDraft: () => void;
 }
 
 /** A completed job that has at least one output file (listed by output_names). */
@@ -38,6 +51,7 @@ const STARTERS = [
 
 export default function OrisView({
   sessions = [],
+  sessionsLoading = false,
   sessionId,
   onSelectSession,
   onNewSession,
@@ -50,17 +64,49 @@ export default function OrisView({
   onUsePrompt,
   jobs = [],
   compact = false,
+  input,
+  onInputChange,
+  profile,
+  onProfileChange,
+  files,
+  onAddFiles,
+  onRemoveFile,
+  onClearDraft,
 }: OrisViewProps) {
-  const [input, setInput] = useState("");
-  const [profile, setProfile] = useState("general");
-  const [files, setFiles] = useState<File[]>([]);
+  // Session actions are async writes: guard re-entry so a double-click
+  // can't create two chats or delete twice (second delete would 404).
+  const [sessionBusy, setSessionBusy] = useState<string | null>(null);
+  // Follow the conversation while it streams, but never yank the scroll
+  // from someone reading older messages: stickiness turns off once they
+  // scroll up, back on near the bottom (or when they send, or switch chat).
+  const chatBoxRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  useEffect(() => {
+    const el = chatBoxRef.current;
+    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [messages]);
+  useEffect(() => { stickToBottomRef.current = true; }, [sessionId]);
+  const onChatScroll = () => {
+    const el = chatBoxRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+  const runSessionAction = async (key: string, fn?: () => void | Promise<void>) => {
+    if (sessionBusy || !fn) return;
+    setSessionBusy(key);
+    try {
+      await fn();
+    } finally {
+      setSessionBusy(null);
+    }
+  };
 
   const handleSend = () => {
     const text = input.trim();
     if (!text) return;
+    stickToBottomRef.current = true;  // my own message: jump to it
     onSend?.(text, profile, files);
-    setInput("");
-    setFiles([]);
+    onClearDraft();
   };
 
   const handleExport = () => {
@@ -73,8 +119,12 @@ export default function OrisView({
     const a = document.createElement("a");
     a.href = url;
     a.download = `oris-chat-${sessionId || "transcript"}.md`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    // Revoking synchronously can cancel the download before it starts in
+    // some browsers; give it a moment, then release the blob.
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleAttachLatest = async () => {
@@ -84,14 +134,14 @@ export default function OrisView({
       return;
     }
     const base = (latest.output_names || [])[0] || "";
-    const url = `/api/jobs/${latest.id}/files/${encodeURIComponent(base)}`;
+    const url = api.jobOutputUrl(latest.id, base);
     const name = base || `output-${String(latest.id).slice(0, 8)}.mp4`;
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { headers: authHeaders() });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blob = await res.blob();
-      setFiles((prev) => [...prev, new File([blob], name, { type: blob.type || "video/mp4" })]);
-      message.success(`Attached ${name}`);
+      const added = onAddFiles([new File([blob], name, { type: blob.type || "video/mp4" })]);
+      if (added > 0) message.success(`Attached ${name}`);  // store explains refusals
     } catch (err) {
       message.error(`Could not attach latest output: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -103,14 +153,35 @@ export default function OrisView({
         {!compact && (
         <Col xs={24} lg={6}>
           <Space style={{ marginBottom: 10 }}>
-            <Button icon={<PlusOutlined />} onClick={() => onNewSession?.()}>New chat</Button>
-            <Button danger icon={<DeleteOutlined />} disabled={!sessionId} onClick={() => onDeleteSession?.()}>
-              Delete
+            <Button
+              icon={<PlusOutlined />}
+              loading={sessionBusy === "new"}
+              disabled={sessionBusy !== null}
+              onClick={() => void runSessionAction("new", onNewSession)}
+            >
+              New chat
             </Button>
+            <Popconfirm
+              title="Delete this chat?"
+              description="Its messages will be permanently deleted."
+              okText="Delete"
+              okButtonProps={{ danger: true }}
+              cancelText="Keep"
+              onConfirm={() => runSessionAction("delete", onDeleteSession)}
+            >
+              <Button
+                danger
+                icon={<DeleteOutlined />}
+                loading={sessionBusy === "delete"}
+                disabled={!sessionId || sessionBusy !== null}
+              >
+                Delete
+              </Button>
+            </Popconfirm>
           </Space>
           <div className="wv-session-list">
             {sessions.length === 0 ? (
-              <Empty description="No chats yet" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+              <Empty description={sessionsLoading ? "Loading chats…" : "No chats yet"} image={Empty.PRESENTED_IMAGE_SIMPLE} />
             ) : (
               sessions.map((s) => (
                 <button
@@ -124,12 +195,13 @@ export default function OrisView({
               ))
             )}
           </div>
+          <MemoriesPanel refreshKey={messages.length} />
         </Col>
         )}
 
         <Col xs={24} lg={compact ? 24 : 18}>
           {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 10 }} />}
-          <div className="wv-chat-box">
+          <div className="wv-chat-box" ref={chatBoxRef} onScroll={onChatScroll}>
             {messages.length === 0 ? (
               <div className="wv-chat-empty">
                 <Text strong style={{ fontSize: 16 }}>Hi, I&apos;m Oris</Text>
@@ -138,7 +210,7 @@ export default function OrisView({
                 </Text>
                 <Space wrap style={{ justifyContent: "center" }}>
                   {STARTERS.map((s) => (
-                    <Button key={s} size="small" onClick={() => setInput(s)}>{s}</Button>
+                    <Button key={s} size="small" onClick={() => onInputChange(s)}>{s}</Button>
                   ))}
                 </Space>
               </div>
@@ -169,7 +241,7 @@ export default function OrisView({
                   <Tag
                     key={`${f.name}-${i}`}
                     closable
-                    onClose={() => setFiles((prev) => prev.filter((_, idx) => idx !== i))}
+                    onClose={() => onRemoveFile(i)}
                   >
                     {f.name}
                   </Tag>
@@ -180,7 +252,7 @@ export default function OrisView({
               <Segmented
                 size="small"
                 value={profile}
-                onChange={(v) => setProfile(String(v))}
+                onChange={(v) => onProfileChange(String(v))}
                 options={[
                   { label: "Chat", value: "general" },
                   { label: "Read-only", value: "media" },
@@ -204,7 +276,7 @@ export default function OrisView({
                 accept="video/*,image/*,audio/*"
                 showUploadList={false}
                 beforeUpload={(file: File) => {
-                  setFiles((prev) => [...prev, file]);
+                  onAddFiles([file]);
                   return false;
                 }}
               >
@@ -213,11 +285,11 @@ export default function OrisView({
               <Input
                 size="large"
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => onInputChange(e.target.value)}
                 onPressEnter={handleSend}
                 onPaste={(e) => {
                   const pasted: File[] = Array.from(e.clipboardData?.files || []);
-                  if (pasted.length > 0) setFiles((prev) => [...prev, ...pasted]);
+                  if (pasted.length > 0) onAddFiles(pasted);
                 }}
                 placeholder="Ask Oris to create a video or check a job…"
               />

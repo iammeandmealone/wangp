@@ -5,6 +5,7 @@ itself (a tiny script implementing WanGP's documented CLI contract),
 because real WanGP needs a GPU this sandbox doesn't have. No Google
 credentials needed: the bridge is reached at its local URL with a token.
 """
+
 import json
 import os
 import socket
@@ -27,7 +28,7 @@ BRIDGE_SCRIPT = ROOT / "colab" / "wangp_colab_bridge.py"
 # Minimal wgp.py implementing WanGP's documented headless contract:
 #   python wgp.py --process settings.json --output-dir OUT
 # printing [x/y] progress lines; creates one output derived from settings.
-STUB_WGP = '''
+STUB_WGP = """
 import json, shutil, sys
 from pathlib import Path
 
@@ -50,14 +51,27 @@ def main():
     print("[2/2] done", flush=True)
 
 main()
-'''
+"""
 
 
 def _tiny_mp4(path: Path) -> bytes:
     from imageio_ffmpeg import get_ffmpeg_exe
-    subprocess.run([get_ffmpeg_exe(), "-y", "-f", "lavfi", "-i",
-                    "color=c=red:s=160x90:d=0.5:r=12", "-pix_fmt", "yuv420p", str(path)],
-                   check=True, capture_output=True)
+
+    subprocess.run(
+        [
+            get_ffmpeg_exe(),
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=160x90:d=0.5:r=12",
+            "-pix_fmt",
+            "yuv420p",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+    )
     return path.read_bytes()
 
 
@@ -78,7 +92,9 @@ class _RunningBridge:
     """The real bridge as a subprocess on a local port (like in Colab)."""
 
     def __init__(self, tmp_path: Path, token: str = "sekrit", with_wan: bool = True):
-        self.wan_root = _write_stub_wan(tmp_path) if with_wan else tmp_path / "WanGP-missing"
+        self.wan_root = (
+            _write_stub_wan(tmp_path) if with_wan else tmp_path / "WanGP-missing"
+        )
         self.wan_root.mkdir(parents=True, exist_ok=True)
         self.port = _free_port()
         self.url = f"http://127.0.0.1:{self.port}"
@@ -86,16 +102,30 @@ class _RunningBridge:
         env = {**os.environ, "BRIDGE_TOKEN": token}
         self.log = open(tmp_path / "bridge.log", "wb")
         self.proc = subprocess.Popen(
-            [sys.executable, str(BRIDGE_SCRIPT), "--wan-root", str(self.wan_root),
-             "--data-dir", str(tmp_path / "bridge_data"), "--port", str(self.port)],
-            env=env, stdout=self.log, stderr=subprocess.STDOUT)
+            [
+                sys.executable,
+                str(BRIDGE_SCRIPT),
+                "--wan-root",
+                str(self.wan_root),
+                "--data-dir",
+                str(tmp_path / "bridge_data"),
+                "--port",
+                str(self.port),
+            ],
+            env=env,
+            stdout=self.log,
+            stderr=subprocess.STDOUT,
+        )
         deadline = time.time() + 20
         while time.time() < deadline:
             if self.proc.poll() is not None:
-                raise RuntimeError(f"bridge exited early rc={self.proc.returncode}; see {self.log.name}")
+                raise RuntimeError(
+                    f"bridge exited early rc={self.proc.returncode}; see {self.log.name}"
+                )
             try:
-                req = urllib.request.Request(self.url + "/bridge/health",
-                                             headers={"X-Bridge-Token": token})
+                req = urllib.request.Request(
+                    self.url + "/bridge/health", headers={"X-Bridge-Token": token}
+                )
                 with urllib.request.urlopen(req, timeout=2) as r:
                     if r.status == 200:
                         return
@@ -113,9 +143,18 @@ class _RunningBridge:
 
 
 def _job(mode="video_recreate"):
-    return {"id": "a" * 32, "mode": mode, "prompt": "rainy neon night",
-            "negative_prompt": "", "model_type": "vace_14B", "resolution": "832x480",
-            "video_length": 81, "num_inference_steps": 30, "seed": -1, "settings": {}}
+    return {
+        "id": "a" * 32,
+        "mode": mode,
+        "prompt": "rainy neon night",
+        "negative_prompt": "",
+        "model_type": "vace_14B",
+        "resolution": "832x480",
+        "video_length": 81,
+        "num_inference_steps": 30,
+        "seed": -1,
+        "settings": {},
+    }
 
 
 def test_colab_pipeline_against_real_bridge(monkeypatch, tmp_path):
@@ -126,8 +165,13 @@ def test_colab_pipeline_against_real_bridge(monkeypatch, tmp_path):
         monkeypatch.setattr(config, "WANGP_COLAB_POLL_SECONDS", 0.2)
         ref_bytes = _tiny_mp4(tmp_path / "ref.mp4")
         progress: list[tuple[int, str]] = []
-        outputs = ColabPipeline().run(_job(), [tmp_path / "ref.mp4"], tmp_path / "out",
-                                      lambda p, s: progress.append((p, s)), lambda: False)
+        outputs = ColabPipeline().run(
+            _job(),
+            [tmp_path / "ref.mp4"],
+            tmp_path / "out",
+            lambda p, s: progress.append((p, s)),
+            lambda: False,
+        )
         # stub wgp.py found the rewritten video_guide path (bridge-side copy of
         # the upload) and produced its output; client downloaded it verbatim.
         assert [o.name for o in outputs] == ["recreated_stub.mp4"]
@@ -141,14 +185,18 @@ def test_colab_pipeline_needs_url_and_reachable_bridge(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "WANGP_COLAB_URL", "")
     monkeypatch.setattr(config, "WANGP_COLAB_TOKEN", "")
     try:
-        ColabPipeline().run(_job("text_to_video"), [], tmp_path, lambda p, s: None, lambda: False)
+        ColabPipeline().run(
+            _job("text_to_video"), [], tmp_path, lambda p, s: None, lambda: False
+        )
         raise AssertionError("expected PipelineError for missing WANGP_COLAB_URL")
     except PipelineError as e:
         assert "WANGP_COLAB_URL" in str(e)
 
     monkeypatch.setattr(config, "WANGP_COLAB_URL", "http://127.0.0.1:9")
     try:
-        ColabPipeline().run(_job("text_to_video"), [], tmp_path, lambda p, s: None, lambda: False)
+        ColabPipeline().run(
+            _job("text_to_video"), [], tmp_path, lambda p, s: None, lambda: False
+        )
         raise AssertionError("expected PipelineError for unreachable bridge")
     except PipelineError as e:
         assert "unreachable" in str(e)
@@ -161,8 +209,13 @@ def test_colab_pipeline_reports_missing_wan_on_bridge(monkeypatch, tmp_path):
         monkeypatch.setattr(config, "WANGP_COLAB_TOKEN", bridge.token)
         monkeypatch.setattr(config, "WANGP_COLAB_POLL_SECONDS", 0.2)
         try:
-            ColabPipeline().run(_job("text_to_video"), [], tmp_path / "out",
-                                lambda p, s: None, lambda: False)
+            ColabPipeline().run(
+                _job("text_to_video"),
+                [],
+                tmp_path / "out",
+                lambda p, s: None,
+                lambda: False,
+            )
             raise AssertionError("expected PipelineError for missing WanGP on bridge")
         except PipelineError as e:
             assert "WanGP was not found" in str(e)
@@ -174,13 +227,20 @@ def test_colab_bridge_auth_and_health(tmp_path):
     import wangp_colab_bridge as bridge
 
     wan_root = _write_stub_wan(tmp_path)
-    client = TestClient(bridge.create_app(wan_root=str(wan_root),
-                                          data_dir=str(tmp_path / "bridge_data2"), token="tok"))
+    client = TestClient(
+        bridge.create_app(
+            wan_root=str(wan_root), data_dir=str(tmp_path / "bridge_data2"), token="tok"
+        )
+    )
     r = client.post("/bridge/jobs", data={"settings": "{}"}, files=[])
     assert r.status_code == 401, r.text  # no token -> rejected
     # health is public diagnostics (reachable? WanGP present? auth needed?)
     health = client.get("/bridge/health").json()
-    assert health["ok"] is True and health["wan_found"] is True and health["auth_required"] is True
+    assert (
+        health["ok"] is True
+        and health["wan_found"] is True
+        and health["auth_required"] is True
+    )
     # GPU diagnostics for the website's Test button (None off-GPU is fine)
     assert "gpu" in health and "cuda" in health
 
@@ -190,15 +250,181 @@ def test_colab_notebook_is_the_easy_path():
     token if unset, replaces bridge/tunnel on re-run, and verifies the public
     tunnel — the whole flow should need no editing or guessing."""
     import json as _json
+
     nb_path = Path(__file__).resolve().parents[1] / "colab" / "WanGP_Colab.ipynb"
     nb = _json.loads(nb_path.read_text(encoding="utf-8"))
     cells = ["".join(c.get("source", [])) for c in nb["cells"]]
     whole = "\n".join(cells)
-    assert any("READY" in c and "Colab bridge URL" in c and "Colab bridge token" in c for c in cells)
+    assert any(
+        "READY" in c and "Colab bridge URL" in c and "Colab bridge token" in c
+        for c in cells
+    )
     assert "ANTWAN_SITE_URL" in cells[-1]
-    assert "secrets.token_urlsafe" in whole          # token auto-generated if unset
-    assert "pkill -f wangp_colab_bridge.py" in whole  # re-running a cell replaces the bridge
-    assert "pkill -f '[c]loudflared tunnel'" in whole  # ...and the tunnel (bracketed: never kills its own shell)
-    assert "public (tunnel) health" in whole         # end-to-end check through the tunnel
-    assert '"gpu": gpu' in cells[3]                   # embedded bridge matches the repo bridge
-    assert '"=" * 48' in whole                       # short copy-friendly READY box
+    assert "secrets.token_urlsafe" in whole  # token auto-generated if unset
+    assert (
+        "pkill -f wangp_colab_bridge.py" in whole
+    )  # re-running a cell replaces the bridge
+    assert (
+        "pkill -f '[t]ailscaled'" in whole
+    )  # tunnel daemon replaced on re-run (bracketed: never kills its own shell)
+    assert "public (tunnel) health" in whole  # end-to-end check through the tunnel
+    # Tunneling is Tailscale Funnel only (key from Colab Secrets); the old
+    # providers must not creep back. (Names concatenated: grep-clean check.)
+    assert ("local" + "tunnel") not in whole.lower()
+    assert ("loca" + ".lt") not in whole
+    assert ("open" + "tunnel") not in whole.lower()
+    assert "cloud" + "flare" not in whole.lower()
+    assert ("ng" + "rok") not in whole.lower()
+    assert "_open_tailscale" in whole and "TAILSCALE_AUTHKEY" in whole
+    assert "tailscale funnel" in whole.lower() and "wangp-colab" in whole
+    assert "8443" in whole and "10000" in whole  # Funnel ports for Ollama / hosted site
+    # optional tela install cell (GPU-gated; weights pull is opt-in)
+    assert "# 7) OPTIONAL: tela" in whole and "PULL_WEIGHTS" in whole
+    assert "raw.githubusercontent.com/sfumato-ai/tela" in whole
+    assert "sm_86" in whole and "tela doctor" in whole
+    assert (
+        "import os, re, secrets, shutil, subprocess, time, urllib.request" in whole
+    )  # _healthy's urllib
+    assert '"gpu": gpu' in cells[3]  # embedded bridge matches the repo bridge
+    assert '"=" * 48' in whole  # short copy-friendly READY box
+
+
+SLEEP_WGP = """
+import json, sys, time
+from pathlib import Path
+
+args = sys.argv[1:]
+settings = json.loads(Path(args[args.index("--process") + 1]).read_text())
+out = Path(args[args.index("--output-dir") + 1])
+out.mkdir(parents=True, exist_ok=True)
+if settings.get("sleep"):
+    time.sleep(30)
+(out / "generated_stub.mp4").write_bytes(b"done")
+print("[1/1] done", flush=True)
+"""
+
+_BRIDGE_HDR = {"X-Bridge-Token": "t"}
+
+
+def _bridge_client(tmp_path, wgp_text=STUB_WGP, **kw):
+    import wangp_colab_bridge as bridge_mod
+
+    wan = tmp_path / "WanGP"
+    wan.mkdir(parents=True, exist_ok=True)
+    (wan / "wgp.py").write_text(wgp_text, encoding="utf-8")
+    data = tmp_path / "bridge_data"
+    app = bridge_mod.create_app(wan_root=str(wan), data_dir=str(data), token="t", **kw)
+    return TestClient(app), data
+
+
+def _submit(client, settings=None, files=None):
+    return client.post(
+        "/bridge/jobs",
+        data={
+            "settings": json.dumps(
+                settings if settings is not None else {"prompt": "x"}
+            )
+        },
+        files=files or [],
+        headers=_BRIDGE_HDR,
+    )
+
+
+def _job_dirs(data: Path):
+    jobs_dir = data / "jobs"
+    return list(jobs_dir.iterdir()) if jobs_dir.exists() else []
+
+
+def test_bridge_rejects_oversize_upload_and_cleans_up(tmp_path):
+    client, data = _bridge_client(tmp_path, max_upload_mb=0.001)  # ~1 KiB total
+    r = _submit(client, files=[("files", ("a.png", b"x" * 3000, "image/png"))])
+    assert r.status_code == 413, r.text
+    assert _job_dirs(data) == []  # rejected submission leaves nothing behind
+
+
+def test_bridge_rejects_too_many_files_and_bad_type(tmp_path):
+    client, data = _bridge_client(tmp_path, max_files=1)
+    r = _submit(
+        client,
+        files=[
+            ("files", ("a.png", b"x", "image/png")),
+            ("files", ("b.png", b"x", "image/png")),
+        ],
+    )
+    assert r.status_code == 422 and "too many files" in r.json()["detail"]
+    assert _job_dirs(data) == []
+
+    client2, data2 = _bridge_client(tmp_path / "second")
+    r2 = _submit(
+        client2, files=[("files", ("evil.exe", b"x", "application/octet-stream"))]
+    )
+    assert r2.status_code == 422 and "not allowed" in r2.json()["detail"]
+    assert _job_dirs(data2) == []
+
+
+def test_bridge_rejects_oversize_settings(tmp_path):
+    client, data = _bridge_client(tmp_path, max_settings_chars=100)
+    r = _submit(client, settings={"prompt": "x" * 500})
+    assert r.status_code == 413, r.text
+    assert _job_dirs(data) == []
+
+
+def test_bridge_queue_full_returns_429(tmp_path):
+    client, _data = _bridge_client(tmp_path / "q", wgp_text=SLEEP_WGP, max_queued=1)
+    r1 = _submit(client, settings={"sleep": True})
+    assert r1.status_code == 201, r1.text
+    job_id = r1.json()["job_id"]
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        st = client.get(f"/bridge/jobs/{job_id}", headers=_BRIDGE_HDR).json()
+        if st["status"] == "running":
+            break
+        time.sleep(0.1)
+    assert st["status"] == "running"
+
+    r2 = _submit(client, settings={"prompt": "second"})
+    assert r2.status_code == 429 and "queue full" in r2.json()["detail"]
+
+    client.post(f"/bridge/jobs/{job_id}/cancel", headers=_BRIDGE_HDR)
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        st = client.get(f"/bridge/jobs/{job_id}", headers=_BRIDGE_HDR).json()
+        if st["status"] in ("failed", "cancelled"):
+            break
+        time.sleep(0.1)
+    assert st["status"] in ("failed", "cancelled")
+
+
+def test_bridge_main_requires_token_or_warns(monkeypatch, capsys):
+    # A bare `python wangp_colab_bridge.py` run must not silently serve an
+    # open bridge on the Funnel: --token / BRIDGE_TOKEN must reach the app,
+    # and a token-less start must warn loudly (without ever printing secrets).
+    import uvicorn
+
+    import wangp_colab_bridge as bridge
+
+    seen: dict = {}
+
+    def fake_create_app(**kw):
+        seen.update(kw)
+        return object()
+
+    monkeypatch.setattr(bridge, "create_app", fake_create_app)
+    monkeypatch.setattr(uvicorn, "run", lambda app, host=None, port=None: None)
+
+    monkeypatch.setenv("BRIDGE_TOKEN", "sekret")
+    monkeypatch.setattr(sys, "argv", ["wangp_colab_bridge.py", "--port", "18099"])
+    bridge.main()
+    assert seen["token"] == "sekret"
+    assert "sekret" not in capsys.readouterr().err
+
+    monkeypatch.delenv("BRIDGE_TOKEN")
+    monkeypatch.setattr(sys, "argv", ["wangp_colab_bridge.py", "--port", "18099"])
+    bridge.main()
+    assert seen["token"] == ""
+    assert "WITHOUT a bridge token" in capsys.readouterr().err
+
+    monkeypatch.setenv("BRIDGE_TOKEN", "from-env")
+    monkeypatch.setattr(sys, "argv", ["wangp_colab_bridge.py", "--token", "from-cli"])
+    bridge.main()
+    assert seen["token"] == "from-cli"  # explicit flag beats env

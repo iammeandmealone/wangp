@@ -9,7 +9,7 @@ every generation runs real WanGP AI models — on a Colab GPU by default, or a l
 Upstream WanGP: <https://github.com/deepbeepmeep/WanGP> (Wan 2.1/2.2, LTX,
 Hunyuan, MiniMax H3, … video/image/audio models, runs locally from ~4 GB VRAM).
 
-**All-in-Colab quick start:** open [`colab/WanGP_Colab.ipynb`](https://colab.research.google.com/github/iammeandmealone/wangp/blob/arena/22a1aac7-wangp/colab/WanGP_Colab.ipynb) and run all cells — it starts the WanGP GPU bridge, Ollama (`llama3.1`) for Oris, builds and hosts the full Antwan web app (Cell 8), auto-saves credentials into `/api/credentials`, and prints **`ANTWAN_SITE_URL`**.
+**All-in-Colab quick start:** open [`colab/WanGP_Colab.ipynb`](https://colab.research.google.com/github/iammeandmealone/wangp/blob/arena/133b792d-wangp/colab/WanGP_Colab.ipynb) and run all cells — it starts the WanGP GPU bridge, Ollama (`llama3.1`) for Oris, builds and hosts the full Antwan web app (Cell 9), auto-saves credentials into `/api/credentials`, and prints **`ANTWAN_SITE_URL`**.
 
 ---
 
@@ -69,13 +69,14 @@ This website wraps the first two; the third is documented for agents/tools:
 | **B. Python API** ✅ used here (`WANGP_MODE=api`) | `from shared.api import init; s=init(root=..., output_dir=...); job=s.submit_task(settings, callbacks=...); job.result()` | Structured callbacks (`on_status`/`on_progress`), `get_default_settings(model)`, `get_model_schema()` discovery, cancel via `job.cancel()`. | Runs in your process — version coupling, must not also run the Gradio UI. |
 | **C. MCP server** (alternative) | `python wgp.py --mcp --mcp-transport streamable-http --mcp-port 8000 --mcp-api-version 2.1` | Great for LLM agents (Claude etc.) calling generation as tools. | Extra protocol/dependency for a normal website; async needs `--mcp-async`. |
 | **Colab GPU bridge** ✅ (`WANGP_MODE=colab`) | A bridge (`colab/wangp_colab_bridge.py`) runs WanGP's CLI inside a Google Colab GPU runtime; this site submits settings+files, polls, and downloads outputs over HTTP | Real AI models on a rented/free Colab GPU without owning one; runtime itself can be started in the Colab UI, via the official Colab CLI, or provisioned via the official Colab API/MCP | You supply the Google account/OAuth + keep the session alive; tunnel URL changes per run; models re-download per fresh runtime |
+| **tela** (`WANGP_MODE=tela`) | The external sfumato-ai/tela binary (`tela render ... -o out.mp4`), MiniMax-H3 first-class; any model_type accepted with an explicit checkpoint (upstream tela only ships H3 weights) | Weights stream from SSD under a `--vram-budget`, so giant MiniMax-H3 jobs fit in ~3-6 GB VRAM; no Python/PyTorch at runtime | Separate binary + tens of GB of checkpoints to install (`tela pull`), release fatbins skip T4/A100, not yet proven on a real GPU end-to-end (adapter + stub tests only; see `docs/TELA.md`) |
 | — Gradio UI directly | `python wgp.py --listen --server-port 7860` | Zero code. | It's a desktop tool UI, not a product site: no per-user jobs API, upload/queue handling is manual. Fine for local use, wrong thing to build a business site on. |
 
 **Recommendation:** A (CLI) for a deployed website — each job is a subprocess
 you can timeout/kill, and WanGP upgrades don't break your imports. Use B when
 embedding inside a WanGP plugin or needing progress callbacks. This repo
 implements both behind one interface (`backend/app/pipeline.py`), switchable
-by env var, with the **Colab GPU bridge** as the default. Low-VRAM MiniMax-H3 via the separate tela engine is researched (not integrated) in `docs/TELA.md`.
+by env var, with the **Colab GPU bridge** as the default. Low-VRAM MiniMax-H3 via the separate tela engine is implemented as a fourth adapter (`WANGP_MODE=tela`, MiniMax-H3 model ids only) — see `docs/TELA.md` for status and install steps.
 
 ### How "recreating a video" maps to WanGP settings
 
@@ -130,8 +131,8 @@ validation of job settings (see "Downloaded WanGP checkout" panel in the UI)
 ```
 
 Everything the site handles for you: file-type/size validation, per-job upload
-& output folders, a serial GPU queue (WanGP cannot run 2 generations on one
-GPU at once), live progress (parsed from CLI `[step/total]` lines or API
+& output folders, a GPU job queue with a worker pool (`WANGP_WORKERS`, default 1 = serial because WanGP cannot run 2 generations on one
+GPU at once; raise to 2–8 only with multi-GPU/ample-VRAM/api hardware — the Colab bridge still serializes on its side), live progress (parsed from CLI `[step/total]` lines or API
 callbacks), cancel, retry (re-copies inputs), delete, streaming downloads,
 optional `X-API-Key` auth, and a health banner showing which pipeline is live.
 Pipeline hardening: CLI stdout is read on a thread, so cancel/timeout fire even
@@ -140,7 +141,7 @@ error; Colab polling tolerates transient tunnel blips (6 retries) before
 failing; `WANGP_TIMEOUT_SECONDS` optionally bounds cli/colab/api runs (0 = none); api mode polls `SessionJob.result(timeout=…)` so cancel/timeout work there too, understands WanGP's `StreamMessage`/`ProgressUpdate` callbacks, and surfaces `GenerationError` messages in the job error. The Colab bridge itself bounds runs with `BRIDGE_JOB_TIMEOUT_SECONDS`, always reaps cancelled processes, compares tokens in constant time, and sweeps finished job dirs after `BRIDGE_RETENTION_SECONDS` (default 1h).
 The notebook steps also exist as runnable code — `python colab/colab_runner.py`
 (GPU check → clone/install WanGP → tunnel → bridge → READY box; `--detach`
-leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow` pauses between steps so you can follow along stage by stage (and check the website as each part comes up).
+leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow` pauses between steps so you can follow along stage by stage (and check the website as each part comes up). It can also be driven from Python — in a Colab cell, `from colab_runner import run; run(["--detach"])` (Colab Secrets honored), `%run colab/colab_runner.py --detach`, or `python -m colab_runner` (see the runner docstring). Everything the pipeline needs also ships as a single download: `python3 tools/build_pipeline_bundle.py --wangp-root <WanGP checkout>` builds `dist/wangp-pipeline-bundle.zip` (bridge + runner + WanGP + pinned deps, plus model weights with `--include-weights-from DIR`); unzip it on the GPU machine and run `python3 install_pipeline.py` (docs/PIPELINE_BUNDLE.md). Setup's **Install pipeline bundle** button does the download + verify + extract on the server (optional `PIPELINE_BUNDLE_URL` env default) and then shows that same one install command.
 
 ### API
 
@@ -183,7 +184,8 @@ no arbitrary Python, no arbitrary file paths):
 api mode) · `plan_shots` · `build_settings` (preview official settings) ·
 `generate_video` (text/image-to-video, **recreate** with attached video) ·
 `generate_series` · `check_job` · `list_jobs` ·
-`list_templates` · `set_default_template` / `clear_default_template` (remember a default template per chat).
+`list_templates` · `set_default_template` / `clear_default_template` (remember a default template per chat) ·
+`remember_memory` / `recall_memory` / `forget_memory` (studio-wide memory across all chats).
 Spoken model names steer generation (“use VACE…”, “with LTX…”, “which models can
 recreate?”) via the shared catalog in `models_catalog.py`.
 Following official Deepy's everyday loop (re-checked 2026-12-28,
@@ -201,7 +203,13 @@ and “use the **frame at 2 seconds** from the last video” (Oris extracts that
 frame and uses it as the start image). And Oris can **remember a default
 template per chat** (“always use VACE Edit for recreates” → `set_default_template`;
 “forget my default template” clears it) — explicit model/template requests
-still win, exactly like Deepy's configured templates. Default templates map mode→model
+still win, exactly like Deepy's configured templates. Beyond that, Oris has
+**studio-wide memory** for all chats: “remember that I prefer vertical reels”
+saves a fact/preference (`remember_memory`, kind-tagged, deduped on repeat),
+“what do you remember?” lists them with ids (`recall_memory`), and “forget …”
+removes one (`forget_memory`); remembered facts ride into both the local and
+LLM planners' context — via `GET`/`DELETE /api/oris/memories` too. Explicit
+instructions in the current message always win over memory. Default templates map mode→model
 (`text_to_video→ltx2_25_22B_distilled` (8 steps), `image_to_video→i2v_2_2`,
 `video_recreate→bernini`) — video only, no image-generation mode; the manual form's
 model/resolution/length/steps/seed act as agent defaults, like templates.
@@ -211,6 +219,7 @@ Recreate without an attached video returns `needs_input` instead of guessing.
 |---|---|
 | `GET /api/oris/tools` | Model identity + workflow, tool defs, named templates, active planner |
 | `GET/POST /api/oris/sessions`, `GET/DELETE /api/oris/sessions/{id}` | Saved sessions (persisted in SQLite; former `deepy_*`/`antwan_*` tables auto-migrate) |
+| `GET/DELETE /api/oris/memories[/{id}]` | Studio-wide Oris memory (all chats; memory panel under the chat list in the Oris view) |
 | `POST /api/oris/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}` |
 | `POST /api/oris/sessions/{id}/series` (multipart) | Simple Series UI: `topic`, `shot_count`, `mode`, … → one queued job per shot (`series_id`, `shot_index`) |
 
@@ -389,6 +398,25 @@ however the runtime was started:
    echoed back) and applied without a restart.
 3. Keep the Colab session alive while generating. That's the whole setup.
 
+**Tunnels are Tailscale Funnel only.** The notebook/runner tunnel the bridge
+(and optionally Ollama) through **Tailscale Funnel** on the `wangp-colab`
+node: add a `TAILSCALE_AUTHKEY` key (🔑 Colab Secrets in the notebook;
+`TAILSCALE_AUTHKEY` env or `--tailscale-authkey` in the runner) and enable
+Funnel on your tailnet (MagicDNS/HTTPS + the `funnel` node attribute).
+The bridge URL is then stable - `https://wangp-colab.<your-tailnet>.ts.net` -
+across re-runs, so it never needs re-copying. Funnel listens only on https
+ports 443/8443/10000: the bridge uses 443, Ollama 8443 and the in-Colab
+hosted site 10000, all on the same hostname. Without a working key/Funnel
+the notebook prints NO TUNNEL with the fix; there is intentionally no
+other tunnel provider.
+
+**Optional tela in Colab:** notebook cell 7 (or `colab_runner.py --tela`)
+installs the tela binary on supported GPUs only (sm_86/sm_89/sm_120 release
+fatbins — T4/A100 get a clear skip message) and runs `tela doctor`; weights
+are opt-in (`PULL_WEIGHTS = True` / `--tela-pull`, tens of GB). Then set
+pipeline mode **tela** in Setup -> Credentials to generate MiniMax-H3 with
+it in that runtime. See `docs/TELA.md`.
+
 Env equivalent (same values, for headless/server deployments):
 
 ```bash
@@ -396,7 +424,7 @@ Env equivalent (same values, for headless/server deployments):
 # `colab new --gpu ...` + `colab exec` — the bridge then listens on port 8001).
 # On this site's server:
 export WANGP_MODE=colab
-export WANGP_COLAB_URL=https://your-session.trycloudflare.com
+export WANGP_COLAB_URL=https://wangp-colab.your-tailnet.ts.net
 export WANGP_COLAB_TOKEN=the-token-from-the-notebook
 cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```

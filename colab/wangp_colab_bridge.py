@@ -17,13 +17,20 @@ bridge is reachable at a public URL.
 Usage in Colab (see WanGP_Colab.ipynb in this folder for the notebook):
     BRIDGE_TOKEN=choose-a-secret python wangp_colab_bridge.py \
         --wan-root /content/WanGP --port 8001
-then expose port 8001 with a tunnel (cloudflared/ngrok) and put the public
+then expose port 8001 with Tailscale Funnel (tailscale funnel --bg 8001) and put the public
 URL + token into the website's WANGP_COLAB_URL / WANGP_COLAB_TOKEN.
+
+Bounded inputs (defense in depth; the website side caps uploads too):
+<=512 MB total and <=10 files per job (BRIDGE_MAX_UPLOAD_MB /
+BRIDGE_MAX_FILES), media extensions only, <=32 active jobs
+(BRIDGE_MAX_QUEUED; HTTP 429 beyond), settings JSON <=1,000,000 chars
+(BRIDGE_MAX_SETTINGS_CHARS). Rejected submissions leave no files behind.
 
 Requires: fastapi, uvicorn, python-multipart (preinstalled in Colab images
 or pip-install them). There is deliberately no simulate/fake mode — this
 bridge only runs real WanGP (`--wan-root` must point at a WanGP checkout).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -42,15 +49,22 @@ from collections import deque
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 
 VIDEO_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".gif"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 AUDIO_EXTS = {".wav", ".mp3", ".flac", ".ogg"}
 OUTPUT_EXTS = VIDEO_EXTS | IMAGE_EXTS | AUDIO_EXTS
 PROGRESS_RE = re.compile(r"\[(\d+)\s*/\s*(\d+)\]")
-SETTINGS_PATH_KEYS = ("image_start", "image_end", "video_guide", "video_guide2",
-                      "video_guide3", "video_source", "image_refs")
+SETTINGS_PATH_KEYS = (
+    "image_start",
+    "image_end",
+    "video_guide",
+    "video_guide2",
+    "video_guide3",
+    "video_source",
+    "image_refs",
+)
 
 
 def _safe_name(name: str) -> str:
@@ -61,6 +75,7 @@ def _safe_name(name: str) -> str:
 def _rewrite_settings_paths(settings: dict, in_dir: Path) -> dict:
     """Settings from the website carry input *basenames* (its server paths do
     not exist here). Point any media key at the uploaded copy when present."""
+
     def fix(value):
         if not isinstance(value, str) or not value:
             return value
@@ -100,17 +115,67 @@ def _stop_proc(proc) -> None:
         pass
 
 
-def create_app(wan_root: str | None = None, data_dir: str | None = None,
-               token: str | None = None, job_timeout_seconds: float | None = None,
-               retention_seconds: float | None = None) -> FastAPI:
-    wan_root = Path(wan_root or os.environ.get("WANGP_ROOT") or "/content/WanGP"
-                    if Path("/content/WanGP").exists() else
-                    wan_root or os.environ.get("WANGP_ROOT") or "./WanGP")
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name) or default)
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name) or default)
+    except (TypeError, ValueError):
+        return default
+
+
+def create_app(
+    wan_root: str | None = None,
+    data_dir: str | None = None,
+    token: str | None = None,
+    job_timeout_seconds: float | None = None,
+    retention_seconds: float | None = None,
+    max_upload_mb: float | None = None,
+    max_files: int | None = None,
+    max_queued: int | None = None,
+    max_settings_chars: int | None = None,
+) -> FastAPI:
+    wan_root = Path(
+        wan_root or os.environ.get("WANGP_ROOT") or "/content/WanGP"
+        if Path("/content/WanGP").exists()
+        else wan_root or os.environ.get("WANGP_ROOT") or "./WanGP"
+    )
     data_dir = Path(data_dir or os.environ.get("BRIDGE_DATA_DIR") or "./bridge_data")
     data_dir.mkdir(parents=True, exist_ok=True)
     token = (token if token is not None else os.environ.get("BRIDGE_TOKEN", "")).strip()
-    job_timeout = float(job_timeout_seconds) if job_timeout_seconds is not None else float(os.environ.get("BRIDGE_JOB_TIMEOUT_SECONDS", "0") or 0)
-    retention = float(retention_seconds) if retention_seconds is not None else float(os.environ.get("BRIDGE_RETENTION_SECONDS", "3600") or 0)
+    job_timeout = (
+        float(job_timeout_seconds)
+        if job_timeout_seconds is not None
+        else float(os.environ.get("BRIDGE_JOB_TIMEOUT_SECONDS", "0") or 0)
+    )
+    retention = (
+        float(retention_seconds)
+        if retention_seconds is not None
+        else float(os.environ.get("BRIDGE_RETENTION_SECONDS", "3600") or 0)
+    )
+    # Bounded inputs (defense in depth: the Antwan side already caps its
+    # uploads, but the bridge is internet-facing via the Funnel tunnel).
+    max_upload_bytes = (
+        int(_env_float("BRIDGE_MAX_UPLOAD_MB", 512) * 1024 * 1024)
+        if max_upload_mb is None
+        else int(max_upload_mb * 1024 * 1024)
+    )
+    max_files = (
+        _env_int("BRIDGE_MAX_FILES", 10) if max_files is None else int(max_files)
+    )
+    max_queued = (
+        _env_int("BRIDGE_MAX_QUEUED", 32) if max_queued is None else int(max_queued)
+    )
+    max_settings_chars = (
+        _env_int("BRIDGE_MAX_SETTINGS_CHARS", 1_000_000)
+        if max_settings_chars is None
+        else int(max_settings_chars)
+    )
 
     app = FastAPI(title="WanGP Colab Bridge")
     jobs: dict[str, dict] = {}
@@ -120,12 +185,22 @@ def create_app(wan_root: str | None = None, data_dir: str | None = None,
 
     # ------------------------------------------------------------------ util
     def check_auth(request: Request) -> None:
-        if token and not hmac.compare_digest(request.headers.get("x-bridge-token", ""), token):
-            raise HTTPException(status_code=401, detail="Missing/invalid X-Bridge-Token")
+        if token and not hmac.compare_digest(
+            request.headers.get("x-bridge-token", ""), token
+        ):
+            raise HTTPException(
+                status_code=401, detail="Missing/invalid X-Bridge-Token"
+            )
 
     def public(rec: dict) -> dict:
-        return {"job_id": rec["id"], "status": rec["status"], "progress": rec["progress"],
-                "stage": rec["stage"], "error": rec["error"], "outputs": list(rec["outputs"])}
+        return {
+            "job_id": rec["id"],
+            "status": rec["status"],
+            "progress": rec["progress"],
+            "stage": rec["stage"],
+            "error": rec["error"],
+            "outputs": list(rec["outputs"]),
+        }
 
     def set_state(rec: dict, **kw) -> None:
         with lock:
@@ -135,12 +210,30 @@ def create_app(wan_root: str | None = None, data_dir: str | None = None,
     def run_wangp(rec: dict) -> None:
         wgp = wan_root / "wgp.py"
         if not wgp.exists():
-            raise RuntimeError(f"WanGP not found at {wgp} — clone WanGP there or pass --wan-root")
-        cmd = [sys.executable, str(wgp), "--process", str(rec["settings_path"]),
-               "--output-dir", str(rec["out_dir"]), "--verbose", "1"]
-        set_state(rec, status="running", progress=3, stage="Running WanGP on Colab GPU…")
-        proc = subprocess.Popen(cmd, cwd=str(wan_root), stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, bufsize=1)
+            raise RuntimeError(
+                f"WanGP not found at {wgp} — clone WanGP there or pass --wan-root"
+            )
+        cmd = [
+            sys.executable,
+            str(wgp),
+            "--process",
+            str(rec["settings_path"]),
+            "--output-dir",
+            str(rec["out_dir"]),
+            "--verbose",
+            "1",
+        ]
+        set_state(
+            rec, status="running", progress=3, stage="Running WanGP on Colab GPU…"
+        )
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(wan_root),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
         with lock:
             rec["proc"] = proc
         tail: deque[str] = deque(maxlen=30)
@@ -169,7 +262,9 @@ def create_app(wan_root: str | None = None, data_dir: str | None = None,
                     raise InterruptedError("cancelled")
                 if job_timeout and time.monotonic() - started > job_timeout:
                     _stop_proc(proc)
-                    raise RuntimeError(f"WanGP timed out after {int(job_timeout)}s: {_tail_text()}")
+                    raise RuntimeError(
+                        f"WanGP timed out after {int(job_timeout)}s: {_tail_text()}"
+                    )
                 try:
                     line = line_q.get(timeout=0.2)
                 except queue.Empty:
@@ -191,8 +286,11 @@ def create_app(wan_root: str | None = None, data_dir: str | None = None,
             raise InterruptedError("cancelled")
         if code != 0:
             raise RuntimeError(f"WanGP exited with code {code}: {_tail_text()}")
-        outputs = [p.name for p in sorted(rec["out_dir"].iterdir())
-                   if p.is_file() and p.suffix.lower() in OUTPUT_EXTS]
+        outputs = [
+            p.name
+            for p in sorted(rec["out_dir"].iterdir())
+            if p.is_file() and p.suffix.lower() in OUTPUT_EXTS
+        ]
         if not outputs:
             raise RuntimeError("WanGP finished but produced no output files")
         set_state(rec, outputs=outputs)
@@ -203,14 +301,29 @@ def create_app(wan_root: str | None = None, data_dir: str | None = None,
             with lock:
                 rec = jobs.get(job_id)
             if rec is None:
+                work_q.task_done()  # swept before it ran: don't leak the count
                 continue
             try:
                 run_wangp(rec)
-                set_state(rec, status="succeeded", progress=100, stage="Done", finished_at=time.time())
+                set_state(
+                    rec,
+                    status="succeeded",
+                    progress=100,
+                    stage="Done",
+                    finished_at=time.time(),
+                )
             except InterruptedError:
-                set_state(rec, status="cancelled", stage="Cancelled", finished_at=time.time())
+                set_state(
+                    rec, status="cancelled", stage="Cancelled", finished_at=time.time()
+                )
             except Exception as e:  # noqa: BLE001 - report to the submitter
-                set_state(rec, status="failed", stage="Failed", error=str(e)[:1000], finished_at=time.time())
+                set_state(
+                    rec,
+                    status="failed",
+                    stage="Failed",
+                    error=str(e)[:1000],
+                    finished_at=time.time(),
+                )
             finally:
                 work_q.task_done()
 
@@ -222,8 +335,11 @@ def create_app(wan_root: str | None = None, data_dir: str | None = None,
             return
         now = time.time()
         with lock:
-            stale = [rec for rec in jobs.values()
-                     if rec.get("finished_at") and now - rec["finished_at"] > retention]
+            stale = [
+                rec
+                for rec in jobs.values()
+                if rec.get("finished_at") and now - rec["finished_at"] > retention
+            ]
         for rec in stale:
             with lock:
                 jobs.pop(rec["id"], None)
@@ -246,51 +362,115 @@ def create_app(wan_root: str | None = None, data_dir: str | None = None,
         gpu, cuda = None, False
         try:
             import torch
+
             cuda = bool(torch.cuda.is_available())
             if cuda:
                 gpu = torch.cuda.get_device_name(0)
         except Exception:
             pass
-        return {"ok": True, "wan_found": (wan_root / "wgp.py").exists(),
-                "wan_root": str(wan_root), "auth_required": bool(token),
-                "gpu": gpu, "cuda": cuda,
-                "jobs": len(jobs), "queue_depth": work_q.qsize()}
+        return {
+            "ok": True,
+            "wan_found": (wan_root / "wgp.py").exists(),
+            "wan_root": str(wan_root),
+            "auth_required": bool(token),
+            "gpu": gpu,
+            "cuda": cuda,
+            "jobs": len(jobs),
+            "queue_depth": work_q.qsize(),
+        }
 
     @app.post("/bridge/jobs", status_code=201)
-    async def submit(request: Request, settings: str = Form(...),
-                     files: list[UploadFile] = File(default=[])):
+    async def submit(
+        request: Request,
+        settings: str = Form(...),
+        files: list[UploadFile] = File(default=[]),
+    ):
         check_auth(request)
         _sweep_finished()
+        if len(settings or "") > max_settings_chars:
+            raise HTTPException(status_code=413, detail="settings payload too large")
         try:
             settings_dict = json.loads(settings)
             if not isinstance(settings_dict, dict):
                 raise ValueError()
         except Exception:
-            raise HTTPException(status_code=422, detail="settings must be a JSON object")
+            raise HTTPException(
+                status_code=422, detail="settings must be a JSON object"
+            )
+        named = [f for f in (files or []) if f.filename]
+        if len(named) > max_files:
+            raise HTTPException(
+                status_code=422,
+                detail=f"too many files: {len(named)} (max {max_files})",
+            )
         job_id = uuid.uuid4().hex
         job_dir = data_dir / "jobs" / job_id
         in_dir, out_dir = job_dir / "in", job_dir / "out"
         in_dir.mkdir(parents=True, exist_ok=True)
         out_dir.mkdir(parents=True, exist_ok=True)
-        for f in files or []:
-            if not f.filename:
-                continue
-            dest = in_dir / _safe_name(f.filename)
-            n = 1
-            while dest.exists():
-                dest = in_dir / f"{dest.stem}_{n}{dest.suffix}"
-                n += 1
-            with dest.open("wb") as out:
-                shutil.copyfileobj(f.file, out)
-        settings_dict = _rewrite_settings_paths(settings_dict, in_dir)
-        settings_path = job_dir / "settings.json"
-        settings_path.write_text(json.dumps(settings_dict, indent=2), encoding="utf-8")
-        rec = {"id": job_id, "status": "queued", "progress": 0, "stage": "Queued on Colab GPU",
-               "error": "", "outputs": [], "in_dir": in_dir, "out_dir": out_dir,
-               "settings_path": settings_path, "settings": settings_dict,
-               "cancel": threading.Event(), "proc": None, "finished_at": None}
+        rec = {
+            "id": job_id,
+            "status": "queued",
+            "progress": 0,
+            "stage": "Queued on Colab GPU",
+            "error": "",
+            "outputs": [],
+            "in_dir": in_dir,
+            "out_dir": out_dir,
+            "settings_path": job_dir / "settings.json",
+            "settings": settings_dict,
+            "cancel": threading.Event(),
+            "proc": None,
+            "finished_at": None,
+        }
+        # Reserve the queue slot atomically with registration (before any
+        # file bytes are written), so concurrent submits can't overfill.
         with lock:
+            active = sum(
+                1 for r in jobs.values() if r["status"] in ("queued", "running")
+            )
+            if active >= max_queued:
+                shutil.rmtree(job_dir, ignore_errors=True)
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"bridge queue full (max {max_queued} active jobs)",
+                )
             jobs[job_id] = rec
+        try:
+            total = 0
+            for f in named:
+                ext = Path(f.filename).suffix.lower()
+                if ext not in OUTPUT_EXTS:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"file type {ext!r} not allowed: {f.filename}",
+                    )
+                dest = in_dir / _safe_name(f.filename)
+                n = 1
+                while dest.exists():
+                    dest = in_dir / f"{dest.stem}_{n}{dest.suffix}"
+                    n += 1
+                size = 0
+                with dest.open("wb") as out:
+                    while chunk := f.file.read(1024 * 1024):
+                        size += len(chunk)
+                        total += len(chunk)
+                        if size > max_upload_bytes or total > max_upload_bytes:
+                            dest.unlink(missing_ok=True)
+                            raise HTTPException(
+                                status_code=413,
+                                detail=f"{f.filename} exceeds the {max_upload_bytes // (1024 * 1024)} MB upload limit",
+                            )
+                        out.write(chunk)
+            settings_dict = _rewrite_settings_paths(settings_dict, in_dir)
+            rec["settings_path"].write_text(
+                json.dumps(settings_dict, indent=2), encoding="utf-8"
+            )
+        except Exception:
+            with lock:
+                jobs.pop(job_id, None)
+            shutil.rmtree(job_dir, ignore_errors=True)
+            raise
         ensure_worker()
         work_q.put(job_id)
         return {"job_id": job_id}
@@ -341,15 +521,41 @@ app = create_app()
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="WanGP Colab bridge (run inside a Colab GPU runtime)")
-    ap.add_argument("--wan-root", default=None, help="WanGP checkout (default /content/WanGP or ./WanGP)")
+    ap = argparse.ArgumentParser(
+        description="WanGP Colab bridge (run inside a Colab GPU runtime)"
+    )
+    ap.add_argument(
+        "--wan-root",
+        default=None,
+        help="WanGP checkout (default /content/WanGP or ./WanGP)",
+    )
     ap.add_argument("--data-dir", default=None)
     ap.add_argument("--port", type=int, default=8001)
     ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument(
+        "--token",
+        default=None,
+        help="bridge token (default: BRIDGE_TOKEN env). Strongly recommended: "
+        "the bridge is meant to sit behind the Tailscale Funnel.",
+    )
     args = ap.parse_args()
     import uvicorn
-    uvicorn.run(create_app(wan_root=args.wan_root, data_dir=args.data_dir),
-                host=args.host, port=args.port)
+
+    token = (
+        args.token if args.token is not None else os.environ.get("BRIDGE_TOKEN", "")
+    ).strip()
+    if not token:
+        print(
+            "WARNING: starting WITHOUT a bridge token — anyone who can reach "
+            "this port can submit jobs and download outputs. "
+            "Pass --token or set BRIDGE_TOKEN.",
+            file=sys.stderr,
+        )
+    uvicorn.run(
+        create_app(wan_root=args.wan_root, data_dir=args.data_dir, token=token),
+        host=args.host,
+        port=args.port,
+    )
 
 
 if __name__ == "__main__":

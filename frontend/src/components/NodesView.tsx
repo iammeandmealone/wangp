@@ -1,14 +1,25 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { App as AntApp, Button, Drawer, Empty, Input, InputNumber, Select, Space, Typography } from "antd";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { App as AntApp, Button, Drawer, Input, InputNumber, Popconfirm, Select, Space, Switch, Typography } from "antd";
 import { motion, Reorder, useDragControls } from "framer-motion";
 import { ArrowDown, ArrowUp, GripVertical, Play, Plus, Save, Trash2 } from "lucide-react";
 import { api } from "../api";
+import { EmptyState } from "./ui";
 import type { NodeBlock, NodeBlockSpec, NodeCheck, NodeGraph, NodeKinds, NodeParamSpec, NodeRun } from "../types";
 
 type Block = NodeBlock & { id: string };
 type Stack = { head: Block | null; middle: Block[]; tail: Block | null };
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** Cron presets for scheduled runs; "__custom__" reveals a free-text cron input. */
+const SCHEDULE_PRESETS = [
+  { value: "", label: "No schedule" },
+  { value: "0 9 * * *", label: "Daily at 09:00" },
+  { value: "0 9 * * 1-5", label: "Weekdays at 09:00" },
+  { value: "0 * * * *", label: "Hourly" },
+  { value: "*/15 * * * *", label: "Every 15 minutes" },
+  { value: "__custom__", label: "Custom cron…" },
+];
 
 /**
  * Antwan Nodes — a Scratch-style block editor for video pipelines.
@@ -51,6 +62,29 @@ function starterStack(kinds: NodeKinds): Block[] {
   ];
 }
 
+/** Blocks from the server, made safe to render/reorder: unique ids
+ *  (duplicates would confuse the drag list) and a plain params object. */
+function normalizeLoadedBlocks(raw: unknown): Block[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  return raw
+    .filter((b): b is Record<string, unknown> => typeof b === "object" && b !== null)
+    .map((b) => {
+      const givenId = typeof b.id === "string" && b.id ? b.id : "";
+      const id = givenId && !seen.has(givenId) ? givenId : newId();
+      seen.add(id);
+      const params =
+        typeof b.params === "object" && b.params !== null && !Array.isArray(b.params)
+          ? { ...(b.params as Record<string, unknown>) }
+          : {};
+      return { id, kind: typeof b.kind === "string" ? b.kind : "", params };
+    });
+}
+
+function isSchedulePreset(cron: string): boolean {
+  return SCHEDULE_PRESETS.some((p) => p.value !== "" && p.value === cron);
+}
+
 /** Split a stack into its fixed ends and the reorderable middle. */
 function splitStack(blocks: Block[]): Stack {
   const head = blocks.find((b) => b.kind === "start") || null;
@@ -77,7 +111,7 @@ function ParamField({ param, value, onChange, disabled }: ParamFieldProps) {
       <div className="nodes-field">
         <label className="nodes-field-label">{label}</label>
         <Input.TextArea
-          value={(value as string | undefined) ?? ""}
+          value={value == null ? "" : String(value)}
           maxLength={param.max || 1000}
           autoSize={{ minRows: 2, maxRows: 6 }}
           placeholder="e.g. a fox walking through snow at dawn"
@@ -93,7 +127,7 @@ function ParamField({ param, value, onChange, disabled }: ParamFieldProps) {
         <label className="nodes-field-label">{label}</label>
         <Select
           size="large"
-          value={value as string | undefined}
+          value={typeof value === "string" ? value : undefined}
           disabled={disabled}
           options={(param.options || []).map((o) => ({ value: o, label: o }))}
           onChange={onChange}
@@ -107,7 +141,7 @@ function ParamField({ param, value, onChange, disabled }: ParamFieldProps) {
       <label className="nodes-field-label">{label}</label>
       <InputNumber
         size="large"
-        value={value as number | null | undefined}
+        value={typeof value === "number" && Number.isFinite(value) ? value : null}
         min={param.min}
         max={param.max}
         step={param.type === "int" ? 1 : 0.5}
@@ -204,6 +238,8 @@ function StackItem({ block, spec, error, running, index, count, onParam, onUp, o
       press.current = null;
     }
   };
+  // a hold still pending when the view unmounts must not start a drag later
+  useEffect(() => cancelHold, []);
   const onPressStart = (e: React.PointerEvent<HTMLDivElement>) => {
     if (running || e.button > 0) return;
     if ((e.target as HTMLElement).closest(NOT_DRAGGABLE)) return;
@@ -288,46 +324,112 @@ export default function NodesView({ onOpenJobs }: NodesViewProps) {
   const [verdict, setVerdict] = useState<NodeCheck>({ ok: false, errors: [] });
   const [addOpen, setAddOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [scheduleCron, setScheduleCron] = useState("");
+  const [scheduleCustom, setScheduleCustom] = useState(false);
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [nextRun, setNextRun] = useState<string | null>(null);
+  const [kindsState, setKindsState] = useState<"loading" | "ready" | "error">("loading");
   const [run, setRun] = useState<NodeRun | null>(null);
-  const checkTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const refreshGraphs = () => {
-    api.nodeGraphs().then((d) => setGraphs(d.graphs || [])).catch(() => {});
-  };
+  // Guards against late/out-of-order async replies landing on a view that
+  // has moved on (unmounted, a newer check, a different graph picked).
+  const mountedRef = useRef(true);
+  const checkSeqRef = useRef(0);
+  const graphSeqRef = useRef(0);
+  const busyRef = useRef(false);
+  const pollInFlightRef = useRef(false);
+  const runToastRef = useRef<string | null>(null);
+  const activeRunIdRef = useRef<string | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const refreshGraphs = () => {
+    api.nodeGraphs()
+      .then((d) => { if (mountedRef.current) setGraphs(d.graphs || []); })
+      .catch(() => {});
+  };
+
+  const loadKinds = useCallback(() => {
+    setKindsState("loading");
     api.nodeKinds()
       .then((d) => {
+        if (!mountedRef.current) return;
         setKinds(d.kinds || {});
         setBlocks((prev) => (prev.length ? prev : starterStack(d.kinds || {})));
+        setKindsState("ready");
       })
-      .catch((e) => message.error(errText(e)));
+      .catch((e) => {
+        if (!mountedRef.current) return;
+        setKindsState("error");
+        message.error(errText(e));
+      });
+  }, [message]);
+
+  useEffect(() => {
+    loadKinds();
     refreshGraphs();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [message]);
+  }, [loadKinds]);
 
   // validate as the stack changes (debounced), so errors show on the block itself
   useEffect(() => {
     if (!blocks.length) return undefined;
-    clearTimeout(checkTimer.current ?? undefined);
-    checkTimer.current = setTimeout(() => {
-      api.nodeCheck(blocks).then(setVerdict).catch(() => {});
+    // The stack changed: the previous verdict (and its per-block errors) no
+    // longer describes these blocks, so Run must not trust it while the
+    // debounce + request are in flight.
+    setVerdict({ ok: false, errors: [] });
+    const seq = ++checkSeqRef.current;
+    const t = setTimeout(() => {
+      api.nodeCheck(blocks)
+        .then((v) => {
+          if (mountedRef.current && checkSeqRef.current === seq) setVerdict(v);
+        })
+        .catch(() => {
+          if (mountedRef.current && checkSeqRef.current === seq) {
+            setVerdict({ ok: false, errors: [{ message: "Couldn't validate this flow", block: null }] });
+          }
+        });
     }, 220);
-    return () => clearTimeout(checkTimer.current ?? undefined);
+    return () => clearTimeout(t);
   }, [blocks]);
 
-  // poll the active run until it finishes
+  // poll the active run until it finishes; keyed on id+status (not the run
+  // object) so each reply does not tear down and recreate the interval,
+  // and overlapping replies can neither double-toast nor regress status
+  const runId = run?.id || null;
+  const runStatus = run?.status || null;
   useEffect(() => {
-    if (!run || run.status !== "running") return undefined;
+    if (!runId || runStatus !== "running") return undefined;
+    activeRunIdRef.current = runId;
     const t = setInterval(() => {
-      api.nodeRun(run.id).then((r) => {
-        setRun(r);
-        if (r.status === "succeeded") message.success("Flow finished");
-        if (r.status === "failed") message.error((r.error && "message" in r.error && r.error.message) || "Flow failed");
-      }).catch(() => {});
+      if (pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
+      api.nodeRun(runId)
+        .then((r) => {
+          // a reply landing after the user switched flows must not
+          // resurrect the previous graph's run on the new one
+          if (!mountedRef.current || activeRunIdRef.current !== runId) return;
+          setRun(r);
+          if (r.status === "succeeded" && runToastRef.current !== `${r.id}:succeeded`) {
+            runToastRef.current = `${r.id}:succeeded`;
+            message.success("Flow finished");
+          }
+          if (r.status === "failed" && runToastRef.current !== `${r.id}:failed`) {
+            runToastRef.current = `${r.id}:failed`;
+            message.error((r.error && "message" in r.error && r.error.message) || "Flow failed");
+          }
+        })
+        .catch(() => {})
+        .finally(() => { pollInFlightRef.current = false; });
     }, 2000);
-    return () => clearInterval(t);
-  }, [run, message]);
+    return () => {
+      clearInterval(t);
+      if (activeRunIdRef.current === runId) activeRunIdRef.current = null;
+    };
+  }, [runId, runStatus, message]);
 
   const errorsByIndex = useMemo(() => {
     const map: Record<number, string> = {};
@@ -342,19 +444,26 @@ export default function NodesView({ onOpenJobs }: NodesViewProps) {
   const indexOf = (id: string) => blocks.findIndex((b) => b.id === id);
   const errorFor = (id: string) => errorsByIndex[indexOf(id)];
 
-  const setStack = (next: Block[]) => setBlocks(next);
+  // functional updates: rapid edits/reorders apply to the latest stack,
+  // never to the render-closure snapshot they were created from
   const patchParam = (id: string, name: string, value: unknown) =>
-    setStack(blocks.map((b) => (b.id === id ? { ...b, params: { ...b.params, [name]: value } } : b)));
-  const moveBy = (id: string, delta: number) => {
-    const i = middle.findIndex((b) => b.id === id);
-    const j = i + delta;
-    if (i < 0 || j < 0 || j >= middle.length) return;
-    const next = [...middle];
-    [next[i], next[j]] = [next[j], next[i]];
-    setStack(joinStack({ head, middle: next, tail }));
-  };
-  const removeBlock = (id: string) => setStack(blocks.filter((b) => b.id !== id));
-  const onReorder = (nextMiddle: Block[]) => setStack(joinStack({ head, middle: nextMiddle, tail }));
+    setBlocks((prev) => prev.map((b) => (b.id === id ? { ...b, params: { ...b.params, [name]: value } } : b)));
+  const moveBy = (id: string, delta: number) =>
+    setBlocks((prev) => {
+      const { head: h, middle: m, tail: t } = splitStack(prev);
+      const i = m.findIndex((b) => b.id === id);
+      const j = i + delta;
+      if (i < 0 || j < 0 || j >= m.length) return prev;
+      const next = [...m];
+      [next[i], next[j]] = [next[j], next[i]];
+      return joinStack({ head: h, middle: next, tail: t });
+    });
+  const removeBlock = (id: string) => setBlocks((prev) => prev.filter((b) => b.id !== id));
+  const onReorder = (nextMiddle: Block[]) =>
+    setBlocks((prev) => {
+      const { head: h, tail: t } = splitStack(prev);
+      return joinStack({ head: h, middle: nextMiddle, tail: t });
+    });
 
   const addKind = (kind: string) => {
     const spec = kinds[kind];
@@ -363,43 +472,81 @@ export default function NodesView({ onOpenJobs }: NodesViewProps) {
       message.warning(`A flow can have at most ${MAX_BLOCKS} blocks`);
       return;
     }
-    setStack(joinStack({ head, middle: [...middle, makeBlock(kind, spec)], tail }));
+    const fresh = makeBlock(kind, spec);
+    setBlocks((prev) => {
+      if (prev.length >= MAX_BLOCKS) return prev;
+      const { head: h, middle: m, tail: t } = splitStack(prev);
+      return joinStack({ head: h, middle: [...m, fresh], tail: t });
+    });
     setAddOpen(false);
   };
 
   const loadGraph = (id: string) => {
     if (!id) return;
+    const seq = ++graphSeqRef.current;
     api.nodeGraph(id).then((g) => {
+      if (!mountedRef.current || graphSeqRef.current !== seq) return;
       setGraphId(g.id);
       setName(g.name);
-      setBlocks(g.blocks.map((b) => ({ ...b, id: b.id || newId() })));
+      setBlocks(normalizeLoadedBlocks(g.blocks));
+      const cron = g.schedule_cron || "";
+      setScheduleCron(cron);
+      setScheduleCustom(Boolean(cron) && !isSchedulePreset(cron));
+      setScheduleEnabled(Boolean(g.schedule_enabled));
+      setNextRun(g.next_run_at || null);
       setRun(null);
-    }).catch((e) => message.error(errText(e)));
+    }).catch((e) => {
+      if (mountedRef.current && graphSeqRef.current === seq) message.error(errText(e));
+    });
   };
   const newFlow = () => {
     setGraphId(null);
     setName("New flow");
     setBlocks(starterStack(kinds));
+    setScheduleCron("");
+    setScheduleCustom(false);
+    setScheduleEnabled(false);
+    setNextRun(null);
     setRun(null);
   };
 
   const save = async () => {
+    if (busyRef.current) return null;  // single-flight even within one tick
+    const trimmed = name.trim();
+    if (!trimmed) {
+      message.warning("Give this flow a name first");
+      return null;
+    }
+    busyRef.current = true;
     setBusy(true);
+    const graphSeqAtSave = graphSeqRef.current;
     try {
-      const res = await api.nodeSave({ id: graphId, name, blocks });
-      setGraphId(res.graph.id);
-      refreshGraphs();
-      message.success("Flow saved");
+      const res = await api.nodeSave({
+        id: graphId, name: trimmed, blocks,
+        schedule_cron: scheduleCron, schedule_enabled: scheduleEnabled && Boolean(scheduleCron),
+      });
+      if (mountedRef.current) {
+        // the user may have opened another flow while saving: only sync
+        // id/next-run if still looking at the graph that was saved
+        if (graphSeqRef.current === graphSeqAtSave) {
+          setGraphId(res.graph.id);
+          setNextRun(res.graph.next_run_at || null);
+        }
+        refreshGraphs();
+        message.success("Flow saved");
+      }
       return res.graph.id;
     } catch (e) {
-      message.error(errText(e));
+      if (mountedRef.current) message.error(errText(e));
       return null;
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const startRun = async () => {
+    if (busy || running) return;
     const id = await save();
     if (!id) return;
     try {
@@ -411,18 +558,26 @@ export default function NodesView({ onOpenJobs }: NodesViewProps) {
   };
 
   const deleteGraph = async () => {
-    if (!graphId) return;
+    if (!graphId || deleting) return;
+    setDeleting(true);
     try {
       await api.nodeDelete(graphId);
+      if (!mountedRef.current) return;
       newFlow();
       refreshGraphs();
+      message.success("Flow deleted");
     } catch (e) {
       message.error(errText(e));
+    } finally {
+      if (mountedRef.current) setDeleting(false);
     }
   };
 
   const stepLabel = (step: { kind: string }) => kinds[step.kind]?.label || step.kind;
   const lastJob = [...(run?.steps || [])].reverse().find((s) => s.job_id)?.job_id;
+  const schedulePreset = scheduleCustom || (scheduleCron && !isSchedulePreset(scheduleCron))
+    ? "__custom__"
+    : scheduleCron;
 
   return (
     <div className="wv-section-wrap nodes-wrap">
@@ -431,12 +586,13 @@ export default function NodesView({ onOpenJobs }: NodesViewProps) {
           size="large"
           className="nodes-picker"
           placeholder="Open a saved flow"
+          disabled={running}
           value={graphId || undefined}
           onChange={loadGraph}
           options={graphs.map((g) => ({ value: g.id, label: g.name }))}
           notFoundContent={<span className="nodes-muted">No saved flows yet</span>}
         />
-        <Button size="large" onClick={newFlow}>New</Button>
+        <Button size="large" disabled={running} onClick={newFlow}>New</Button>
       </div>
 
       <Input
@@ -445,6 +601,7 @@ export default function NodesView({ onOpenJobs }: NodesViewProps) {
         value={name}
         maxLength={80}
         onChange={(e) => setName(e.target.value)}
+        disabled={running}
         aria-label="Flow name"
       />
 
@@ -534,7 +691,7 @@ export default function NodesView({ onOpenJobs }: NodesViewProps) {
             <Typography.Text type="danger">{run.error.message}</Typography.Text>
           )}
           {run.status === "failed" && (
-            <Button size="middle" className="nodes-retry" onClick={startRun} loading={running}>
+            <Button size="middle" className="nodes-retry" onClick={startRun} loading={running || busy} disabled={busy}>
               Try again
             </Button>
           )}
@@ -553,7 +710,7 @@ export default function NodesView({ onOpenJobs }: NodesViewProps) {
           )}
         </div>
         <Space.Compact className="nodes-dock-buttons">
-          <Button size="large" icon={<Save size={16} />} loading={busy} disabled={running} onClick={save}>Save</Button>
+          <Button size="large" icon={<Save size={16} />} loading={busy} disabled={running || busy} onClick={save}>Save</Button>
           <Button size="large" type="primary" icon={<Play size={16} />} disabled={!verdict.ok || running || busy}
             loading={running} onClick={startRun}>
             Run
@@ -564,15 +721,68 @@ export default function NodesView({ onOpenJobs }: NodesViewProps) {
             size="small"
             className="nodes-picker-small"
             placeholder="Saved flows"
+            disabled={running}
             value={graphId || undefined}
             onChange={loadGraph}
             options={graphs.map((g) => ({ value: g.id, label: g.name }))}
             notFoundContent={<span className="nodes-muted">No saved flows yet</span>}
           />
+          <Select
+            size="small"
+            className="nodes-schedule"
+            aria-label="Flow schedule"
+            value={schedulePreset}
+            disabled={running}
+            options={SCHEDULE_PRESETS}
+            onChange={(v: string) => {
+              if (v === "__custom__") {
+                setScheduleCustom(true);  // was: swallowed, so the input never showed
+              } else {
+                setScheduleCustom(false);
+                setScheduleCron(v);
+                if (!v) setScheduleEnabled(false);
+              }
+            }}
+          />
+          {schedulePreset === "__custom__" && (
+            <Input
+              size="small"
+              className="nodes-schedule-cron"
+              style={{ width: 170 }}
+              value={scheduleCron}
+              disabled={running}
+              onChange={(e) => {
+                const v = e.target.value;
+                setScheduleCron(v);
+                if (!v.trim()) setScheduleEnabled(false);
+              }}
+              placeholder="minute hour dom month dow"
+              aria-label="Cron expression"
+            />
+          )}
+          <Switch
+            size="small"
+            checked={scheduleEnabled}
+            disabled={running || !scheduleCron}
+            onChange={setScheduleEnabled}
+            aria-label="Enable schedule"
+          />
+          {scheduleEnabled && nextRun && (
+            <span className="nodes-muted">Next: {new Date(nextRun).toLocaleString()}</span>
+          )}
           {graphId && (
-            <Button type="text" danger size="small" disabled={running} onClick={deleteGraph}>
-              Delete flow
-            </Button>
+            <Popconfirm
+              title="Delete this flow?"
+              description="The saved flow will be permanently deleted."
+              okText="Delete"
+              okButtonProps={{ danger: true }}
+              cancelText="Keep"
+              onConfirm={() => void deleteGraph()}
+            >
+              <Button type="text" danger size="small" disabled={running || deleting} loading={deleting}>
+                Delete flow
+              </Button>
+            </Popconfirm>
           )}
         </div>
       </div>
@@ -585,8 +795,14 @@ export default function NodesView({ onOpenJobs }: NodesViewProps) {
         onClose={() => setAddOpen(false)}
         className="nodes-drawer"
       >
-        {Object.keys(kinds).length === 0 ? (
-          <Empty description="Blocks are loading" />
+        {kindsState === "loading" ? (
+          <EmptyState description="Loading blocks…" />
+        ) : kindsState === "error" ? (
+          <EmptyState description="Couldn't load blocks">
+            <Button onClick={loadKinds}>Retry</Button>
+          </EmptyState>
+        ) : Object.keys(kinds).length === 0 ? (
+          <EmptyState description="No blocks available" />
         ) : (
           <div className="nodes-kind-grid">
             {Object.entries(kinds)

@@ -13,11 +13,8 @@ import type { Credentials, Health, Job, ModelInfo, Preset } from "../types";
 
 const { Text } = Typography;
 
-export const MODE_OPTIONS = [
-  { label: "Text → Video", value: "text_to_video" },
-  { label: "Image → Video", value: "image_to_video" },
-  { label: "Recreate", value: "video_recreate" },
-];
+import { MODE_OPTIONS } from "./ui";
+export { MODE_OPTIONS };
 
 export const MODE_HELP: Record<string, string> = {
   text_to_video: "Describe a scene in words and generate a new video.",
@@ -26,7 +23,7 @@ export const MODE_HELP: Record<string, string> = {
 };
 
 const COLAB_URL =
-  "https://colab.research.google.com/github/iammeandmealone/wangp/blob/arena/22a1aac7-wangp/colab/WanGP_Colab.ipynb";
+  "https://colab.research.google.com/github/iammeandmealone/wangp/blob/arena/133b792d-wangp/colab/WanGP_Colab.ipynb";
 
 interface MediaDropSlotProps {
   file: File | null;
@@ -78,6 +75,7 @@ interface CreateViewProps {
   formError?: string;
   wangpResult?: WangpResult | null;
   reuseJob?: Partial<Job> | null;
+  onReuseConsumed?: () => void;
   onAskOris?: (text: string) => void;
 }
 
@@ -95,6 +93,7 @@ export default function CreateView({
   formError,
   wangpResult,
   reuseJob,
+  onReuseConsumed,
   onAskOris,
 }: CreateViewProps) {
   const [mode, setMode] = useState("text_to_video");
@@ -106,7 +105,7 @@ export default function CreateView({
   const [steps, setSteps] = useState(30);
   const [seed, setSeed] = useState(-1);
   const [settingsText, setSettingsText] = useState("");
-  const [apiKey, setApiKey] = useState("");
+
   const [startImage, setStartImage] = useState<File | null>(null);
   const [endImage, setEndImage] = useState<File | null>(null);
   const [refVideo, setRefVideo] = useState<File | null>(null);
@@ -125,7 +124,10 @@ export default function CreateView({
     if (reuseJob.video_length) setVideoLength(Number(reuseJob.video_length));
     if (reuseJob.num_inference_steps) setSteps(Number(reuseJob.num_inference_steps));
     if (typeof reuseJob.seed === "number") setSeed(reuseJob.seed);
-  }, [reuseJob]);
+    // One-shot: tell App to drop it, so leaving and re-entering Create
+    // later starts blank instead of resurrecting this prefill.
+    onReuseConsumed?.();
+  }, [reuseJob, onReuseConsumed]);
 
   const submitLabel =
     mode === "video_recreate"
@@ -161,16 +163,39 @@ export default function CreateView({
     fd.append("video_length", String(videoLength));
     fd.append("num_inference_steps", String(steps));
     fd.append("seed", String(seed));
-    if (settingsText.trim()) fd.append("settings_json", settingsText);
-    if (apiKey.trim()) fd.append("api_key", apiKey);
-    if (startImage) fd.append("start_image", startImage);
-    if (endImage) fd.append("end_image", endImage);
-    if (refVideo) fd.append("ref_video", refVideo);
+    if (settingsText.trim()) fd.append("settings", settingsText);
+    // Only the current mode's media slots are submitted: a file picked in
+    // another mode stays in its (now hidden) slot but must not ride along.
+    if (mode !== "video_recreate" && startImage) fd.append("start_image", startImage);
+    if (mode === "image_to_video" && endImage) fd.append("end_image", endImage);
+    if (mode === "video_recreate" && refVideo) fd.append("ref_video", refVideo);
     return fd;
   };
 
-  const handleFinish = () => onSubmit?.(buildFormData());
-  const handleValidate = () => onValidate?.(buildFormData());
+  // Validate the custom settings JSON here, not via a 422 round-trip.
+  const settingsParseError = (() => {
+    const raw = settingsText.trim();
+    if (!raw) return "";
+    try {
+      const v: unknown = JSON.parse(raw);
+      return v && typeof v === "object" && !Array.isArray(v)
+        ? ""
+        : "Custom settings must be a JSON object, e.g. {\"denoising_strength\": 0.8}";
+    } catch {
+      return "Custom settings is not valid JSON — check quotes and commas.";
+    }
+  })();
+
+  // Re-entry guards: the mutation flags (submitting/validating) drive the
+  // buttons, but a fast double-click or Ctrl+Enter must never queue twice.
+  const handleFinish = () => {
+    if (settingsParseError) { message.error(settingsParseError); return; }
+    if (!submitting) onSubmit?.(buildFormData());
+  };
+  const handleValidate = () => {
+    if (settingsParseError) { message.error(settingsParseError); return; }
+    if (!validating && !submitting) onValidate?.(buildFormData());
+  };
 
   const shapeLabel =
     resolution === "720x1280" ? "Vertical"
@@ -204,6 +229,7 @@ export default function CreateView({
           {allStarters.length > 0 && (
             <Select
               allowClear
+              aria-label="Antwan preset or template"
               placeholder="Antwan preset"
               value={templateName || undefined}
               onChange={(v?: string) => applyTemplate(v)}
@@ -219,7 +245,9 @@ export default function CreateView({
           <Form.Item style={{ marginBottom: 12 }}>
             <Input.TextArea
               className="wv-prompt-input"
+              aria-label="Video prompt"
               rows={4}
+              maxLength={8000}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={(e) => {
@@ -330,6 +358,7 @@ export default function CreateView({
                         <Text strong className="wv-label">Shape</Text>
                         <Segmented
                           block
+                          aria-label="Shape"
                           value={["832x480", "1280x720", "720x1280", "1024x1024"].includes(resolution) ? resolution : undefined}
                           onChange={(v) => setResolution(String(v))}
                           options={[
@@ -344,6 +373,7 @@ export default function CreateView({
                         <Text strong className="wv-label">Length</Text>
                         <Segmented
                           block
+                          aria-label="Length"
                           value={videoLength <= 81 ? 73 : videoLength <= 150 ? 121 : 193}
                           onChange={(v) => setVideoLength(Number(v))}
                           options={[
@@ -357,6 +387,7 @@ export default function CreateView({
                         <Text strong className="wv-label">Quality</Text>
                         <Segmented
                           block
+                          aria-label="Quality"
                           value={steps <= 10 ? 8 : steps <= 22 ? 20 : 30}
                           onChange={(v) => setSteps(Number(v))}
                           options={[
@@ -371,7 +402,7 @@ export default function CreateView({
                     <Row gutter={12}>
                       <Col xs={24} md={12}>
                         <Form.Item label="Negative prompt">
-                          <Input value={negativePrompt} onChange={(e) => setNegativePrompt(e.target.value)} placeholder="blurry, deformed…" />
+                          <Input value={negativePrompt} onChange={(e) => setNegativePrompt(e.target.value)} placeholder="blurry, deformed…" maxLength={8000} />
                         </Form.Item>
                       </Col>
                       <Col xs={24} md={12}>
@@ -381,9 +412,11 @@ export default function CreateView({
                             value={modelType}
                             onChange={(v: string) => setModelType(v)}
                             placeholder="bernini / vace_14B / t2v_2_2 …"
-                            options={models.flatMap((m) => (m.model_type
-                              ? [{ value: m.model_type, label: `${m.model_type} — ${m.name}` }]
-                              : []))}
+                            options={models
+                              .filter((m) => !m.mode || m.mode === mode)
+                              .flatMap((m) => (m.model_type
+                                ? [{ value: m.model_type, label: `${m.model_type} — ${m.name}` }]
+                                : []))}
                           />
                         </Form.Item>
                       </Col>
@@ -411,14 +444,14 @@ export default function CreateView({
                           </Space.Compact>
                         </Form.Item>
                       </Col>
-                      <Col xs={24} md={8}>
-                        <Form.Item label="API key (optional)">
-                          <Input.Password value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="optional" />
-                        </Form.Item>
-                      </Col>
                     </Row>
 
-                    <Form.Item label="Custom settings JSON (optional)" style={{ marginBottom: 0 }}>
+                    <Form.Item
+                      label="Custom settings JSON (optional)"
+                      style={{ marginBottom: 0 }}
+                      validateStatus={settingsParseError ? "error" : undefined}
+                      help={settingsParseError || undefined}
+                    >
                       <Input.TextArea
                         rows={3}
                         value={settingsText}
@@ -441,11 +474,12 @@ export default function CreateView({
               size="large"
               className="wv-primary-btn"
               loading={submitting}
+              disabled={submitting}
               icon={<SendOutlined />}
             >
               {submitLabel}
             </Button>
-            <Button size="large" icon={<ExperimentOutlined />} loading={validating} onClick={handleValidate}>
+            <Button size="large" icon={<ExperimentOutlined />} loading={validating} disabled={validating || submitting} onClick={handleValidate}>
               Validate
             </Button>
             {onAskOris && (

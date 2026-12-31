@@ -1,0 +1,101 @@
+name: Release
+
+# Tag a release and the rest is automatic: build the web app, package
+# frontend/dist, build the single-download pipeline bundle (upstream WanGP
+# embedded), and publish a GitHub release with generated notes.
+#   git tag v1.2.3 && git push origin v1.2.3
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # full history for generated release notes
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the web app
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Package dist
+        run: |
+          cd frontend && zip -qr "../antwan-studio-${GITHUB_REF_NAME}.zip" dist
+      - name: Check out WanGP (embedded in the pipeline bundle)
+        uses: actions/checkout@v4
+        with:
+          repository: deepbeepmeep/WanGP
+          path: .wangp-upstream
+      - name: Build the pipeline bundle (single download)
+        run: |
+          python3 tools/build_pipeline_bundle.py --wangp-root .wangp-upstream --out "wangp-pipeline-bundle-${GITHUB_REF_NAME}.zip" --version "${GITHUB_REF_NAME}"
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            antwan-studio-${{ github.ref_name }}.zip
+            wangp-pipeline-bundle-${{ github.ref_name }}.zip
+
+  # Optional hosted-site deploy. Skipped entirely unless the repo sets
+  # vars.DEPLOY_HOST (Settings -> Variables) — no fixed deploy target is
+  # assumed. Configure: vars DEPLOY_HOST, DEPLOY_USER (default root),
+  # DEPLOY_PATH (default /var/www/html); secret DEPLOY_SSH_KEY (private key
+  # whose public half is authorized on the host) and optionally secret
+  # DEPLOY_RESTART_CMD (run over SSH after the sync, e.g.
+  # "systemctl restart antwan"). Tagging == shipping once configured.
+  deploy:
+    if: vars.DEPLOY_HOST != ''
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the web app
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Install deploy key
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          if [ -z "$DEPLOY_SSH_KEY" ]; then
+            echo "DEPLOY_HOST is set but secrets.DEPLOY_SSH_KEY is missing" >&2
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+      - name: Deploy dist over SSH
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER || 'root' }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/var/www/html' }}
+        run: rsync -az --delete frontend/dist/ "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
+      - name: Restart service if configured
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER || 'root' }}
+          DEPLOY_RESTART_CMD: ${{ secrets.DEPLOY_RESTART_CMD }}
+        run: |
+          if [ -n "$DEPLOY_RESTART_CMD" ]; then
+            ssh "$DEPLOY_USER@$DEPLOY_HOST" "$DEPLOY_RESTART_CMD"
+          else
+            echo "No DEPLOY_RESTART_CMD secret configured — restart skipped."
+          fi

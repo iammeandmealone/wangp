@@ -60,6 +60,6 @@ ANTWAN_PRESETS: list[dict] = [
 
 
 def list_presets(mode: str | None = None) -> list[dict]:
-    if not mode:
-        return list(ANTWAN_PRESETS)
-    return [p for p in ANTWAN_PRESETS if p["mode"] == mode]
+    """Preset dicts (copies — callers must never mutate ANTWAN_PRESETS)."""
+    want = str(mode) if mode else None
+    return [dict(p) for p in ANTWAN_PRESETS if want is None or p["mode"] == want]

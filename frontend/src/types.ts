@@ -49,6 +49,17 @@ export interface OrisSession {
   [key: string]: unknown;
 }
 
+/** One studio-wide Oris memory (cross-chat fact/preference). */
+export interface OrisMemory {
+  id: string;
+  text: string;
+  kind: "preference" | "fact" | "note" | string;
+  session_id?: string;
+  created_at?: string;
+  updated_at?: string;
+  [key: string]: unknown;
+}
+
 export interface NodeBlock {
   id: string;
   kind: string;
@@ -92,6 +103,9 @@ export interface NodeGraph {
   id: string;
   name: string;
   blocks: NodeBlock[];
+  schedule_cron?: string;
+  schedule_enabled?: boolean;
+  next_run_at?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -123,13 +137,22 @@ export interface Credentials {
   colab_url?: string;
   colab_url_set?: boolean;
   colab_token_set?: boolean;
+  llm_key_set?: boolean;
   llm_base_url?: string;
   llm_model?: string;
+  llm_fallback_model?: string;
+  tela_vram_budget?: string;
   [key: string]: unknown;
 }
 
 export interface Health {
   ok?: boolean;
+  queue?: {
+    worker_alive?: boolean;
+    workers?: number;
+    workers_alive?: number;
+    counts?: Record<string, number>;
+  };
   [key: string]: unknown;
 }
 
@@ -154,3 +177,22 @@ export interface ModelInfo {
 }
 
 export type OrisTemplate = Preset;
+
+export interface PipelineBundleResult {
+  bundle_dir: string;
+  wangp_root: string | null;
+  files: number;
+  external_fetched: string[];
+  version: string | null;
+  install_command: string;
+  [key: string]: unknown;
+}
+
+export interface PipelineBundleStatus {
+  state: "idle" | "running" | "succeeded" | "failed";
+  message: string;
+  result: PipelineBundleResult | null;
+  started_at: string | null;
+  finished_at: string | null;
+  [key: string]: unknown;
+}

@@ -4,9 +4,13 @@ Context: a viral post showed AI video generation in at
 https://x.com/crazyMLguy/status/2137368492521480321 (8 s, 736×1312,
 192 frames, 2.82 GiB peak VRAM at a 3 GB budget vs 75.9 s at full
 24 GB on an RTX 4090). This document records what tela actually is,
-whether Antwan/WanGP can use it, and what a real integration would
-take. **Nothing here is integrated yet** — this is a spike plan, not
-a shipped mode.
+whether Antwan/WanGP can use it, and what a real integration takes.
+**Status: the adapter (step 3 below), its stub tests (step 4), and the
+opt-in install steps (1-2: notebook cell 7, runner `--tela`/`--tela-pull`)
+are implemented.** The adapter accepts any `model_type` (MiniMax-H3 families first-class; others use generic mode-based dispatch and need an explicit `tela_checkpoint`, since upstream tela only ships H3 weights). Steps 1-2 have not been executed in this environment
+(no GPU here), and step 5 (end-to-end proof on a supported GPU) is still
+open — until step 5 is done, treat tela mode as implemented but
+not GPU-proven.
 
 ## What tela is
 
@@ -39,8 +43,10 @@ a shipped mode.
 ## Compatibility with Antwan / WanGP
 
 - tela is a **separate engine**, not a WanGP plugin: WanGP models
-  (LTX, Wan, Bernini, VACE, Kandinsky…) cannot run on it. Only
-  MiniMax-H3 jobs could ever route there.
+  (LTX, Wan, Bernini, VACE, Kandinsky…) cannot run on it. The adapter
+  accepts any `model_type` (generic dispatch), but upstream tela ships
+  only MiniMax-H3 weights, so non-H3 jobs still cannot actually render
+  on it without a user-supplied checkpoint for the binary to load.
 - Antwan's catalog already includes WanGP's MiniMax-H3 builds
   (`minimax_h3_fl2va_pruned`, `minimax_h3_control_pruned`), so the
   user-visible gain of tela would be **VRAM footprint and speed on
@@ -62,25 +68,38 @@ a shipped mode.
 
 ## Proposed integration (spike, in order)
 
-1. **Binary check**: in the Colab notebook, install tela via
-   `install.sh`, run `tela doctor`, and confirm the runtime GPU is
-   supported; bail out with a clear message on T4/A100.
-2. **Weights**: `tela pull fl2va --yes` (or the INT4 recipe) in the
-   notebook/runner, resumable/atomic per upstream.
-3. **Adapter**: a `TelaPipeline` next to `CliPipeline` mapping
+1. **Binary check** ✅ implemented (opt-in): notebook cell 7 / runner
+   `--tela` checks the GPU capability against sm_86/sm_89/sm_120 first
+   (clear bail message on T4/A100), installs via upstream `install.sh`
+   (`curl -fsSL https://raw.githubusercontent.com/sfumato-ai/tela/main/install.sh | sh`),
+   and runs `tela doctor`.
+2. **Weights** ✅ implemented (opt-in, off by default): `PULL_WEIGHTS = True`
+   in notebook cell 7 / `--tela-pull` in the runner downloads the recipe
+   (`tela pull fl2va --yes`, or the INT4 recipe), resumable/atomic per upstream.
+   Tens of GB — never pulled implicitly.
+3. **Adapter** ✅ done: `TelaPipeline` next to `CliPipeline` mapping
    Antwan modes → tela flags (FL2VA: `--first-frame`/`--last-frame`;
    Ref2VA: `--ref guide.mp4` + `--ref` images; `--size`, `--frames`,
    `--seed`, `--vram-budget` from a new credential), restricted to
-   the two MiniMax-H3 model ids, failing fast on anything else.
-4. **Tests first**: stub `tela` executable (like the CLI tests'
+   the MiniMax-H3 model ids (`fl2va_pruned` → FL2VA; `ref2va_pruned` and
+   `control_pruned` → Ref2VA guide refs), failing fast on anything else.
+4. **Tests** ✅ done: stub `tela` executable (like the CLI tests'
    stub `wgp.py`) covering argv mapping, cancel, and timeout —
    no fake generation claims.
-5. **Real GPU proof**: one tiny job on a supported Colab GPU
-   (L4+) through the Antwan UI before calling it done.
+5. **Real GPU proof**: automated in `tools/verify_tela_gpu.sh` —
+   capability gate (sm_86/sm_89/sm_120) → install tela if missing →
+   `tela doctor` → optional `--pull` → one tiny render built with the
+   adapter's own `build_tela_command` → output check. Run it locally on
+   a supported GPU, or via the manual **Tela GPU verification** workflow
+   (`.github/workflows/tela-gpu.yml`, self-hosted `gpu` runner). Still
+   open until it passes once on a real L4+ (the script existing is not
+   proof); the final human confirmation is one tiny job through the
+   Antwan UI on a supported Colab GPU.
 
 ## Verdict
 
 Promising for low-VRAM MiniMax-H3, but niche (one model family),
 GPU-architecture-restricted, and heavy (weights). Revisit when a
 supported GPU + weights are available for a real spike; until then
-WanGP via cli/api/colab remains the only generation path.
+the tela adapter (implemented, stub-tested) remains unproven on real
+hardware, and WanGP via cli/api/colab is the proven generation path.
