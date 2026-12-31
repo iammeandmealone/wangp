@@ -286,7 +286,7 @@ image inspection/vision, audio/3D/world tools, external MCP agents.
 
 ## Run it
 
-**Quick start (any Mac or Linux machine with Python 3, Node.js, and npm):**
+**Quick start (any Mac or Linux machine with Python 3.10+, Node.js, and npm):**
 
 ```bash
 ./run.sh          # sets everything up on first run, then starts http://localhost:8000
@@ -347,7 +347,7 @@ mode in the product.
 Tests:
 
 ```bash
-pip install pytest httpx
+pip install -r backend/requirements-dev.txt
 python -m pytest tests/ -q
 ```
 

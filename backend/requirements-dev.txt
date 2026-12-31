@@ -1,0 +1,7 @@
+# Test/development dependencies — not needed to run the app.
+# Install with:  pip install -r backend/requirements-dev.txt
+-r requirements.txt
+pytest
+# starlette's TestClient (used by tests/ via fastapi.testclient) imports
+# httpx2; plain httpx is only a deprecated fallback there.
+httpx2>=2.0
