@@ -525,6 +525,15 @@ html, body { overflow-x: clip; }
   font-size: 13.5px;
 }
 .wv-session-item.active { background: #171717; border-color: #171717; color: #ffffff; }
+.wv-memory-panel { margin-top: 18px; }
+.wv-memory-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; }
+.wv-memory-item {
+  background: #ffffff;
+  border: 1px solid #e5e5e0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: #262626;
+}
 .wv-chat-box {
   background: #ffffff;
   border: 1px solid #e5e5e0;
@@ -952,7 +961,7 @@ html, body { overflow-x: clip; }
 .nodes-block-head { align-items: center; gap: 6px; }
 .nodes-block-head .nodes-block-title { flex: 1; min-width: 0; }
 .nodes-open-jobs { align-self: flex-start; margin-top: 4px; }
-.nodes-dock-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.nodes-dock-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .nodes-picker-small { min-width: 0; flex: 1; max-width: 220px; }
 @media (prefers-reduced-motion: reduce) {
   .nodes-item, .nodes-run { transition: none !important; }

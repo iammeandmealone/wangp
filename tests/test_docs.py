@@ -8,6 +8,7 @@ def test_tela_research_doc_present():
     doc = (ROOT / "docs" / "TELA.md").read_text(encoding="utf-8")
     assert "sfumato-ai/tela" in doc
     assert "sm_75" in doc and "T4" in doc          # Colab-arch caveat
-    assert "malformed" not in doc.lower() or "not integrated" in doc.lower()
-    assert "Nothing here is integrated yet" in doc  # no fake-mode claims
+    # adapter + stub tests are implemented, but the doc must not claim more
+    # than that: no GPU proof yet (steps 1-2 install, step 5 real-GPU run open)
+    assert "TelaPipeline" in doc and "not GPU-proven" in doc
     assert "tela pull" in doc and "--vram-budget" in doc

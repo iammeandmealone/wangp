@@ -20,12 +20,12 @@ This prints every episode and shot and queues nothing. Exit code 2 means the spe
 
 ## 3. Queue it
 
-Set `WANGP_API_KEY` if the server has one (the Colab site does, see cell 8).
+Set `WANGP_API_KEY` if the server has one (the Colab site does, see cell 9).
 
     # on your computer, with ./run.sh running
     python tools/series_build.py my_series.json --api http://127.0.0.1:8000
 
-    # on Colab, paste the Antwan site link from cell 8 as --api
+    # on Colab, paste the Antwan site link from cell 9 as --api
     python tools/series_build.py my_series.json --api https://YOUR-SITE-LINK
 
 Each episode is sent to the series endpoint, so its shots run in order on the normal queue.

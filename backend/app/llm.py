@@ -15,6 +15,7 @@ empty and no network call is made at all.
 This module knows nothing about Oris tools — oris.py owns prompting and the
 tool whitelist; llm.py owns transport, chain, retries and JSON extraction.
 """
+
 from __future__ import annotations
 
 import json
@@ -26,11 +27,16 @@ import urllib.request
 from . import config
 
 _TRANSIENT_HTTP = {429, 500, 502, 503, 504}
+# A misbehaving endpoint must not be able to stream an unbounded body into
+# memory; anything past this is truncated and fails JSON parsing (retryable).
+_MAX_RESPONSE_BYTES = 2_000_000
 OPENAI_HOST = "api.openai.com"
 # Self-hosted endpoints (Ollama, LM Studio) are slower on the first call (model load),
 # so they get a longer default timeout unless ORIS_LLM_TIMEOUT_SECONDS is set.
 SELF_HOSTED_TIMEOUT_SECONDS = 120
-_last_error = ""  # detail of the most recent failed chat() (no secrets; for Setup/diagnosis)
+_last_error = (
+    ""  # detail of the most recent failed chat() (no secrets; for Setup/diagnosis)
+)
 
 
 def _is_openai() -> bool:
@@ -46,8 +52,22 @@ def _fallback_model() -> str:
     return fallback
 
 
+def _config_int(name: str, default: int) -> int:
+    try:
+        return int(getattr(config, name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _config_float(name: str, default: float) -> float:
+    try:
+        return float(getattr(config, name, default))
+    except (TypeError, ValueError):
+        return default
+
+
 def _timeout() -> float:
-    explicit = int(getattr(config, "ORIS_LLM_TIMEOUT_SECONDS", 0) or 0)
+    explicit = _config_int("ORIS_LLM_TIMEOUT_SECONDS", 0)
     if explicit > 0:
         return explicit
     return 20 if _is_openai() else SELF_HOSTED_TIMEOUT_SECONDS
@@ -91,16 +111,25 @@ def _attempt(model: str, messages: list, temperature: float, timeout: float):
         headers["Authorization"] = f"Bearer {config.ORIS_LLM_API_KEY}"
     req = urllib.request.Request(
         config.ORIS_LLM_BASE_URL.rstrip("/") + "/chat/completions",
-        data=json.dumps(payload).encode(), headers=headers, method="POST")
+        data=json.dumps(payload).encode(),
+        headers=headers,
+        method="POST",
+    )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8", "replace")), False, ""
+            return (
+                json.loads(resp.read(_MAX_RESPONSE_BYTES).decode("utf-8", "replace")),
+                False,
+                "",
+            )
     except urllib.error.HTTPError as e:
         try:
-            snippet = e.read()[:300].decode("utf-8", "replace").strip()
+            snippet = e.read(300).decode("utf-8", "replace").strip()
         except Exception:
             snippet = ""
-        detail = f"HTTP {e.code} from LLM endpoint" + (f": {snippet}" if snippet else "")
+        detail = f"HTTP {e.code} from LLM endpoint" + (
+            f": {snippet}" if snippet else ""
+        )
         return None, e.code in _TRANSIENT_HTTP, detail
     except Exception as e:  # network error, timeout, malformed body: worth a retry
         return None, True, f"{type(e).__name__}: {e}"
@@ -115,48 +144,90 @@ def chat(messages: list, *, temperature: float = 0.3) -> tuple[dict | None, str 
     """
     global _last_error
     timeout = _timeout()
-    retries = max(0, int(getattr(config, "ORIS_LLM_MAX_RETRIES", 2) or 0))
-    backoff = float(getattr(config, "ORIS_LLM_RETRY_BACKOFF_SECONDS", 0.5) or 0)
+    retries = max(0, _config_int("ORIS_LLM_MAX_RETRIES", 2))
+    backoff = _config_float("ORIS_LLM_RETRY_BACKOFF_SECONDS", 0.5)
     chain = model_chain()
     if not chain:
         _last_error = ""
         return None, None
+    # Overall budget for STARTING new attempts, so a slow self-hosted
+    # endpoint (120s timeout x 3 attempts x 2 models) can't keep a chat
+    # request waiting ~12 minutes; the first attempt always runs.
+    deadline = time.monotonic() + max(90.0, timeout * 2)
     detail = ""
+    detail_model = ""
+    stop = False
     for model in chain:
         for attempt in range(retries + 1):
+            if (attempt or model != chain[0]) and time.monotonic() > deadline:
+                stop = True
+                break
             data, retryable, detail = _attempt(model, messages, temperature, timeout)
+            detail_model = model
             if data is not None:
                 _last_error = ""
                 return data, model
             if not retryable or attempt >= retries:
                 break
             if backoff > 0:
-                time.sleep(min(backoff * (2 ** attempt), 5.0))
-    _last_error = f"{model}: {detail}" if detail else "no response"
+                time.sleep(min(backoff * (2**attempt), 5.0))
+        if stop:
+            break
+    _last_error = f"{detail_model}: {detail}" if detail_model else "no response"
     return None, None
 
 
 def ping() -> dict:
-    """One short, no-retry request that proves the endpoint and model answer.
+    """Short, bounded probe that proves the endpoint and a model answer.
 
-    Used by the Setup 'Test LLM' check. Never returns the API key.
+    Tries the primary model first, then the fallback (the same chain chat()
+    would use — a working fallback shouldn't read as a broken Setup), under
+    one overall budget so a dead endpoint can't hang the check for minutes.
+    Used by Setup's 'Test LLM'. Never returns the API key.
     """
     global _last_error
     chain = model_chain()
     base = config.ORIS_LLM_BASE_URL
     if not chain:
-        return {"ok": False, "model": None, "base_url": base,
-                "error": "No model set. Enter a model (for example llama3.1 for Ollama) in Setup."}
-    started = time.monotonic()
-    model = chain[0]
-    messages = [{"role": "user", "content": "Reply with the single word OK."}]
-    data, _retryable, detail = _attempt(model, messages, 0.0, min(_timeout(), 60))
-    elapsed_ms = int((time.monotonic() - started) * 1000)
-    if data is not None:
         _last_error = ""
-        return {"ok": True, "model": model, "base_url": base, "latency_ms": elapsed_ms, "error": ""}
-    _last_error = f"{model}: {detail}" if detail else "no response"
-    return {"ok": False, "model": model, "base_url": base, "latency_ms": elapsed_ms, "error": detail or "no response"}
+        return {
+            "ok": False,
+            "model": None,
+            "base_url": base,
+            "error": "No model set. Enter a model (for example llama3.1 for Ollama) in Setup.",
+        }
+    started = time.monotonic()
+    deadline = started + 75.0
+    messages = [{"role": "user", "content": "Reply with the single word OK."}]
+    detail = ""
+    last_model = chain[0]
+    for model in chain:
+        last_model = model
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        timeout = min(float(_timeout()), 60.0, remaining)
+        if timeout <= 0:
+            break
+        data, _retryable, detail = _attempt(model, messages, 0.0, timeout)
+        if data is not None:
+            _last_error = ""
+            return {
+                "ok": True,
+                "model": model,
+                "base_url": base,
+                "latency_ms": int((time.monotonic() - started) * 1000),
+                "error": "",
+            }
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    _last_error = f"{last_model}: {detail}" if detail else "no response"
+    return {
+        "ok": False,
+        "model": last_model,
+        "base_url": base,
+        "latency_ms": elapsed_ms,
+        "error": detail or "no response",
+    }
 
 
 def extract_json_object(content) -> dict | None:
@@ -174,7 +245,7 @@ def extract_json_object(content) -> dict | None:
     if start < 0 or end <= start:
         return None
     try:
-        value = json.loads(text[start:end + 1])
+        value = json.loads(text[start : end + 1])
         return value if isinstance(value, dict) else None
     except Exception:
         return None

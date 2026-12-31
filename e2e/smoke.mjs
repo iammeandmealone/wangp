@@ -134,6 +134,68 @@ try {
       console.log("SKIP  recreate: set VIDEO_FIXTURE to an mp4 to run it");
     }
   }
+
+  // 5) view state survives navigation: Oris draft + Jobs search filter
+  const clickNav = async (label) => {
+    await page.evaluate((label) => {
+      const btn = [...document.querySelectorAll(".studio-nav-item, .mobile-tabbar button")]
+        .find((b) => (b.textContent || "").trim().startsWith(label));
+      btn?.click();
+    }, label);
+    await wait(700);
+  };
+  const draftMarker = "draft " + Date.now();
+  await page.goto(BASE + "/oris", { waitUntil: "domcontentloaded" });
+  await page.waitForSelector('input[placeholder*="Ask Oris"]', { timeout: 30000 });
+  await page.type('input[placeholder*="Ask Oris"]', draftMarker);
+  await clickNav("Jobs");
+  await clickNav("Oris");
+  const draftBack = await page.evaluate(() => document.querySelector('input[placeholder*="Ask Oris"]')?.value || "");
+  check("state: Oris draft survives navigation", draftBack.includes(draftMarker), draftBack);
+
+  const filterMarker = "filter" + Date.now();
+  await page.goto(BASE + "/jobs", { waitUntil: "domcontentloaded" });
+  await page.waitForSelector('input[aria-label="Search prompts"]', { timeout: 30000 });
+  await page.type('input[aria-label="Search prompts"]', filterMarker);
+  await clickNav("Gallery");
+  await clickNav("Jobs");
+  const filterBack = await page.evaluate(() => document.querySelector('input[aria-label="Search prompts"]')?.value || "");
+  check("state: Jobs search survives navigation", filterBack === filterMarker, filterBack);
+
+  // 6) invalid custom settings JSON is caught in the browser: inline error on
+  // the field, and Create submits nothing (no 422 round-trip, no queued job).
+  // The custom settings field lives in the Advanced collapse panel, which
+  // mounts its content only once expanded — open the panel first, then fill
+  // by the field's unique placeholder.
+  await page.goto(BASE + "/create", { waitUntil: "domcontentloaded" });
+  await page.waitForSelector("textarea", { timeout: 30000 });
+  const badMarker = "smoke badjson " + Date.now();
+  const badBefore = new Set((await getJobs()).map((j) => j.id));
+  await page.type("textarea", badMarker);
+  await page.evaluate(() => {
+    const header = [...document.querySelectorAll(".ant-collapse-header")]
+      .find((h) => /advanced/i.test(h.textContent || ""));
+    header?.click();
+  });
+  await page.waitForSelector('textarea[placeholder*="denoising"]', { timeout: 10000 }).catch(() => {});
+  await wait(400);
+  const filled = await page.evaluate(() => {
+    const ta = document.querySelector('textarea[placeholder*="denoising"]');
+    if (!ta) return false;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
+    setter.call(ta, "{not json");
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  });
+  await wait(600);
+  const inlineError = await page.evaluate(() =>
+    [...document.querySelectorAll(".ant-form-item")].some((i) =>
+      i.classList.contains("ant-form-item-has-error") && /not valid JSON/i.test(i.textContent || "")));
+  await page.evaluate(() => [...document.querySelectorAll("button.ant-btn-primary")].find((b) => !b.disabled && !/validate/i.test(b.textContent))?.click());
+  await wait(2500);
+  const created = (await getJobs()).some((j) => !badBefore.has(j.id) && (j.prompt || "").includes(badMarker));
+  check("create: invalid settings JSON blocks submit with inline error", filled && inlineError && !created,
+    `filled=${filled} inlineError=${inlineError} created=${created}`);
 } finally {
   await browser.close();
 }

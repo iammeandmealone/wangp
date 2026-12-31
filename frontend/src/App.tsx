@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { App as AntApp, Badge, Modal, Typography } from "antd";
 import { AnimatePresence, motion } from "framer-motion";
 import { Bot, CircleHelp, LayoutGrid, ListVideo, Plus, Settings, Workflow } from "lucide-react";
@@ -68,13 +68,25 @@ export default function App() {
       window.removeEventListener(AUTH_REQUIRED_EVENT, onAuth);
       window.removeEventListener(API_ERROR_EVENT, onError);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [message, navigate]);
+  }, [message, navigate, pathname]);
   const page = activeNav.key;
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [reuseJob, setReuseJob] = useState<ReuseJob | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const core = useAntwanCore(message);
+
+  // Reuse-a-job prefill is one-shot: a monotonic nonce (not the clock, which
+  // can repeat within a millisecond) re-fires it, Create clears it once
+  // consumed so a later visit to Create does not resurrect an old prompt,
+  // and landing in Create closes the copilot overlay that would cover it.
+  const reuseSeqRef = useRef(0);
+  const clearReuseJob = useCallback(() => setReuseJob(null), []);
+  const queueReuse = (patch: Partial<Job>) => {
+    reuseSeqRef.current += 1;
+    setReuseJob({ ...patch, _nonce: reuseSeqRef.current });
+    setCopilotOpen(false);
+    navigate("/create");
+  };
 
   useEffect(() => {
     const map = SHORTCUT_PATHS;
@@ -88,6 +100,7 @@ export default function App() {
         setShortcutsOpen((v) => !v);
         return;
       }
+      if (shortcutsOpen) return;  // sheet is open: digits belong to it ("?" closes)
       if (map[e.key]) {
         e.preventDefault();
         navigate(map[e.key]);
@@ -95,7 +108,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate]);
+  }, [navigate, shortcutsOpen]);
 
   const handleCreateSubmit = async (formData: FormData) => {
     const ok = await core.submitJob(formData);
@@ -119,6 +132,7 @@ export default function App() {
               key={item.key}
               type="button"
               className={`studio-nav-item ${page === item.key ? "active" : ""}`}
+              aria-current={page === item.key ? "page" : undefined}
               onClick={() => navigate(item.path)}
             >
               {page === item.key && (
@@ -168,6 +182,9 @@ export default function App() {
           </button>
           <div className="studio-console-line">
             ~/antwan@{core.instanceId}$ {core.runningCount}r · {core.queuedCount}q
+            {((core.health?.queue?.workers_alive ?? 0) > 1)
+              ? ` · ${core.health?.queue?.workers_alive}w`
+              : ""}
             {core.liveJobs ? " · live" : ""}
           </div>
         </div>
@@ -204,6 +221,7 @@ export default function App() {
                 type="button"
                 className={`studio-copilot-toggle ${copilotOpen ? "active" : ""}`}
                 aria-expanded={copilotOpen}
+                aria-controls="oris-copilot-panel"
                 onClick={() => setCopilotOpen((v) => !v)}
               >
                 <Bot size={14} />
@@ -227,6 +245,7 @@ export default function App() {
               element={
                 <OrisView
                   sessions={core.sessions}
+                  sessionsLoading={core.sessionsLoading}
                   sessionId={core.sessionId}
                   onSelectSession={core.setSessionId}
                   onNewSession={core.newSession}
@@ -236,8 +255,16 @@ export default function App() {
                   error={core.agentError}
                   onSend={core.sendToOris}
                   onStop={core.stopOris}
-                  onUsePrompt={(text) => { setReuseJob({ prompt: text, _nonce: Date.now() }); navigate("/create"); }}
+                  onUsePrompt={(text) => queueReuse({ prompt: text })}
                   jobs={core.jobs}
+                  input={core.draftInput}
+                  onInputChange={core.setDraftInput}
+                  profile={core.draftProfile}
+                  onProfileChange={core.setDraftProfile}
+                  files={core.draftFiles}
+                  onAddFiles={core.addDraftFiles}
+                  onRemoveFile={core.removeDraftFile}
+                  onClearDraft={core.clearDraft}
                 />
               }
             />
@@ -258,6 +285,7 @@ export default function App() {
                   formError={core.formError}
                   wangpResult={core.wangpResult}
                   reuseJob={reuseJob}
+                  onReuseConsumed={clearReuseJob}
                   onAskOris={(text) => { setCopilotOpen(true); core.sendToOris(text, "general", []); }}
                 />
               }
@@ -271,7 +299,7 @@ export default function App() {
                   onCancel={core.cancelJob}
                   onRetry={core.retryJob}
                   onDelete={core.deleteJob}
-                  onReuse={(job) => { setReuseJob({ ...job, _nonce: Date.now() }); navigate("/create"); }}
+                  onReuse={(job) => queueReuse(job)}
                   onGoCreate={() => navigate("/create")}
                 />
               }
@@ -327,6 +355,7 @@ export default function App() {
           exit={{ opacity: 0, x: 24 }}
           transition={{ duration: 0.16, ease: "easeOut" }}
           className="studio-copilot"
+          id="oris-copilot-panel"
           aria-label="Oris copilot"
         >
           <div className="studio-copilot-head">
@@ -336,6 +365,7 @@ export default function App() {
           <div className="studio-copilot-body">
             <OrisView
               sessions={core.sessions}
+              sessionsLoading={core.sessionsLoading}
               sessionId={core.sessionId}
               onSelectSession={core.setSessionId}
               onNewSession={core.newSession}
@@ -345,8 +375,16 @@ export default function App() {
               error={core.agentError}
               onSend={core.sendToOris}
               onStop={core.stopOris}
-              onUsePrompt={(text) => { setReuseJob({ prompt: text, _nonce: Date.now() }); navigate("/create"); }}
+              onUsePrompt={(text) => queueReuse({ prompt: text })}
               jobs={core.jobs}
+              input={core.draftInput}
+              onInputChange={core.setDraftInput}
+              profile={core.draftProfile}
+              onProfileChange={core.setDraftProfile}
+              files={core.draftFiles}
+              onAddFiles={core.addDraftFiles}
+              onRemoveFile={core.removeDraftFile}
+              onClearDraft={core.clearDraft}
               compact
             />
           </div>

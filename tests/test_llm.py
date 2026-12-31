@@ -7,6 +7,7 @@ No real API is contacted (the stub is a throwaway localhost HTTP server).
 
 Run: python -m pytest tests/test_llm.py -q
 """
+
 import json
 import os
 import sys
@@ -18,17 +19,24 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 os.environ.setdefault("WANGP_MODE", "live")
-os.environ.setdefault("DATA_DIR", str(Path(__file__).resolve().parents[1] / "data" / "test"))
+os.environ.setdefault(
+    "DATA_DIR", str(Path(__file__).resolve().parents[1] / "data" / "test")
+)
 
 from app import config, llm, oris  # noqa: E402
 
-PLAN_JSON = json.dumps({
-    "reply": "Making it.",
-    "steps": [
-        {"tool": "generate_video", "params": {"prompt": "a cat on the moon"}},
-        {"tool": "shell", "params": {"command": "rm -rf /"}},  # must be filtered out
-    ],
-})
+PLAN_JSON = json.dumps(
+    {
+        "reply": "Making it.",
+        "steps": [
+            {"tool": "generate_video", "params": {"prompt": "a cat on the moon"}},
+            {
+                "tool": "shell",
+                "params": {"command": "rm -rf /"},
+            },  # must be filtered out
+        ],
+    }
+)
 
 
 class _Stub:
@@ -75,9 +83,19 @@ def stub_base_url():
     server.shutdown()
 
 
-_KEYS = ["ORIS_LLM_MODEL", "ANTWAN_LLM_MODEL", "ORIS_LLM_FALLBACK_MODEL", "ANTWAN_LLM_FALLBACK_MODEL",
-         "ORIS_LLM_API_KEY", "ANTWAN_LLM_API_KEY", "ORIS_LLM_BASE_URL", "ANTWAN_LLM_BASE_URL",
-         "ORIS_LLM_TIMEOUT_SECONDS", "ORIS_LLM_MAX_RETRIES", "ORIS_LLM_RETRY_BACKOFF_SECONDS"]
+_KEYS = [
+    "ORIS_LLM_MODEL",
+    "ANTWAN_LLM_MODEL",
+    "ORIS_LLM_FALLBACK_MODEL",
+    "ANTWAN_LLM_FALLBACK_MODEL",
+    "ORIS_LLM_API_KEY",
+    "ANTWAN_LLM_API_KEY",
+    "ORIS_LLM_BASE_URL",
+    "ANTWAN_LLM_BASE_URL",
+    "ORIS_LLM_TIMEOUT_SECONDS",
+    "ORIS_LLM_MAX_RETRIES",
+    "ORIS_LLM_RETRY_BACKOFF_SECONDS",
+]
 
 
 @pytest.fixture(autouse=True)
@@ -120,7 +138,10 @@ def test_chain_falls_back_on_hard_failure_and_parses_fenced_plan():
 def test_transient_failure_is_retried_on_same_model():
     _set_chain("flaky-model", "")
     _Stub.behaviors = {
-        "flaky-model": [(503, '{"error":"busy"}'), _ok("Here you go: " + PLAN_JSON + " — enjoy!")],
+        "flaky-model": [
+            (503, '{"error":"busy"}'),
+            _ok("Here you go: " + PLAN_JSON + " — enjoy!"),
+        ],
     }
     plan, planner = oris.make_plan("make a video of a cat on the moon", [])
     assert planner == "llm:flaky-model"
@@ -154,7 +175,11 @@ def test_model_chain_dedupes_and_orders():
     _set_chain("gpt-4o", "gpt-4o")
     assert llm.model_chain() == ["gpt-4o"]
     conf = llm.configured()
-    assert conf["configured"] is True and conf["model"] == "gpt-4o" and conf["fallback_model"] is None
+    assert (
+        conf["configured"] is True
+        and conf["model"] == "gpt-4o"
+        and conf["fallback_model"] is None
+    )
 
 
 def test_extract_json_object_variants():
@@ -183,9 +208,12 @@ def test_ollama_style_no_key_local_model_chain():
 
 # --- Ollama / self-hosted endpoint behaviour -------------------------------- #
 
+
 def test_failure_detail_is_kept_for_setup_and_has_no_secret():
     _set_chain("missing-model", "")
-    _Stub.behaviors = {"missing-model": [(404, '{"error":"model \\"missing-model\\" not found"}')]}
+    _Stub.behaviors = {
+        "missing-model": [(404, '{"error":"model \\"missing-model\\" not found"}')]
+    }
     _plan, planner = oris.make_plan("make a video of a cat", [])
     assert planner == "local"
     err = llm.last_error()
@@ -195,7 +223,9 @@ def test_failure_detail_is_kept_for_setup_and_has_no_secret():
 
 
 def test_self_hosted_endpoint_skips_the_openai_default_fallback():
-    config.ORIS_LLM_FALLBACK_MODEL = config.ORIS_LLM_FALLBACK_MODEL_DEFAULT  # gpt-4o-mini
+    config.ORIS_LLM_FALLBACK_MODEL = (
+        config.ORIS_LLM_FALLBACK_MODEL_DEFAULT
+    )  # gpt-4o-mini
     config.ORIS_LLM_MODEL = "llama3.1"
     assert llm.model_chain() == ["llama3.1"]  # stub base URL is not OpenAI
 
@@ -222,7 +252,9 @@ def test_ping_reports_a_working_ollama_style_model():
     _set_chain("llama3.1", "")
     _Stub.behaviors = {"llama3.1": [_ok("OK")]}
     result = llm.ping()
-    assert result["ok"] is True and result["model"] == "llama3.1" and result["error"] == ""
+    assert (
+        result["ok"] is True and result["model"] == "llama3.1" and result["error"] == ""
+    )
     assert _Stub.counts == {"llama3.1": 1}  # one request, no retries
 
 
@@ -230,7 +262,11 @@ def test_ping_reports_the_error_without_the_key():
     _set_chain("missing-model", "")
     _Stub.behaviors = {"missing-model": [(404, '{"error":"model not found"}')]}
     result = llm.ping()
-    assert result["ok"] is False and "404" in result["error"] and "not found" in result["error"]
+    assert (
+        result["ok"] is False
+        and "404" in result["error"]
+        and "not found" in result["error"]
+    )
     assert "sk-test" not in json.dumps(result)
     assert _Stub.counts == {"missing-model": 1}
 
@@ -245,9 +281,77 @@ def test_ping_without_a_model_explains_what_to_enter():
 def test_test_llm_endpoint_needs_no_key_and_answers():
     from fastapi.testclient import TestClient
     from app.main import app as api
+
     _set_chain("llama3.1", "")
     _Stub.behaviors = {"llama3.1": [_ok("OK")]}
     with TestClient(api) as client:
         r = client.post("/api/credentials/test-llm")
     assert r.status_code == 200
     assert r.json()["ok"] is True and r.json()["model"] == "llama3.1"
+
+
+def test_chat_overall_deadline_bounds_total_attempts(monkeypatch):
+    """A slow endpoint can't keep one chat request retrying through the
+    whole chain forever: new attempts stop starting after the budget
+    (the first attempt always runs)."""
+    import types
+
+    _set_chain("m1", "m2")
+    clock = {"t": 0.0}
+    calls = []
+
+    def fake_attempt(model, messages, temperature, timeout):
+        calls.append(model)
+        clock["t"] += 50.0  # each attempt "takes" 50s (slow self-hosted box)
+        return None, True, "boom"
+
+    fake_time = types.SimpleNamespace(
+        monotonic=lambda: clock["t"], sleep=lambda s: None
+    )
+    monkeypatch.setattr(llm, "_attempt", fake_attempt)
+    monkeypatch.setattr(llm, "time", fake_time)
+    data, used = llm.chat([{"role": "user", "content": "hi"}])
+    assert data is None and used is None
+    # budget = max(90, 2*timeout=20) = 90s: attempt1 starts at 0, attempt2
+    # at 50 (ok), attempt3 would start at 100 (>90) -> chain stops. 2, not 6.
+    assert calls == ["m1", "m1"]
+    assert llm.last_error()
+
+
+def test_oversized_response_body_is_rejected_not_parsed():
+    _set_chain("big", "")
+    _Stub.behaviors["big"] = [(200, "x" * (llm._MAX_RESPONSE_BYTES + 100))]
+    data, used = llm.chat([{"role": "user", "content": "hi"}])
+    assert data is None and used is None
+
+
+def test_ping_falls_back_to_secondary_model():
+    _set_chain("bad-primary", "good-fallback")
+    _Stub.behaviors = {
+        "bad-primary": [(404, '{"error":"model not found"}')],
+        "good-fallback": [_ok("OK")],
+    }
+    result = llm.ping()
+    # the fallback answers, so the check passes and names the model that did
+    assert result["ok"] is True and result["model"] == "good-fallback"
+    assert _Stub.counts == {"bad-primary": 1, "good-fallback": 1}
+
+
+def test_error_body_snippet_is_bounded():
+    _set_chain("big-err", "")
+    config.ORIS_LLM_MAX_RETRIES = 0
+    _Stub.behaviors = {"big-err": [(500, "x" * 100_000)]}
+    data, used = llm.chat([{"role": "user", "content": "hi"}])
+    assert data is None and used is None
+    # only a short snippet of the huge error body is kept for diagnosis
+    assert 0 < len(llm.last_error()) <= 400
+    assert _Stub.counts == {"big-err": 1}
+
+
+def test_bogus_numeric_config_falls_back_to_defaults():
+    config.ORIS_LLM_TIMEOUT_SECONDS = "not-a-number"
+    assert llm._timeout() == llm.SELF_HOSTED_TIMEOUT_SECONDS  # stub URL is self-hosted
+    config.ORIS_LLM_MAX_RETRIES = "bogus"
+    config.ORIS_LLM_RETRY_BACKOFF_SECONDS = "bogus"
+    assert llm._config_int("ORIS_LLM_MAX_RETRIES", 2) == 2
+    assert llm._config_float("ORIS_LLM_RETRY_BACKOFF_SECONDS", 0.5) == 0.5

@@ -6,6 +6,7 @@ HTTP layer is covered in test_llm.py. Everything downstream of the script
 is real: registry dispatch, tool execution, preflight, message storage.
 No WanGP generation is queued except where a tool errors/needs input first.
 """
+
 import copy
 import json
 import os
@@ -14,7 +15,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 os.environ.setdefault("WANGP_MODE", "live")
-os.environ.setdefault("DATA_DIR", str(Path(__file__).resolve().parents[1] / "data" / "test"))
+os.environ.setdefault(
+    "DATA_DIR", str(Path(__file__).resolve().parents[1] / "data" / "test")
+)
 
 import pytest  # noqa: E402
 
@@ -78,11 +81,14 @@ def test_loop_chains_tools_then_finishes(scripted):
     )
     sid = _session()
     reply, steps, planner = oris.run_agent_loop(
-        sid, "plan shots and show templates", [], [], {})
+        sid, "plan shots and show templates", [], [], {}
+    )
     assert planner == "llm-loop:scripted-model"
     assert [st["tool"] for st in steps] == ["plan_shots", "list_templates"]
     assert all(st["status"] == "done" for st in steps)
-    assert all(st["thought"] == "t" for st in steps)  # model's reasoning kept on the step
+    assert all(
+        st["thought"] == "t" for st in steps
+    )  # model's reasoning kept on the step
     assert reply == "Planned 2 shots; templates are attached above."
     # the second turn saw the first tool's real result (observation feedback)
     second = fake.calls[1]
@@ -100,16 +106,22 @@ def test_loop_recovers_from_unknown_tool(scripted):
 
 
 def test_loop_profile_blocks_mutating_tools(scripted):
-    fake = scripted(_tool("generate_video", prompt="x"), _final("Read-only mode: no generation."))
+    fake = scripted(
+        _tool("generate_video", prompt="x"), _final("Read-only mode: no generation.")
+    )
     sid = _session()
-    reply, steps, _ = oris.run_agent_loop(sid, "make a video", [], [], {}, profile="media")
+    reply, steps, _ = oris.run_agent_loop(
+        sid, "make a video", [], [], {}, profile="media"
+    )
     assert steps[0]["status"] == "error" and "not available" in steps[0]["summary"]
     assert "generate_video(" not in fake.calls[0][0]["content"]
     assert reply == "Read-only mode: no generation."
 
 
 def test_loop_needs_input_short_circuits_to_a_question(scripted):
-    fake = scripted(_tool("generate_video", mode="image_to_video", prompt="animate this"))
+    fake = scripted(
+        _tool("generate_video", mode="image_to_video", prompt="animate this")
+    )
     sid = _session()
     reply, steps, _ = oris.run_agent_loop(sid, "animate this image", [], [], {})
     assert steps[0]["status"] == "needs_input"
@@ -118,7 +130,9 @@ def test_loop_needs_input_short_circuits_to_a_question(scripted):
 
 
 def test_loop_max_steps_synthesizes_from_observations(scripted):
-    scripted(_tool("list_jobs"), _tool("list_jobs"), _tool("list_jobs"), _tool("list_jobs"))
+    scripted(
+        _tool("list_jobs"), _tool("list_jobs"), _tool("list_jobs"), _tool("list_jobs")
+    )
     sid = _session()
     reply, steps, _ = oris.run_agent_loop(sid, "jobs?", [], [], {}, max_steps=3)
     assert len(steps) == 3
@@ -159,8 +173,15 @@ def test_loop_emits_thought_and_tool_events_in_order(scripted):
     sid = _session()
     events = []
     reply, steps, _ = oris.run_agent_loop(
-        sid, "templates and jobs please", [], [], {}, on_event=events.append)
-    assert [e["type"] for e in events] == ["thought", "tool", "thought", "tool", "thought"]
+        sid, "templates and jobs please", [], [], {}, on_event=events.append
+    )
+    assert [e["type"] for e in events] == [
+        "thought",
+        "tool",
+        "thought",
+        "tool",
+        "thought",
+    ]
     assert events[1]["step"]["tool"] == "list_templates"
     assert events[3]["step"]["tool"] == "list_jobs"
     assert reply == "All done." and len(steps) == 2
@@ -168,19 +189,47 @@ def test_loop_emits_thought_and_tool_events_in_order(scripted):
 
 def test_loop_honours_cancel_event_between_turns(scripted):
     import threading
+
     cancel = threading.Event()
 
     def chat_that_cancels(messages, temperature=0.3):
         cancel.set()  # user hits Stop during the first model turn
-        return {"choices": [{"message": {"content": _tool("list_jobs")}}]}, "scripted-model"
+        return {
+            "choices": [{"message": {"content": _tool("list_jobs")}}]
+        }, "scripted-model"
 
     import app.oris as _o
+
     orig = _o.llm.chat
     _o.llm.chat = chat_that_cancels
     try:
         sid = _session()
-        reply, steps, _ = oris.run_agent_loop(sid, "jobs?", [], [], {}, cancel_event=cancel)
+        reply, steps, _ = oris.run_agent_loop(
+            sid, "jobs?", [], [], {}, cancel_event=cancel
+        )
     finally:
         _o.llm.chat = orig
     assert len(steps) == 1 and steps[0]["tool"] == "list_jobs"  # first call finished…
-    assert "Recent jobs" in reply  # …then the loop stopped and synthesized, no second turn
+    assert (
+        "Recent jobs" in reply
+    )  # …then the loop stopped and synthesized, no second turn
+
+
+def test_wait_for_job_tool_reports_deleted_job(monkeypatch):
+    # deleted mid-wait: an error result naming the deletion, not a spin to
+    # the deadline ending in a misleading "still running" summary
+    from app import db
+
+    calls = {"n": 0}
+
+    def fake_get(jid):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {"id": jid, "status": "running", "outputs": []}
+        return None
+
+    monkeypatch.setattr(db, "get_job", fake_get)
+    res = oris.call_tool(
+        _session(), "wait_for_job", {"job_id": "abc12345", "timeout_s": 30}, [], {}
+    )
+    assert res["status"] == "error" and "deleted" in res["summary"]

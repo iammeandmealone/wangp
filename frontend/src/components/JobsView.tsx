@@ -1,41 +1,30 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
-  Button, Card, Col, Empty, Input, Popconfirm, Progress, Row,
-  Select, Space, Tag, Typography, message,
+  Button, Card, Col, Popconfirm, Progress, Row,
+  Select, Space, Typography,
 } from "antd";
 import {
-  CopyOutlined, DeleteOutlined, DownloadOutlined, ReloadOutlined, StopOutlined,
+  DeleteOutlined, DownloadOutlined, ReloadOutlined, StopOutlined,
 } from "@ant-design/icons";
 
+import { api } from "../api";
+import {
+  CopyButton, EmptyState, JOB_STATUS_OPTIONS, JobStatusTag, LazyVideo,
+  ModeFilterSelect, PromptSearchInput, VIDEO_FILE_RE, modeLabel, useSessionState,
+} from "./ui";
 import type { Job } from "../types";
 
 const { Text, Paragraph } = Typography;
 
-const STATUS_COLOR: Record<string, string> = {
-  queued: "default",
-  running: "processing",
-  completed: "success",
-  failed: "error",
-  cancelled: "warning",
-};
-
-const MODE_LABEL: Record<string, string> = {
-  text_to_video: "Text → Video",
-  image_to_video: "Image → Video",
-  video_recreate: "Recreate",
-};
-
 interface JobsViewProps {
   jobs?: Job[];
   onRefresh?: () => void;
-  onCancel?: (id: string) => void;
-  onRetry?: (id: string) => void;
-  onDelete?: (id: string) => void;
+  onCancel?: (id: string) => void | Promise<void>;
+  onRetry?: (id: string) => void | Promise<void>;
+  onDelete?: (id: string) => void | Promise<void>;
   onReuse?: (job: Job) => void;
   onGoCreate?: () => void;
 }
-
-const VIDEO_EXT = /\.(mp4|webm|mov)$/i;
 
 export default function JobsView({
   jobs = [],
@@ -46,10 +35,30 @@ export default function JobsView({
   onReuse,
   onGoCreate,
 }: JobsViewProps) {
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [modeFilter, setModeFilter] = useState("all");
-  const [sortBy, setSortBy] = useState("newest");
-  const [search, setSearch] = useState("");
+  // Filters/sort/search survive navigating away and back (session storage).
+  const [statusFilter, setStatusFilter] = useSessionState("wangp:jobs:status", "all");
+  const [modeFilter, setModeFilter] = useSessionState("wangp:jobs:mode", "all");
+  const [sortBy, setSortBy] = useSessionState("wangp:jobs:sort", "newest");
+  const [search, setSearch] = useSessionState("wangp:jobs:search", "");
+  // In-flight actions per job ("<id>:<action>"): the API layer never
+  // retries writes, so buttons must not double-fire. A set, not a single
+  // slot: with one slot, acting on a second job erased the first job's
+  // busy state and re-enabled its buttons mid-flight.
+  const [busyActions, setBusyActions] = useState<ReadonlySet<string>>(new Set());
+  const busyRef = useRef<Set<string>>(new Set());
+  const runAction = async (id: string, action: string, fn?: (id: string) => void | Promise<void>) => {
+    const key = `${id}:${action}`;
+    if (busyRef.current.has(key)) return;
+    busyRef.current.add(key);
+    setBusyActions(new Set(busyRef.current));
+    try {
+      await fn?.(id);
+    } finally {
+      busyRef.current.delete(key);
+      setBusyActions(new Set(busyRef.current));
+    }
+  };
+  const isBusy = (id: string) => [...busyActions].some((k) => k.startsWith(`${id}:`));
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -74,26 +83,9 @@ export default function JobsView({
             value={statusFilter}
             onChange={(v: string) => setStatusFilter(v)}
             style={{ width: 150 }}
-            options={[
-              { value: "all", label: `All (${jobs.length})` },
-              { value: "queued", label: "Queued" },
-              { value: "running", label: "Running" },
-              { value: "completed", label: "Completed" },
-              { value: "failed", label: "Failed" },
-              { value: "cancelled", label: "Cancelled" },
-            ]}
+            options={[{ value: "all", label: `All (${jobs.length})` }, ...JOB_STATUS_OPTIONS]}
           />
-          <Select
-            value={modeFilter}
-            onChange={(v: string) => setModeFilter(v)}
-            style={{ width: 150 }}
-            options={[
-              { value: "all", label: "All modes" },
-              { value: "text_to_video", label: "Text → Video" },
-              { value: "image_to_video", label: "Image → Video" },
-              { value: "video_recreate", label: "Recreate" },
-            ]}
-          />
+          <ModeFilterSelect value={modeFilter} onChange={setModeFilter} />
           <Select
             value={sortBy}
             onChange={(v: string) => setSortBy(v)}
@@ -104,41 +96,32 @@ export default function JobsView({
               { value: "status", label: "Status" },
             ]}
           />
-          <Input.Search
-            allowClear
-            placeholder="Search prompts…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{ width: 220 }}
-          />
+          <PromptSearchInput value={search} onChange={setSearch} />
         </Space>
         <Button icon={<ReloadOutlined />} onClick={() => onRefresh?.()}>Refresh</Button>
       </div>
 
       {filtered.length === 0 ? (
-        <Empty
-          description={jobs.length === 0 ? "No videos yet" : "No jobs match your filter"}
-          style={{ padding: "48px 0" }}
-        >
-          {jobs.length === 0 && (
+        <EmptyState description={jobs.length === 0 ? "No videos yet" : "No jobs match your filter"}>
+          {jobs.length === 0 ? (
             <Button type="primary" onClick={() => onGoCreate?.()}>Create your first video</Button>
+          ) : (
+            <Button onClick={() => { setStatusFilter("all"); setModeFilter("all"); setSearch(""); }}>Clear filters</Button>
           )}
-        </Empty>
+        </EmptyState>
       ) : (
         <Row gutter={[16, 16]}>
           {filtered.map((job) => {
             // The jobs list exposes output basenames (output_names); files are served per job.
-            const firstName = (job.output_names || []).find((n) => VIDEO_EXT.test(n));
-            const firstVideo = firstName
-              ? { url: `/api/jobs/${job.id}/files/${encodeURIComponent(firstName)}` }
-              : null;
+            const firstName = (job.output_names || []).find((n) => VIDEO_FILE_RE.test(n));
+            const firstVideo = firstName ? { url: api.jobOutputUrl(job.id, firstName) } : null;
             return (
               <Col xs={24} md={12} key={job.id}>
                 <Card className="wv-job-card" size="small">
                   <div className="wv-job-head">
                     <Space size="small" wrap>
-                      <Tag color={STATUS_COLOR[job.status] || "default"}>{job.status}</Tag>
-                      <Text type="secondary">{MODE_LABEL[job.mode] || job.mode}</Text>
+                      <JobStatusTag status={job.status} />
+                      <Text type="secondary">{modeLabel(job.mode)}</Text>
                     </Space>
                     <Text type="secondary" style={{ fontSize: 12 }}>#{String(job.id).slice(0, 8)}</Text>
                   </div>
@@ -150,7 +133,7 @@ export default function JobsView({
                   {(job.status === "running" || job.status === "queued") && (
                     <>
                       <Progress
-                        percent={Math.round(job.progress || 0)}
+                        percent={Math.min(100, Math.max(0, Math.round(Number(job.progress) || 0)))}
                         size="small"
                         status={job.status === "queued" ? "normal" : "active"}
                         style={{ marginBottom: 4 }}
@@ -172,12 +155,7 @@ export default function JobsView({
                   )}
 
                   {firstVideo && (
-                    <video
-                      src={firstVideo.url}
-                      controls
-                      preload="metadata"
-                      className="wv-video-preview"
-                    />
+                    <LazyVideo src={firstVideo.url} className="wv-video-preview" />
                   )}
 
                   <Space wrap size="small" style={{ marginTop: 10 }}>
@@ -185,21 +163,27 @@ export default function JobsView({
                       <Button size="small" onClick={() => onReuse(job)}>Reuse</Button>
                     )}
                     {job.prompt && (
-                      <Button
-                        size="small"
-                        icon={<CopyOutlined />}
-                        onClick={() => navigator.clipboard?.writeText(job.prompt).then(() => message.success("Prompt copied"))}
-                      >
-                        Copy
-                      </Button>
+                      <CopyButton text={job.prompt} label="Copy" successText="Prompt copied" />
                     )}
                     {(job.status === "queued" || job.status === "running") && (
-                      <Button size="small" icon={<StopOutlined />} onClick={() => onCancel?.(job.id)}>
+                      <Button
+                        size="small"
+                        icon={<StopOutlined />}
+                        loading={busyActions.has(`${job.id}:cancel`)}
+                        disabled={isBusy(job.id)}
+                        onClick={() => void runAction(job.id, "cancel", onCancel)}
+                      >
                         Cancel
                       </Button>
                     )}
                     {(job.status === "failed" || job.status === "cancelled") && (
-                      <Button size="small" icon={<ReloadOutlined />} onClick={() => onRetry?.(job.id)}>
+                      <Button
+                        size="small"
+                        icon={<ReloadOutlined />}
+                        loading={busyActions.has(`${job.id}:retry`)}
+                        disabled={isBusy(job.id)}
+                        onClick={() => void runAction(job.id, "retry", onRetry)}
+                      >
                         Retry
                       </Button>
                     )}
@@ -213,8 +197,8 @@ export default function JobsView({
                         MP4
                       </Button>
                     )}
-                    <Popconfirm title="Delete this job?" onConfirm={() => onDelete?.(job.id)}>
-                      <Button size="small" danger icon={<DeleteOutlined />}>Delete</Button>
+                    <Popconfirm title="Delete this job?" onConfirm={() => runAction(job.id, "delete", onDelete)}>
+                      <Button size="small" danger icon={<DeleteOutlined />} disabled={isBusy(job.id)} loading={busyActions.has(`${job.id}:delete`)}>Delete</Button>
                     </Popconfirm>
                   </Space>
                 </Card>

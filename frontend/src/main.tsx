@@ -1,6 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter } from "react-router";
+import { BrowserRouter, useLocation } from "react-router";
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { API_ERROR_EVENT } from "./api";
 import { App as AntApp, ConfigProvider, theme } from "antd";
@@ -18,6 +18,12 @@ const queryClient = new QueryClient({
     queries: { retry: 1, refetchOnWindowFocus: false },
   },
 });
+
+/** Reset the error boundary whenever the route changes. */
+function RoutedErrorBoundary({ children }: { children: React.ReactNode }) {
+  const { pathname } = useLocation();
+  return <ErrorBoundary locationKey={pathname}>{children}</ErrorBoundary>;
+}
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
@@ -50,9 +56,9 @@ createRoot(document.getElementById("root")!).render(
       <AntApp>
         <QueryClientProvider client={queryClient}>
           <BrowserRouter>
-            <ErrorBoundary>
+            <RoutedErrorBoundary>
               <App />
-            </ErrorBoundary>
+            </RoutedErrorBoundary>
           </BrowserRouter>
         </QueryClientProvider>
       </AntApp>

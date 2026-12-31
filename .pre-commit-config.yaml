@@ -1,0 +1,40 @@
+# Optional local gates — install with:
+#     pip install pre-commit && pre-commit install
+# Hooks run only on staged files by default (pre-commit's behaviour), so
+# ruff-format never reformats the whole tree in one commit; it only touches
+# files you are already committing. CI remains the source of truth — this
+# just catches the cheap failures before push (docs/AUTOMATION.md).
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=2048"]
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.6.9
+    hooks:
+      # colab/notebook_src.py is Jupyter percent-format (%%writefile cells),
+      # not plain Python — ruff can never parse it. Its consistency with the
+      # generated notebook is enforced by tests/test_notebook_source.py.
+      # The generated .ipynb is excluded too: ruff lints/formats notebook
+      # cells natively, which would rewrite generated cells and break the
+      # notebook_src <-> ipynb drift gate. Bridge formatting happens on
+      # colab/wangp_colab_bridge.py before it is spliced into notebook_src.
+      - id: ruff
+        args: [--fix]
+        exclude: ^colab/(notebook_src\.py|WanGP_Colab\.ipynb)$
+      - id: ruff-format
+        exclude: ^colab/(notebook_src\.py|WanGP_Colab\.ipynb)$
+  - repo: local
+    hooks:
+      - id: backend-fast-tests
+        name: backend fast tests (automation/bundle/docs/notebook)
+        entry: .venv/bin/python -m pytest tests/test_automation.py tests/test_docs.py tests/test_pipeline_bundle.py tests/test_pipeline_bundle_api.py tests/test_notebook_source.py -q
+        language: system
+        pass_filenames: false
+        always_run: true

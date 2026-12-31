@@ -39,9 +39,10 @@ def test_editorial_light_theme_present():
 
 def test_create_view_wan_video_style():
     create = _read("frontend/src/components/CreateView.tsx")
-    assert "Text → Video" in create
-    assert "Image → Video" in create
-    assert "Recreate" in create
+    # mode labels have one home (components/ui.tsx); Create imports them
+    ui = _read("frontend/src/components/ui.tsx")
+    assert "Text → Video" in ui and "Image → Video" in ui and "Recreate" in ui
+    assert 'MODE_OPTIONS' in create and 'from "./ui"' in create
     assert "Connect your GPU to start" in create
     assert "Advanced — " in create
     assert "Shape" in create and "Length" in create and "Quality" in create
@@ -107,8 +108,12 @@ def test_ui_status_contract_completed_is_the_worker_succeeded():
     assert 'job.status === "succeeded" ? "completed"' in api_js
     core = _read("frontend/src/store/useAntwanCore.ts")
     assert "api.jobs(" in core
-    for view in ("JobsView.tsx", "GalleryView.tsx", "OrisView.tsx"):
+    for view in ("GalleryView.tsx", "OrisView.tsx"):
         assert "completed" in _read(f"frontend/src/components/{view}")
+    jobs = _read("frontend/src/components/JobsView.tsx")
+    ui = _read("frontend/src/components/ui.tsx")
+    assert '"completed"' in ui and "succeeded" in ui  # kit maps the worker word
+    assert "JobStatusTag" in jobs and "JOB_STATUS_OPTIONS" in jobs
 
 
 def test_core_streams_live_jobs_and_alerts_on_completion():
@@ -119,4 +124,5 @@ def test_core_streams_live_jobs_and_alerts_on_completion():
     jobs = _read("frontend/src/components/JobsView.tsx")
     assert "job.stage" in jobs
     gallery = _read("frontend/src/components/GalleryView.tsx")
-    assert "Search prompts" in gallery
+    ui = _read("frontend/src/components/ui.tsx")
+    assert "Search prompts" in ui and "PromptSearchInput" in gallery

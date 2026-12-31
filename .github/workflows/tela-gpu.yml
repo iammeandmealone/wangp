@@ -1,0 +1,34 @@
+name: Tela GPU verification
+
+# docs/TELA.md step 5 ("real GPU proof"), automated. MANUAL TRIGGER ONLY:
+# the job needs a self-hosted runner with a supported GPU (sm_86/sm_89/
+# sm_120 — RTX 30/40/50, L4-class) labelled `gpu`. Nothing is scheduled,
+# so runs never queue-pointlessly waiting for a runner that doesn't
+# exist; dispatch it (Actions -> Tela GPU verification -> Run workflow)
+# from a machine that has the card. The script gates on capability
+# first and exits cleanly on unsupported GPUs (T4/A100).
+on:
+  workflow_dispatch:
+    inputs:
+      pull_weights:
+        description: "Pull fl2va weights first (tens of GB, resumable)"
+        type: boolean
+        default: false
+      timeout_minutes:
+        description: "Render timeout in minutes"
+        type: number
+        default: 20
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: [self-hosted, gpu]
+    timeout-minutes: 300  # generous: optional tens-of-GB pull + render
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify tela on this GPU (TELA.md step 5)
+        env:
+          VERIFY_TELA_TIMEOUT: ${{ inputs.timeout_minutes * 60 }}
+        run: bash tools/verify_tela_gpu.sh ${{ inputs.pull_weights && '--pull' || '' }}

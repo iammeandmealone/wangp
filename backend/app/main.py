@@ -2,16 +2,17 @@
 
 Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000   (from backend/)
 """
+
 from __future__ import annotations
 
 import asyncio
 import threading
 import hashlib
-import io
 import json
 import mimetypes
 import re
 import shutil
+import traceback
 import uuid
 import zipfile
 from pathlib import Path
@@ -21,29 +22,52 @@ from contextlib import asynccontextmanager
 from fastapi import Body, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask
 
-from . import config, credentials, db, llm, oris, presets
+from . import config, credentials, db, llm, oris, pipeline_bundle, presets
 
 # Website-entered credentials (data/credentials.json) override env defaults.
 credentials.apply_saved_credentials()
 
 antwan = oris  # compat alias (app name; app.antwan/app.agent/app.deepy shims too)
 agent = oris  # compat alias
-from .models_catalog import DEFAULT_MODELS
-from .pipeline import PipelineError, validate_settings_with_wangp, wangp_checkout_info
-from .queue_worker import request_cancel, start_worker, stop_worker, worker_alive
+from .models_catalog import DEFAULT_MODELS  # noqa: E402
+from .pipeline import (  # noqa: E402
+    PipelineError,
+    tela_info,
+    validate_settings_with_wangp,
+    wangp_checkout_info,
+)
+from .nodes import scheduler_alive, start_scheduler, stop_scheduler  # noqa: E402
+from .queue_worker import (  # noqa: E402
+    request_cancel,
+    start_worker,
+    stop_worker,
+    worker_alive,
+    workers_alive,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DIST_DIR = _REPO_ROOT / "frontend" / "dist"
 # Production: serve the built Ant Design (Vite) bundle if present;
 # otherwise fall back to the frontend/ source dir (dev via `npm run dev`).
-FRONTEND_DIR = _DIST_DIR if (_DIST_DIR / "index.html").exists() else (_REPO_ROOT / "frontend")
+FRONTEND_DIR = (
+    _DIST_DIR if (_DIST_DIR / "index.html").exists() else (_REPO_ROOT / "frontend")
+)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     config.ensure_dirs()
-    start_worker()
+    # Startup bookkeeping must never block serving: if the worker pool or
+    # the scheduler fails to start (e.g. a locked DB at boot), degrade
+    # visibly — /api/health reports worker/scheduler liveness — instead of
+    # refusing to start the app at all.
+    for _start in (start_worker, start_scheduler):
+        try:
+            _start()
+        except Exception:
+            traceback.print_exc()
     try:
         db.fail_interrupted_runs()
     except Exception:  # never block startup on bookkeeping
@@ -51,6 +75,7 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        stop_scheduler()
         stop_worker()
 
 
@@ -75,13 +100,25 @@ _VIDEO_SUFFIXES = (".mp4", ".mov", ".webm", ".mkv", ".avi")
 def _form_files(files, *named) -> list:
     """The web form sends start_image / end_image / ref_video; the API also takes a generic
     `files` list. Both end up in one list, so every mode's upload is seen."""
-    return [f for f in [*(files or []), *named] if f is not None and getattr(f, "filename", "")]
+    return [
+        f
+        for f in [*(files or []), *named]
+        if f is not None and getattr(f, "filename", "")
+    ]
 
 
-def _validated_extra_settings(mode: str, prompt: str, files, settings_raw: str) -> dict:
+def _validated_extra_settings(
+    mode: str, prompt: str, files, settings_raw: str, negative_prompt: str = ""
+) -> dict:
     """Validate the shared job-form fields; return the parsed settings dict."""
     if mode not in JOB_MODES:
         raise HTTPException(422, f"Unknown mode {mode!r}")
+    if len(prompt or "") > 8000 or len(negative_prompt or "") > 8000:
+        raise HTTPException(
+            422, "prompt/negative_prompt is too long (max 8000 characters)"
+        )
+    if len(settings_raw or "") > 1_000_000:
+        raise HTTPException(413, "settings is too large (max 1000000 characters)")
     if mode != "text_to_video" and not prompt.strip() and not files:
         raise HTTPException(422, "Provide a prompt and/or a reference file")
     try:
@@ -93,41 +130,76 @@ def _validated_extra_settings(mode: str, prompt: str, files, settings_raw: str) 
     return extra
 
 
-async def _save_form_uploads(files, dest_dir: Path) -> list[Path]:
-    """Save multipart uploads into dest_dir (safe names, size/type checked)."""
+async def _stream_save_uploads(
+    files, dest_dir: Path, *, max_files: int | None, total_cap_bytes: int, dedupe: bool
+) -> list[Path]:
+    """Stream uploads into dest_dir with extension allowlist + per-file and
+    total size caps (+ optional file-count cap). Names are sanitized and
+    optionally deduped. On ANY failure, everything this call already saved
+    is removed — rejected uploads never leave partial files behind."""
     dest_dir.mkdir(parents=True, exist_ok=True)
+    named = [f for f in (files or []) if f.filename]
+    if max_files is not None and len(named) > max_files:
+        raise HTTPException(422, f"too many files: {len(named)} (max {max_files})")
+    mb = total_cap_bytes // (1024 * 1024)
     saved: list[Path] = []
-    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
-    for f in files or []:
-        if not f.filename:
-            continue
-        ext = Path(f.filename).suffix.lower()
-        if ext not in config.ALLOWED_EXTENSIONS:
-            raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
-        dest = dest_dir / _safe_name(f.filename)
-        size = 0
-        with dest.open("wb") as out:
-            while chunk := await f.read(1024 * 1024):
-                size += len(chunk)
-                if size > max_bytes:
-                    dest.unlink(missing_ok=True)
-                    raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
-                out.write(chunk)
-        saved.append(dest)
+    total = 0
+    try:
+        for f in named:
+            ext = Path(f.filename).suffix.lower()
+            if ext not in config.ALLOWED_EXTENSIONS:
+                raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
+            dest = dest_dir / _safe_name(f.filename)
+            if dedupe and dest.exists():
+                dest = dest_dir / f"{uuid.uuid4().hex[:6]}_{_safe_name(f.filename)}"
+            size = 0
+            with dest.open("wb") as out:
+                while chunk := await f.read(1024 * 1024):
+                    size += len(chunk)
+                    total += len(chunk)
+                    if size > total_cap_bytes or total > total_cap_bytes:
+                        dest.unlink(missing_ok=True)
+                        raise HTTPException(413, f"{f.filename} exceeds {mb} MB")
+                    out.write(chunk)
+            saved.append(dest)
+    except Exception:
+        for saved_path in saved:
+            saved_path.unlink(missing_ok=True)
+        raise
     return saved
+
+
+async def _save_form_uploads(files, dest_dir: Path) -> list[Path]:
+    """Save multipart job uploads: safe/deduped names, extension allowlist,
+    per-file cap = total cap = MAX_UPLOAD_MB, at most MAX_JOB_UPLOAD_FILES
+    files, and no partial saves left behind on failure."""
+    return await _stream_save_uploads(
+        files,
+        dest_dir,
+        max_files=config.MAX_JOB_UPLOAD_FILES,
+        total_cap_bytes=config.MAX_UPLOAD_MB * 1024 * 1024,
+        dedupe=True,
+    )
 
 
 def _require_mode_files(mode: str, saved: list[Path]) -> None:
     """Modes that cannot run without an uploaded start frame / reference video."""
-    if mode == "image_to_video" and not any(p.name.lower().endswith(_IMAGE_SUFFIXES) for p in saved):
+    if mode == "image_to_video" and not any(
+        p.name.lower().endswith(_IMAGE_SUFFIXES) for p in saved
+    ):
         raise HTTPException(422, "image_to_video needs an image upload (start frame)")
-    if mode == "video_recreate" and not any(p.name.lower().endswith(_VIDEO_SUFFIXES) for p in saved):
+    if mode == "video_recreate" and not any(
+        p.name.lower().endswith(_VIDEO_SUFFIXES) for p in saved
+    ):
         raise HTTPException(422, "video_recreate needs a reference video upload")
 
 
 @app.get("/api/health")
 def health(x_instance_id: str | None = Header(default="default")):
-    clean_instance = "".join(ch for ch in (x_instance_id or "default") if ch.isalnum() or ch in "_-") or "default"
+    clean_instance = (
+        "".join(ch for ch in (x_instance_id or "default") if ch.isalnum() or ch in "_-")
+        or "default"
+    )
     oris_info = {
         "name": oris.AGENT_NAME,
         "reference": "built with official Deepy (docs/DEEPY.md) as reference — our own implementation",
@@ -142,8 +214,15 @@ def health(x_instance_id: str | None = Header(default="default")):
         "mode": config.WANGP_MODE,
         "wangp_root": str(config.WANGP_ROOT),
         "wangp_found": (config.WANGP_ROOT / "wgp.py").exists(),
+        "tela": tela_info(),
         "auth_required": bool(config.API_KEY),
-        "queue": {"worker_alive": worker_alive(), "counts": db.status_counts()},
+        "queue": {
+            "worker_alive": worker_alive(),
+            "workers": config.WORKERS,
+            "workers_alive": workers_alive(),
+            "counts": db.status_counts(),
+        },
+        "scheduler_alive": scheduler_alive(),
         "app": {"name": "Antwan", "model": "Oris"},
         "model": oris_info,
         "oris": oris_info,
@@ -160,7 +239,10 @@ def get_presets(mode: str | None = None):
 
 @app.get("/api/models")
 def models():
-    return {"models": DEFAULT_MODELS, "note": "model_type is free text — copy it from WanGP Export Settings"}
+    return {
+        "models": DEFAULT_MODELS,
+        "note": "model_type is free text — copy it from WanGP Export Settings",
+    }
 
 
 @app.get("/api/wangp")
@@ -193,7 +275,7 @@ async def wangp_validate(
     """
     _check_key(x_api_key)
     files = _form_files(files, start_image, end_image, ref_video)
-    extra = _validated_extra_settings(mode, prompt, files, settings)
+    extra = _validated_extra_settings(mode, prompt, files, settings, negative_prompt)
 
     work = config.OUTPUT_DIR / "wangp_validation_uploads" / uuid.uuid4().hex
     try:
@@ -201,10 +283,15 @@ async def wangp_validate(
         _require_mode_files(mode, saved)
 
         job = {
-            "mode": mode, "prompt": prompt, "negative_prompt": negative_prompt,
-            "model_type": model_type, "resolution": resolution,
-            "video_length": video_length, "num_inference_steps": num_inference_steps,
-            "seed": seed, "settings": extra,
+            "mode": mode,
+            "prompt": prompt,
+            "negative_prompt": negative_prompt,
+            "model_type": model_type,
+            "resolution": resolution,
+            "video_length": video_length,
+            "num_inference_steps": num_inference_steps,
+            "seed": seed,
+            "settings": extra,
         }
         try:
             return await asyncio.to_thread(validate_settings_with_wangp, job, saved)
@@ -215,13 +302,21 @@ async def wangp_validate(
 
 
 @app.get("/api/credentials")
-def credentials_status():
-    """Secret-free status of the website-entered credentials (see credentials.py)."""
+def credentials_status(x_api_key: str | None = Header(default=None)):
+    """Secret-free status of the website-entered credentials (see credentials.py).
+
+    Key-gated like the write routes: the status discloses the bridge URL
+    and LLM configuration, which is infra detail a keyless caller (the
+    studio's own client sends X-API-Key once entered) should not receive.
+    """
+    _check_key(x_api_key)
     return credentials.status()
 
 
 @app.post("/api/credentials")
-def credentials_save(payload: dict = Body(default={}), x_api_key: str | None = Header(default=None)):
+def credentials_save(
+    payload: dict = Body(default={}), x_api_key: str | None = Header(default=None)
+):
     """Save Colab/LLM credentials from the website panel; applied immediately.
 
     Password fields left empty keep the saved secret; set a clear_* flag to
@@ -241,6 +336,26 @@ def credentials_test_colab(x_api_key: str | None = Header(default=None)):
     return credentials.test_colab_bridge()
 
 
+@app.post("/api/pipeline-bundle/install")
+def pipeline_bundle_install(
+    payload: dict = Body(default={}), x_api_key: str | None = Header(default=None)
+):
+    """Single-button pipeline install: start (single-flight, background)
+    download + verify + extract of the pipeline bundle zip into
+    DATA_DIR/pipeline-bundle/. Body: {"url": optional override} — falls back
+    to the server PIPELINE_BUNDLE_URL env. Poll /status for completion; when
+    succeeded, run the returned install_command on the GPU machine."""
+    _check_key(x_api_key)
+    return pipeline_bundle.start_install((payload or {}).get("url") or None)
+
+
+@app.get("/api/pipeline-bundle/status")
+def pipeline_bundle_status(x_api_key: str | None = Header(default=None)):
+    """Current pipeline-bundle install state (idle/running/succeeded/failed)."""
+    _check_key(x_api_key)
+    return pipeline_bundle.get_status()
+
+
 @app.post("/api/credentials/test-llm")
 def credentials_test_llm(x_api_key: str | None = Header(default=None)):
     """Send one tiny request to the configured LLM (OpenAI or Ollama) and report
@@ -254,7 +369,9 @@ def _public_job(job: dict) -> dict:
     out = {k: v for k, v in job.items() if k not in {"inputs", "outputs"}}
     out["input_names"] = [Path(p).name for p in job.get("inputs", [])]
     # Only files that still exist: a deleted output must not show as a broken card.
-    out["output_names"] = [Path(p).name for p in job.get("outputs", []) if Path(p).is_file()]
+    out["output_names"] = [
+        Path(p).name for p in job.get("outputs", []) if Path(p).is_file()
+    ]
     return out
 
 
@@ -282,25 +399,63 @@ async def create_job(
 ):
     _check_key(x_api_key)
     files = _form_files(files, start_image, end_image, ref_video)
-    extra = _validated_extra_settings(mode, prompt, files, settings)
+    extra = _validated_extra_settings(mode, prompt, files, settings, negative_prompt)
 
-    job = db.create_job(
-        mode=mode, prompt=prompt, negative_prompt=negative_prompt, model_type=model_type,
-        resolution=resolution, video_length=video_length,
-        num_inference_steps=num_inference_steps, seed=seed, settings=extra,
-    )
-    saved = await _save_form_uploads(files, db.job_dir(job["id"]))
-    _require_mode_files(mode, saved)
-
-    db.update_job(job["id"], inputs=[str(p) for p in saved])
-    return _public_job(db.get_job(job["id"]))
+    # Stage uploads first and create the job row only once they validate:
+    # previously the row was queued BEFORE saving, so a rejected upload
+    # (413/422) left an orphaned queued job the worker would still run.
+    staging = config.OUTPUT_DIR / "job_uploads_staging" / uuid.uuid4().hex
+    job: dict = {}
+    moved: list[Path] = []
+    try:
+        saved = await _save_form_uploads(files, staging)
+        _require_mode_files(mode, saved)
+        job = db.create_job(
+            mode=mode,
+            prompt=prompt,
+            negative_prompt=negative_prompt,
+            model_type=model_type,
+            resolution=resolution,
+            video_length=video_length,
+            num_inference_steps=num_inference_steps,
+            seed=seed,
+            settings=extra,
+        )
+        dest_dir = db.job_dir(job["id"])
+        try:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            for src in saved:
+                dest = dest_dir / src.name
+                shutil.move(str(src), str(dest))
+                moved.append(dest)
+            db.update_job(job["id"], inputs=[str(p) for p in moved])
+        except Exception:
+            db.delete_job(job["id"])
+            shutil.rmtree(dest_dir, ignore_errors=True)
+            raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    row = db.get_job(job["id"]) or {
+        **job,
+        "inputs": [str(p) for p in moved],
+        "outputs": [],
+    }
+    return _public_job(row)
 
 
 @app.get("/api/jobs")
 def list_jobs(limit: int = 100, x_instance_id: str | None = Header(default=None)):
-    inst = "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-") or None
+    inst = (
+        "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-")
+        or None
+    )
     # Only expose basenames for outputs/inputs in list view + a playable URL.
-    return {"jobs": [_public_job(j) for j in db.list_jobs(limit=max(1, min(limit, 500)), instance_id=inst)]}
+    return {
+        "jobs": [
+            _public_job(j)
+            for j in db.list_jobs(limit=max(1, min(limit, 500)), instance_id=inst)
+        ]
+    }
 
 
 @app.get("/api/jobs/stream")
@@ -311,7 +466,10 @@ async def stream_jobs(x_instance_id: str | None = Header(default=None)):
     The studio uses this for live progress/stage and completion alerts;
     the regular poller stays as the fallback when a proxy blocks SSE.
     """
-    inst = "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-") or None
+    inst = (
+        "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-")
+        or None
+    )
 
     async def events():
         last_sig = None
@@ -365,20 +523,36 @@ def retry_job(job_id: str, x_api_key: str | None = Header(default=None)):
         raise HTTPException(404, "job not found")
     # Copy uploads into the new job dir so the retry is self-contained.
     new = db.create_job(
-        mode=old["mode"], prompt=old["prompt"], negative_prompt=old["negative_prompt"],
-        model_type=old["model_type"], resolution=old["resolution"],
-        video_length=old["video_length"], num_inference_steps=old["num_inference_steps"],
-        seed=old["seed"], settings=old.get("settings") or {},
+        mode=old["mode"],
+        prompt=old["prompt"],
+        negative_prompt=old["negative_prompt"],
+        model_type=old["model_type"],
+        resolution=old["resolution"],
+        video_length=old["video_length"],
+        num_inference_steps=old["num_inference_steps"],
+        seed=old["seed"],
+        settings=old.get("settings") or {},
     )
     dest_dir = db.job_dir(new["id"])
     dest_dir.mkdir(parents=True, exist_ok=True)
-    copied = []
-    for p in old.get("inputs", []):
-        src = Path(p)
-        if src.exists():
-            dst = dest_dir / src.name
-            shutil.copyfile(src, dst)
-            copied.append(str(dst))
+    copied: list[str] = []
+    try:
+        for p in old.get("inputs", []):
+            src = Path(p)
+            if src.exists():
+                dst = dest_dir / src.name
+                shutil.copyfile(src, dst)
+                copied.append(str(dst))
+    except OSError:
+        db.delete_job(new["id"])
+        shutil.rmtree(dest_dir, ignore_errors=True)
+        raise HTTPException(500, "could not copy the original job's inputs")
+    if old.get("inputs") and not copied:
+        # Original uploads are gone; retrying would silently run a different
+        # (input-less) job than the one the user asked to retry.
+        db.delete_job(new["id"])
+        shutil.rmtree(dest_dir, ignore_errors=True)
+        raise HTTPException(422, "the original job's input files no longer exist")
     db.update_job(new["id"], inputs=copied)
     return _public_job(db.get_job(new["id"]))
 
@@ -412,6 +586,28 @@ def serve_file(job_id: str, filename: str):
     raise HTTPException(404, "file not found")
 
 
+def _zip_response(
+    entries, filename: str, extra_headers: dict | None = None
+) -> FileResponse:
+    """Zip (path, arcname) entries into a temp file and stream it back.
+    The previous BytesIO approach buffered the entire archive in RAM —
+    with big outputs that could be gigabytes. The temp file is deleted
+    once the response has been sent."""
+    zip_dir = config.OUTPUT_DIR / "zip_tmp"
+    zip_dir.mkdir(parents=True, exist_ok=True)
+    tmp = zip_dir / f"{uuid.uuid4().hex}.zip"
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+        for fp, arcname in entries:
+            zf.write(fp, arcname=arcname)
+    return FileResponse(
+        tmp,
+        media_type="application/zip",
+        filename=filename,
+        headers=dict(extra_headers or {}),
+        background=BackgroundTask(lambda p=tmp: p.unlink(missing_ok=True)),
+    )
+
+
 @app.get("/api/gallery/download-all")
 def download_gallery_all():
     """Download every job output in the gallery as one ZIP (job-prefixed arcnames)."""
@@ -423,14 +619,7 @@ def download_gallery_all():
                 entries.append((fp, f"{job['id'][:8]}/{fp.name}"))
     if not entries:
         raise HTTPException(404, "no outputs yet")
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for fp, arcname in entries:
-            zf.write(fp, arcname=arcname)
-    buf.seek(0)
-    return StreamingResponse(
-        buf, media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="antwan-gallery.zip"'})
+    return _zip_response(entries, "antwan-gallery.zip")
 
 
 @app.post("/api/gallery/download-selected")
@@ -462,36 +651,28 @@ def download_gallery_selected(payload: dict = Body(...)):
             entries.append((fp, f"{job_id[:8]}/{name}"))
     if not entries:
         raise HTTPException(404, "no selected outputs found")
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for fp, arcname in entries:
-            zf.write(fp, arcname=arcname)
-    buf.seek(0)
-    return StreamingResponse(
-        buf, media_type="application/zip",
-        headers={
-            "Content-Disposition": 'attachment; filename="antwan-gallery-selected.zip"',
-            "X-Selected-Count": str(len(entries)),
-        })
+    return _zip_response(
+        entries, "antwan-gallery-selected.zip", {"X-Selected-Count": str(len(entries))}
+    )
+
 
 @app.get("/api/jobs/{job_id}/download-all")
 def download_all(job_id: str):
     """Download every output file of a job as one ZIP."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", job_id):  # same guard as serve_file
+        raise HTTPException(404, "job not found")
     job = db.get_job(job_id)
     if not job:
         raise HTTPException(404, "job not found")
     out_dir = db.job_output_dir(job_id)
-    files = [p for p in sorted(out_dir.iterdir()) if p.is_file()] if out_dir.exists() else []
+    files = (
+        [p for p in sorted(out_dir.iterdir()) if p.is_file()]
+        if out_dir.exists()
+        else []
+    )
     if not files:
         raise HTTPException(404, "no output files for this job")
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for p in files:
-            zf.write(p, arcname=p.name)
-    buf.seek(0)
-    return StreamingResponse(
-        buf, media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="antwan-{job_id[:8]}.zip"'})
+    return _zip_response([(p, p.name) for p in files], f"antwan-{job_id[:8]}.zip")
 
 
 # --------------------------------------------------------------------------
@@ -502,13 +683,20 @@ def download_all(job_id: str):
 @app.get("/api/agent/tools")
 @app.get("/api/deepy/tools")  # alias
 def agent_tools():
-    identity = {"name": oris.AGENT_NAME, "app": "Antwan",
-                "reference": "built with official Deepy (docs/DEEPY.md) as reference — our own implementation",
-                "workflow": oris.WORKFLOW}
-    return {"model": identity, "agent": identity,
-            "tools": oris.TOOL_DEFS, "templates": oris.TEMPLATES,
-            "named_templates": oris.NAMED_TEMPLATES,
-            "planner": f"llm:{config.ORIS_LLM_MODEL}" if config.ORIS_LLM_MODEL else "local"}
+    identity = {
+        "name": oris.AGENT_NAME,
+        "app": "Antwan",
+        "reference": "built with official Deepy (docs/DEEPY.md) as reference — our own implementation",
+        "workflow": oris.WORKFLOW,
+    }
+    return {
+        "model": identity,
+        "agent": identity,
+        "tools": oris.TOOL_DEFS,
+        "templates": oris.TEMPLATES,
+        "named_templates": oris.NAMED_TEMPLATES,
+        "planner": f"llm:{config.ORIS_LLM_MODEL}" if config.ORIS_LLM_MODEL else "local",
+    }
 
 
 @app.get("/api/antwan/templates")
@@ -532,7 +720,9 @@ def agent_list_sessions():
 @app.post("/api/oris/sessions", status_code=201)
 @app.post("/api/agent/sessions", status_code=201)
 @app.post("/api/deepy/sessions", status_code=201)  # alias
-def agent_create_session(payload: dict | None = None, x_api_key: str | None = Header(default=None)):
+def agent_create_session(
+    payload: dict | None = None, x_api_key: str | None = Header(default=None)
+):
     _check_key(x_api_key)
     return agent.create_session(title=(payload or {}).get("title", ""))
 
@@ -548,6 +738,26 @@ def agent_get_session(session_id: str):
     return session
 
 
+@app.get("/api/antwan/memories")
+@app.get("/api/oris/memories")
+@app.get("/api/agent/memories")
+@app.get("/api/deepy/memories")  # alias
+def agent_list_memories(query: str = "", limit: int = 50):
+    """Studio-wide Oris memory (cross-chat facts/preferences), newest first."""
+    return {"memories": oris.list_memories(query, limit)}
+
+
+@app.delete("/api/antwan/memories/{memory_id}", status_code=204)
+@app.delete("/api/oris/memories/{memory_id}", status_code=204)
+@app.delete("/api/agent/memories/{memory_id}", status_code=204)
+@app.delete("/api/deepy/memories/{memory_id}", status_code=204)  # alias
+def agent_delete_memory(memory_id: str, x_api_key: str | None = Header(default=None)):
+    _check_key(x_api_key)
+    if not oris.forget_fact(memory_id=memory_id):
+        raise HTTPException(404, "memory not found")
+    return Response(status_code=204)  # a 204 must have no body
+
+
 @app.delete("/api/antwan/sessions/{session_id}", status_code=204)
 @app.delete("/api/oris/sessions/{session_id}", status_code=204)
 @app.delete("/api/agent/sessions/{session_id}", status_code=204)
@@ -561,29 +771,18 @@ def agent_delete_session(session_id: str, x_api_key: str | None = Header(default
 
 
 async def _save_agent_uploads(session_id: str, files) -> list[Path]:
-    """Persist chat attachments (shared by one-shot + streaming endpoints)."""
-    upload_dir = oris.oris_upload_dir(session_id)
-    attachments: list[Path] = []
-    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
-    for f in files or []:
-        if not f.filename:
-            continue
-        ext = Path(f.filename).suffix.lower()
-        if ext not in config.ALLOWED_EXTENSIONS:
-            raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
-        dest = upload_dir / _safe_name(f.filename)
-        if dest.exists():  # keep both versions
-            dest = upload_dir / f"{uuid.uuid4().hex[:6]}_{_safe_name(f.filename)}"
-        size = 0
-        with dest.open("wb") as out:
-            while chunk := await f.read(1024 * 1024):
-                size += len(chunk)
-                if size > max_bytes:
-                    dest.unlink(missing_ok=True)
-                    raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
-                out.write(chunk)
-        attachments.append(dest)
-    return attachments
+    """Persist chat attachments (shared by one-shot + streaming endpoints).
+    Per-request bounds: at most MAX_AGENT_UPLOAD_FILES files and
+    MAX_UPLOAD_MB of total bytes per message. A failure part-way removes
+    everything this request already saved, so rejected uploads never
+    orphan files in the session upload dir."""
+    return await _stream_save_uploads(
+        files,
+        oris.oris_upload_dir(session_id),
+        max_files=config.MAX_AGENT_UPLOAD_FILES,
+        total_cap_bytes=config.MAX_UPLOAD_MB * 1024 * 1024,
+        dedupe=True,
+    )
 
 
 @app.post("/api/antwan/sessions/{session_id}/messages")
@@ -602,6 +801,10 @@ async def agent_send_message(
         raise HTTPException(404, "session not found")
     if not message.strip() and not files:
         raise HTTPException(422, "message is empty")
+    if len(message) > 20_000:
+        raise HTTPException(422, "message is too long (max 20000 characters)")
+    if len(context or "") > 100_000:
+        raise HTTPException(413, "context is too large (max 100000 characters)")
     try:
         ctx = json.loads(context or "{}")
         if not isinstance(ctx, dict):
@@ -610,7 +813,12 @@ async def agent_send_message(
         raise HTTPException(422, "context must be a JSON object")
     attachments = await _save_agent_uploads(session_id, files)
     try:
-        return oris.handle_message(session_id, message, attachments, ctx)
+        # handle_message blocks for whole chats (LLM calls, agent turns):
+        # it must never run on the event loop (the streaming twin already
+        # threads it) or /api/health, polling and SSE freeze behind it.
+        return await asyncio.to_thread(
+            oris.handle_message, session_id, message, attachments, ctx
+        )
     except KeyError:
         raise HTTPException(404, "session not found")
 
@@ -634,6 +842,10 @@ async def agent_send_message_stream(
         raise HTTPException(404, "session not found")
     if not message.strip() and not files:
         raise HTTPException(422, "message is empty")
+    if len(message) > 20_000:
+        raise HTTPException(422, "message is too long (max 20000 characters)")
+    if len(context or "") > 100_000:
+        raise HTTPException(413, "context is too large (max 100000 characters)")
     try:
         ctx = json.loads(context or "{}")
         if not isinstance(ctx, dict):
@@ -642,7 +854,9 @@ async def agent_send_message_stream(
         raise HTTPException(422, "context must be a JSON object")
     attachments = await _save_agent_uploads(session_id, files)
 
-    cancel_event = threading.Event()  # set on disconnect/stop; loop checks between turns
+    cancel_event = (
+        threading.Event()
+    )  # set on disconnect/stop; loop checks between turns
 
     async def gen():
         q: asyncio.Queue = asyncio.Queue()
@@ -654,10 +868,23 @@ async def agent_send_message_stream(
         async def run():
             try:
                 out = await asyncio.to_thread(
-                    oris.handle_message, session_id, message, attachments, ctx, emit, cancel_event)
-                emit({"type": "done", "planner": out["planner"], "steps": out["steps"],
-                      "user_message": out["user_message"],
-                      "assistant_message": out["assistant_message"]})
+                    oris.handle_message,
+                    session_id,
+                    message,
+                    attachments,
+                    ctx,
+                    emit,
+                    cancel_event,
+                )
+                emit(
+                    {
+                        "type": "done",
+                        "planner": out["planner"],
+                        "steps": out["steps"],
+                        "user_message": out["user_message"],
+                        "assistant_message": out["assistant_message"],
+                    }
+                )
             except Exception as exc:  # surface failures, never hang the stream
                 emit({"type": "error", "message": str(exc)[:300]})
             finally:
@@ -674,62 +901,116 @@ async def agent_send_message_stream(
             cancel_event.set()
             task.cancel()
 
-    return StreamingResponse(gen(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # --- Antwan Nodes: block graphs (Scratch-style) ------------------------------ #
 def _instance_scope(x_instance_id: str | None) -> str:
-    return "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-") or "default"
+    return (
+        "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-")
+        or "default"
+    )
 
 
 @app.get("/api/nodes/kinds")
 def nodes_kinds():
     from . import nodes
+
     return {"kinds": nodes.KINDS, "max_blocks": nodes.MAX_BLOCKS}
 
 
 @app.post("/api/nodes/check")
-def nodes_check(payload: dict = Body(...), x_api_key: str | None = Header(default=None)):
+def nodes_check(
+    payload: dict = Body(...), x_api_key: str | None = Header(default=None)
+):
     from . import nodes
+
     _check_key(x_api_key)
     return nodes.check(payload.get("blocks") or [])
 
 
+def _public_graph(graph: dict | None) -> dict | None:
+    if graph is None:
+        return None
+    from . import nodes
+
+    return {**graph, "next_run_at": nodes.next_run_for_graph(graph)}
+
+
 @app.get("/api/nodes/graphs")
-def nodes_list(x_instance_id: str | None = Header(default=None), x_api_key: str | None = Header(default=None)):
+def nodes_list(
+    x_instance_id: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None),
+):
     _check_key(x_api_key)
-    return {"graphs": db.list_graphs(_instance_scope(x_instance_id))}
+    return {
+        "graphs": [
+            _public_graph(g) for g in db.list_graphs(_instance_scope(x_instance_id))
+        ]
+    }
 
 
 @app.post("/api/nodes/graphs", status_code=201)
-def nodes_save(payload: dict = Body(...), x_instance_id: str | None = Header(default=None),
-               x_api_key: str | None = Header(default=None)):
+def nodes_save(
+    payload: dict = Body(...),
+    x_instance_id: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None),
+):
     """Save a graph. Drafts with errors are allowed; running them is not."""
     from . import nodes
+
     _check_key(x_api_key)
     name = str(payload.get("name") or "Untitled graph").strip()[:80] or "Untitled graph"
     blocks = payload.get("blocks") or []
     if not isinstance(blocks, list) or len(blocks) > nodes.MAX_BLOCKS:
         raise HTTPException(422, f"blocks must be a list of at most {nodes.MAX_BLOCKS}")
     graph_id = payload.get("id") or None
-    saved = db.save_graph(_instance_scope(x_instance_id), name, blocks, graph_id=graph_id)
+    schedule_cron = payload.get("schedule_cron")
+    if schedule_cron is not None:
+        schedule_cron = str(schedule_cron).strip()
+        if schedule_cron and nodes.parse_cron(schedule_cron) is None:
+            raise HTTPException(
+                422,
+                f"invalid cron expression {schedule_cron!r} "
+                "(5 fields: minute hour day-of-month month day-of-week)",
+            )
+    schedule_enabled = payload.get("schedule_enabled")
+    saved = db.save_graph(
+        _instance_scope(x_instance_id),
+        name,
+        blocks,
+        graph_id=graph_id,
+        schedule_cron=schedule_cron,
+        schedule_enabled=None if schedule_enabled is None else bool(schedule_enabled),
+    )
     if saved is None:
         raise HTTPException(404, "graph not found")
-    return {"graph": saved, "check": nodes.check(blocks)}
+    return {"graph": _public_graph(saved), "check": nodes.check(blocks)}
 
 
 @app.get("/api/nodes/graphs/{graph_id}")
-def nodes_get(graph_id: str, x_instance_id: str | None = Header(default=None), x_api_key: str | None = Header(default=None)):
+def nodes_get(
+    graph_id: str,
+    x_instance_id: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None),
+):
     _check_key(x_api_key)
     graph = db.get_graph(graph_id, _instance_scope(x_instance_id))
     if not graph:
         raise HTTPException(404, "graph not found")
-    return graph
+    return _public_graph(graph)
 
 
 @app.delete("/api/nodes/graphs/{graph_id}", status_code=204)
-def nodes_delete(graph_id: str, x_instance_id: str | None = Header(default=None), x_api_key: str | None = Header(default=None)):
+def nodes_delete(
+    graph_id: str,
+    x_instance_id: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None),
+):
     _check_key(x_api_key)
     if not db.delete_graph(graph_id, _instance_scope(x_instance_id)):
         raise HTTPException(404, "graph not found")
@@ -737,8 +1018,13 @@ def nodes_delete(graph_id: str, x_instance_id: str | None = Header(default=None)
 
 
 @app.post("/api/nodes/graphs/{graph_id}/run", status_code=202)
-def nodes_run(graph_id: str, x_instance_id: str | None = Header(default=None), x_api_key: str | None = Header(default=None)):
+def nodes_run(
+    graph_id: str,
+    x_instance_id: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None),
+):
     from . import nodes
+
     _check_key(x_api_key)
     scope = _instance_scope(x_instance_id)
     graph = db.get_graph(graph_id, scope)
@@ -763,14 +1049,20 @@ def nodes_run_output(run_id: str):
         raise HTTPException(404, "output not found")
     candidate = Path(raw).resolve()
     roots = (config.OUTPUT_DIR.resolve(), config.UPLOAD_DIR.resolve())
-    if not candidate.is_file() or not any(candidate.is_relative_to(root) for root in roots):
+    if not candidate.is_file() or not any(
+        candidate.is_relative_to(root) for root in roots
+    ):
         raise HTTPException(404, "output not found")
     media = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
     return FileResponse(candidate, media_type=media, filename=candidate.name)
 
 
 @app.get("/api/nodes/runs/{run_id}")
-def nodes_run_status(run_id: str, x_instance_id: str | None = Header(default=None), x_api_key: str | None = Header(default=None)):
+def nodes_run_status(
+    run_id: str,
+    x_instance_id: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None),
+):
     _check_key(x_api_key)
     run_row = db.get_run(run_id, _instance_scope(x_instance_id))
     if not run_row:
@@ -779,21 +1071,34 @@ def nodes_run_status(run_id: str, x_instance_id: str | None = Header(default=Non
 
 
 @app.post("/api/oris/script/check")
-def oris_script_check(payload: dict = Body(...), x_api_key: str | None = Header(default=None)):
+def oris_script_check(
+    payload: dict = Body(...), x_api_key: str | None = Header(default=None)
+):
     """Parse + type-check an Oris Script without running it (for editors/linters)."""
     from . import oscript
+
     _check_key(x_api_key)
     profile = payload.get("profile") or "general"
     try:
-        program = oscript.check(oscript.parse(str(payload.get("source") or "")),
-                                set(oris.AGENT_PROFILES.get(profile, oris.AGENT_PROFILES["general"])["tools"]))
+        program = oscript.check(
+            oscript.parse(str(payload.get("source") or "")),
+            set(
+                oris.AGENT_PROFILES.get(profile, oris.AGENT_PROFILES["general"])[
+                    "tools"
+                ]
+            ),
+        )
     except oscript.ScriptError as exc:
         return {"ok": False, "error": exc.to_dict()}
     return {"ok": True, "statements": len(program.body), "tools": program.tools}
 
 
 @app.post("/api/oris/sessions/{session_id}/script")
-def oris_script_run(session_id: str, payload: dict = Body(...), x_api_key: str | None = Header(default=None)):
+def oris_script_run(
+    session_id: str,
+    payload: dict = Body(...),
+    x_api_key: str | None = Header(default=None),
+):
     """Run an Oris Script in a chat session. Syntax/scope errors return 422 before anything is queued."""
     _check_key(x_api_key)
     if not agent.get_session(session_id):
@@ -801,8 +1106,12 @@ def oris_script_run(session_id: str, payload: dict = Body(...), x_api_key: str |
     context = payload.get("context") or {}
     if not isinstance(context, dict):
         raise HTTPException(422, "context must be a JSON object")
-    result = oris.run_script(session_id, str(payload.get("source") or ""),
-                             str(payload.get("profile") or "general"), context)
+    result = oris.run_script(
+        session_id,
+        str(payload.get("source") or ""),
+        str(payload.get("profile") or "general"),
+        context,
+    )
     if not result["ok"] and result.get("stage") == "check":
         raise HTTPException(422, result["error"])
     return result
@@ -853,38 +1162,38 @@ async def agent_generate_series(
         shot_count = len(explicit_shots)
     if mode not in oris.MODES:
         raise HTTPException(422, f"Unknown mode {mode!r}")
-    upload_dir = oris.oris_upload_dir(session_id)
-    attachments: list[Path] = []
-    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
-    for f in files or []:
-        if not f.filename:
-            continue
-        ext = Path(f.filename).suffix.lower()
-        if ext not in config.ALLOWED_EXTENSIONS:
-            raise HTTPException(422, f"File type {ext!r} not allowed: {f.filename}")
-        dest = upload_dir / _safe_name(f.filename)
-        if dest.exists():
-            dest = upload_dir / f"{uuid.uuid4().hex[:6]}_{_safe_name(f.filename)}"
-        size = 0
-        with dest.open("wb") as out:
-            while chunk := await f.read(1024 * 1024):
-                size += len(chunk)
-                if size > max_bytes:
-                    dest.unlink(missing_ok=True)
-                    raise HTTPException(413, f"{f.filename} exceeds {config.MAX_UPLOAD_MB} MB")
-                out.write(chunk)
-        attachments.append(dest)
-    result = oris.generate_series_jobs(session_id, {
-        "topic": topic.strip(), "shot_count": shot_count, "mode": mode,
-        "model_type": model_type or oris.TEMPLATES.get(mode, {}).get("model_type", ""),
-        "template": template,
-        "style_prompt": style_prompt, "resolution": resolution,
-        "video_length": video_length, "num_inference_steps": num_inference_steps, "seed": seed,
-        **({"shot_prompts": explicit_shots} if explicit_shots else {}),
-    }, attachments)
+    attachments = await _stream_save_uploads(
+        files,
+        oris.oris_upload_dir(session_id),
+        max_files=None,
+        total_cap_bytes=config.MAX_UPLOAD_MB * 1024 * 1024,
+        dedupe=True,
+    )
+    # Planning + job creation can block (LLM planning): keep it off the loop.
+    result = await asyncio.to_thread(
+        oris.generate_series_jobs,
+        session_id,
+        {
+            "topic": topic.strip(),
+            "shot_count": shot_count,
+            "mode": mode,
+            "model_type": model_type
+            or oris.TEMPLATES.get(mode, {}).get("model_type", ""),
+            "template": template,
+            "style_prompt": style_prompt,
+            "resolution": resolution,
+            "video_length": video_length,
+            "num_inference_steps": num_inference_steps,
+            "seed": seed,
+            **({"shot_prompts": explicit_shots} if explicit_shots else {}),
+        },
+        attachments,
+    )
     if result["status"] == "needs_input":
         raise HTTPException(422, result["summary"])
-    oris.record_series_message(session_id, topic.strip(), result, attachments=attachments)
+    oris.record_series_message(
+        session_id, topic.strip(), result, attachments=attachments
+    )
     return result
 
 

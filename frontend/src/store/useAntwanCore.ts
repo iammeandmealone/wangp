@@ -37,6 +37,18 @@ function listOf<T>(data: ListLike<T>, key: string): T[] {
 const errMsg = (err: unknown, fallback = "Something went wrong."): string =>
   friendlyError(err, fallback);
 
+export interface ComposerDraft {
+  input: string;
+  profile: string;
+  files: File[];
+}
+
+// Mirrors the backend's per-message attachment cap (MAX_AGENT_UPLOAD_FILES):
+// attaching more than this could never be sent successfully.
+const MAX_DRAFT_FILES = 10;
+const PENDING_DRAFT_KEY = "__new__";  // draft typed before any session exists
+const EMPTY_DRAFT: ComposerDraft = { input: "", profile: "general", files: [] };
+
 const NO_JOBS: Job[] = [];
 const NO_MESSAGES: OrisMessage[] = [];
 const NO_SESSIONS: OrisSession[] = [];
@@ -57,8 +69,25 @@ export function useAntwanCore(message: MessageInstance) {
   const scope = [instanceId, apiKey] as const;
   const knownStatusRef = useRef<Record<string, string>>({});
   const streamAbortRef = useRef<AbortController | null>(null);
+  // Single-flight guard for every write: buttons show spinners from the
+  // mutations' isPending flags, but handlers can also be invoked directly
+  // (double-clicks, keyboard shortcuts, App-level actions). A ref Set keyed
+  // by action (stable across renders, unlike isPending snapshots) makes
+  // each write single-flight; job actions key by job so different jobs
+  // can still act in parallel.
+  const inFlightRef = useRef<Set<string>>(new Set());
+  const guard = (key: string) => {
+    if (inFlightRef.current.has(key)) return false;
+    inFlightRef.current.add(key);
+    return true;
+  };
+  const release = (key: string) => { inFlightRef.current.delete(key); };
 
   const [sessionId, setSessionId] = useState<string | null>(null);
+  // Composer drafts (text/profile/attachments) live here, keyed by session,
+  // so they survive leaving the Oris page and switching between the
+  // full-page chat and the copilot panel (both mount unmounting views).
+  const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>({});
   const [liveJobs, setLiveJobs] = useState(false);
   const [formError, setFormError] = useState("");
   const [wangpResult, setWangpResult] = useState<WangpResult | null>(null);
@@ -66,6 +95,10 @@ export function useAntwanCore(message: MessageInstance) {
   const [llmResult, setLlmResult] = useState<LlmResult | null>(null);
   const [agentError, setAgentError] = useState("");
   const [agentSending, setAgentSending] = useState(false);
+
+  // Abort an in-flight chat stream on unmount so the server stops
+  // generating a reply nobody is reading.
+  useEffect(() => () => { streamAbortRef.current?.abort(); }, []);
 
   // ---- reads -------------------------------------------------------------
   const healthQ = useQuery({
@@ -117,6 +150,68 @@ export function useAntwanCore(message: MessageInstance) {
   const sessions: OrisSession[] = sessionsQ.data ?? NO_SESSIONS;
   const messages: OrisMessage[] = (sessionId && sessionQ.data?.messages) || NO_MESSAGES;
 
+  /** Move a pre-session draft into its real session bucket, once. */
+  const claimPendingDraft = useCallback((id: string) => {
+    setDrafts((prev) => {
+      const pending = prev[PENDING_DRAFT_KEY];
+      if (!pending) return prev;
+      const next = { ...prev };
+      delete next[PENDING_DRAFT_KEY];
+      next[id] = pending;
+      return next;
+    });
+  }, []);
+
+  const draftKey = sessionId || PENDING_DRAFT_KEY;
+  const activeDraft = drafts[draftKey] ?? EMPTY_DRAFT;
+  const setDraftInput = (input: string) =>
+    setDrafts((prev) => ({ ...prev, [draftKey]: { ...(prev[draftKey] ?? EMPTY_DRAFT), input } }));
+  const setDraftProfile = (profile: string) =>
+    setDrafts((prev) => ({ ...prev, [draftKey]: { ...(prev[draftKey] ?? EMPTY_DRAFT), profile } }));
+  /** Attach files: deduped by name+size+mtime and capped (store boundary,
+   *  so every entry point — picker, paste, attach-latest — is covered). */
+  const addDraftFiles = (incoming: File[]): number => {
+    if (!incoming.length) return 0;
+    const keyOf = (f: File) => `${f.name}:${f.size}:${f.lastModified}`;
+    const seen = new Set(activeDraft.files.map(keyOf));
+    const accepted: File[] = [];
+    for (const f of incoming) {
+      const k = keyOf(f);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      accepted.push(f);
+    }
+    const room = Math.max(0, MAX_DRAFT_FILES - activeDraft.files.length);
+    const added = accepted.slice(0, room);
+    if (added.length < incoming.length) {
+      message.warning(accepted.length === 0
+        ? "That file is already attached"
+        : `Chat attachments are limited to ${MAX_DRAFT_FILES} files`);
+    }
+    if (added.length) {
+      setDrafts((prev) => {
+        const cur = prev[draftKey] ?? EMPTY_DRAFT;
+        const roomNow = Math.max(0, MAX_DRAFT_FILES - cur.files.length);
+        const filesNow = added.slice(0, roomNow);
+        if (!filesNow.length) return prev;
+        return { ...prev, [draftKey]: { ...cur, files: [...cur.files, ...filesNow] } };
+      });
+    }
+    return added.length;
+  };
+  const removeDraftFile = (index: number) =>
+    setDrafts((prev) => {
+      const cur = prev[draftKey] ?? EMPTY_DRAFT;
+      return { ...prev, [draftKey]: { ...cur, files: cur.files.filter((_, i) => i !== index) } };
+    });
+  /** After sending: clear text+attachments, keep the chosen profile. */
+  const clearDraft = () =>
+    setDrafts((prev) => {
+      const cur = prev[draftKey];
+      if (!cur) return prev;
+      return { ...prev, [draftKey]: { ...cur, input: "", files: [] } };
+    });
+
   const invalidateJobs = useCallback(() => qc.invalidateQueries({ queryKey: ["jobs"] }), [qc]);
   const invalidateSessions = useCallback(() => qc.invalidateQueries({ queryKey: ["sessions"] }), [qc]);
 
@@ -131,56 +226,71 @@ export function useAntwanCore(message: MessageInstance) {
 
   // ---- live job feed (SSE) -------------------------------------------------
   // Keeps progress/stage moving and lets us alert the moment a video finishes;
-  // the 5 s poll above is the fallback.
+  // the 5 s poll above is the fallback while dropped streams reconnect with
+  // exponential backoff (a proxy timeout must not kill live updates forever).
   useEffect(() => {
-    const ctrl = new AbortController();
     let alive = true;
+    let retry = 0;
+    let current: AbortController | null = null;
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     (async () => {
-      try {
-        const res = await fetch("/api/jobs/stream", {
-          headers: authHeaders(),
-          signal: ctrl.signal,
-        });
-        if (!res.ok || !res.body) return;
-        setLiveJobs(true);
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buf = "";
-        while (alive) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          const parts = buf.split("\n\n");
-          buf = parts.pop() || "";
-          for (const part of parts) {
-            const line = part.split("\n").find((l) => l.startsWith("data:"));
-            if (!line) continue;
-            try {
-              const list: unknown = JSON.parse(line.slice(5).trim());
-              if (Array.isArray(list)) {
-                qc.setQueryData<Job[]>(["jobs", ...scope], normalizeJobs(list));
-              }
-            } catch { /* ignore a malformed chunk */ }
+      while (alive) {
+        const ctrl = new AbortController();
+        current = ctrl;
+        try {
+          const res = await fetch("/api/jobs/stream", {
+            headers: authHeaders(),
+            signal: ctrl.signal,
+          });
+          if (!res.ok || !res.body) throw new Error("jobs stream unavailable");
+          setLiveJobs(true);
+          retry = 0;
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = "";
+          while (alive) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            const parts = buf.split("\n\n");
+            buf = parts.pop() || "";
+            for (const part of parts) {
+              const line = part.split("\n").find((l) => l.startsWith("data:"));
+              if (!line) continue;
+              try {
+                const list: unknown = JSON.parse(line.slice(5).trim());
+                if (Array.isArray(list)) {
+                  qc.setQueryData<Job[]>(["jobs", ...scope], normalizeJobs(list));
+                }
+              } catch { /* ignore a malformed chunk */ }
+            }
           }
+        } catch {
+          // Stream blocked/dropped — back off and reconnect below; the 5 s
+          // poll keeps the studio correct in the meantime.
         }
-      } catch {
-        // Stream blocked/unsupported — polling keeps the studio correct.
-      } finally {
-        if (alive) setLiveJobs(false);
+        if (!alive) break;
+        setLiveJobs(false);
+        retry = Math.min(retry + 1, 6);
+        await sleep(Math.min(30_000, 1000 * 2 ** retry));
       }
     })();
-    return () => { alive = false; ctrl.abort(); };
+    return () => { alive = false; current?.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [instanceId, apiKey, qc]);
 
   // Open the first chat once the list loads.
   useEffect(() => {
-    if (!sessionId && sessions.length > 0) setSessionId(sessions[0].id);
-  }, [sessionId, sessions]);
+    if (!sessionId && sessions.length > 0) {
+      claimPendingDraft(sessions[0].id);
+      setSessionId(sessions[0].id);
+    }
+  }, [sessionId, sessions, claimPendingDraft]);
 
   // Alert on transitions we missed while away (queued/running -> terminal).
   useEffect(() => {
     const prev = knownStatusRef.current;
+    const next: Record<string, string> = {};
     for (const j of jobs) {
       const before = prev[j.id];
       if (before && before !== j.status) {
@@ -192,8 +302,9 @@ export function useAntwanCore(message: MessageInstance) {
           message.error(`Job ${String(j.id).slice(0, 8)} failed`);
         }
       }
-      prev[j.id] = j.status;
+      next[j.id] = j.status;
     }
+    knownStatusRef.current = next;  // prune jobs that left the list (bounded memory)
   }, [jobs, message]);
 
   // ---- mutations -----------------------------------------------------------
@@ -213,6 +324,7 @@ export function useAntwanCore(message: MessageInstance) {
   });
 
   const submitJob = useCallback(async (formData: FormData): Promise<boolean> => {
+    if (!guard("createJob")) return false;  // already creating: never queue twice
     setFormError("");
     try {
       await createJobM.mutateAsync(formData);
@@ -223,28 +335,37 @@ export function useAntwanCore(message: MessageInstance) {
     } catch (err) {
       setFormError(errMsg(err, "Failed to create job"));
       return false;
+    } finally {
+      release("createJob");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invalidateJobs, message]);
 
   const validateJob = useCallback(async (formData: FormData) => {
+    if (!guard("validate")) return;
     setFormError("");
     setWangpResult(null);
     try {
       setWangpResult(await validateM.mutateAsync(formData) as WangpResult);
     } catch (err) {
       setFormError(errMsg(err, "Validation failed"));
+    } finally {
+      release("validate");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const runJobAction = useCallback(async (kind: "cancel" | "retry" | "delete", id: string, ok: string) => {
+    const key = `job:${kind}:${id}`;
+    if (!guard(key)) return;
     try {
       await jobActionM.mutateAsync({ kind, id });
       message.success(ok);
       invalidateJobs();
     } catch (err) {
       message.error(errMsg(err));
+    } finally {
+      release(key);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invalidateJobs, message]);
@@ -253,29 +374,40 @@ export function useAntwanCore(message: MessageInstance) {
   const retryJob = useCallback((id: string) => runJobAction("retry", id, "Queued retry"), [runJobAction]);
   const deleteJob = useCallback((id: string) => runJobAction("delete", id, "Deleted"), [runJobAction]);
 
-  const saveCredentials = useCallback(async (payload: Record<string, unknown>) => {
+  // Returns whether the save landed, so callers that chain an action on
+  // the saved config (Setup's test buttons) don't probe stale values.
+  const saveCredentials = useCallback(async (payload: Record<string, unknown>): Promise<boolean> => {
+    if (!guard("saveCred")) return false;
     try {
       await saveCredM.mutateAsync(payload);
       message.success("Saved and applied");
       qc.invalidateQueries({ queryKey: ["health"] });
       qc.invalidateQueries({ queryKey: ["credentials"] });
+      return true;
     } catch (err) {
       message.error(errMsg(err, "Failed to save"));
+      return false;
+    } finally {
+      release("saveCred");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qc, message]);
 
   const testBridge = useCallback(async () => {
+    if (!guard("bridge")) return;
     setBridgeResult(null);
     try {
       setBridgeResult(await bridgeM.mutateAsync() as BridgeResult);
     } catch (err) {
       setBridgeResult({ ok: false, detail: errMsg(err) });
+    } finally {
+      release("bridge");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const testLlm = useCallback(async () => {
+    if (!guard("llm")) return;
     setLlmResult(null);
     try {
       const r = await llmM.mutateAsync() as Record<string, unknown>;
@@ -285,45 +417,64 @@ export function useAntwanCore(message: MessageInstance) {
       setLlmResult({ ok, detail: ok ? `${model} answered${ms}.` : String(r.error || "No response from the model.") });
     } catch (err) {
       setLlmResult({ ok: false, detail: errMsg(err) });
+    } finally {
+      release("llm");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const newSession = useCallback(async () => {
+    if (!guard("newSession")) return;
     try {
       const s = await createSessionM.mutateAsync("New chat");
       await invalidateSessions();
-      if (s?.id) setSessionId(s.id);
+      if (s?.id) {
+        claimPendingDraft(s.id);
+        setSessionId(s.id);
+      }
     } catch (err) {
       setAgentError(errMsg(err));
+    } finally {
+      release("newSession");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [invalidateSessions]);
+  }, [invalidateSessions, claimPendingDraft]);
 
   const deleteSession = useCallback(async () => {
-    if (!sessionId) return;
+    if (!sessionId || !guard("deleteSession")) return;
     try {
       await deleteSessionM.mutateAsync(sessionId);
+      setDrafts((prev) => {
+        if (!(sessionId in prev)) return prev;
+        const next = { ...prev };
+        delete next[sessionId];
+        return next;
+      });
       setSessionId(null);
       qc.removeQueries({ queryKey: ["session", sessionId] });
       invalidateSessions();
     } catch (err) {
       setAgentError(errMsg(err));
+    } finally {
+      release("deleteSession");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invalidateSessions, qc, sessionId]);
 
   const sendToOris = useCallback(async (text: string, profile: string, files: File[] = []) => {
+    if (!guard("chat")) return;
     setAgentError("");
     let sid = sessionId;
     if (!sid) {
       try {
         const s = await createSessionM.mutateAsync(text.slice(0, 40));
         sid = s.id;
+        claimPendingDraft(sid);
         setSessionId(sid);
         invalidateSessions();
       } catch (err) {
         setAgentError(errMsg(err));
+        release("chat");
         return;
       }
     }
@@ -395,9 +546,14 @@ export function useAntwanCore(message: MessageInstance) {
       invalidateJobs();
     } catch (err) {
       if (!(err instanceof Error && err.name === "AbortError")) setAgentError(errMsg(err, "Chat error"));
+      // The optimistic bubbles must not outlive a failed/aborted send (Stop
+      // button, network drop): the server transcript — user message kept,
+      // reply stopped — is the truth, so resync from it.
+      qc.invalidateQueries({ queryKey: ["session", chat] });
     } finally {
       setAgentSending(false);
       streamAbortRef.current = null;
+      release("chat");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invalidateJobs, invalidateSessions, patchMessages, qc, sessionId]);
@@ -410,14 +566,20 @@ export function useAntwanCore(message: MessageInstance) {
     const clean = (nextKey || "").trim();
     persistApiKey(clean);
     setApiKeyState(clean);
+    setDrafts({});  // drafts belong to the old key's scope
+    knownStatusRef.current = {};  // completion alerts restart cleanly per scope
     message.success(clean ? "Access key saved in browser" : "Access key cleared");
   }, [message]);
 
   const switchInstance = useCallback((nextId: string) => {
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
+    setAgentSending(false);
     const clean = persistInstanceId(nextId);
     setInstanceIdState(clean);
     setApiKeyState(getApiKey());
     setSessionId(null);
+    setDrafts({});  // drafts belong to the old instance
     knownStatusRef.current = {};
     message.success(`Switched to instance "${clean}"`);
   }, [message]);
@@ -441,8 +603,10 @@ export function useAntwanCore(message: MessageInstance) {
     credSaving: saveCredM.isPending, bridgeTesting: bridgeM.isPending, bridgeResult,
     llmTesting: llmM.isPending, llmResult, testLlm,
     saveCredentials, testBridge,
-    sessions, sessionId, setSessionId, messages, agentSending, agentError,
+    sessions, sessionsLoading: sessionsQ.isPending, sessionId, setSessionId, messages, agentSending, agentError,
     newSession, deleteSession, sendToOris, stopOris,
+    draftInput: activeDraft.input, draftProfile: activeDraft.profile, draftFiles: activeDraft.files,
+    setDraftInput, setDraftProfile, addDraftFiles, removeDraftFile, clearDraft,
     ...derived,
   };
 }

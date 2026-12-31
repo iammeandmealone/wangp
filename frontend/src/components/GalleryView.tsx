@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Button, Card, Col, Empty, Input, Modal, Row, Select, Space, Typography, message } from "antd";
-import { CopyOutlined, DownloadOutlined, ExpandOutlined, SearchOutlined } from "@ant-design/icons";
+import { Button, Card, Col, Modal, Row, Space, Typography } from "antd";
+import { DownloadOutlined, ExpandOutlined } from "@ant-design/icons";
+
+import { api } from "../api";
+import { CopyButton, EmptyState, LazyVideo, ModeFilterSelect, PromptSearchInput, VIDEO_FILE_RE, useSessionState } from "./ui";
 import type { Job } from "../types";
 
 interface GalleryItem {
@@ -19,9 +22,13 @@ interface GalleryViewProps {
 const { Paragraph } = Typography;
 
 export default function GalleryView({ jobs = [], onGoCreate }: GalleryViewProps) {
-  const [modeFilter, setModeFilter] = useState("all");
-  const [search, setSearch] = useState("");
-  const [previewItem, setPreviewItem] = useState<GalleryItem | null>(null);
+  // Filters survive navigating away and back (session storage).
+  const [modeFilter, setModeFilter] = useSessionState("wangp:gallery:mode", "all");
+  const [search, setSearch] = useSessionState("wangp:gallery:search", "");
+  // Preview tracks the item key, resolved against the live items list
+  // below: if the job/output disappears, the modal closes itself instead
+  // of showing a dead video from a stale snapshot.
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
 
   const items = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -32,50 +39,42 @@ export default function GalleryView({ jobs = [], onGoCreate }: GalleryViewProps)
       if (q && !(j.prompt || "").toLowerCase().includes(q)) continue;
       // The jobs list exposes output basenames (output_names); files are served per job.
       for (const name of j.output_names || []) {
-        const url = `/api/jobs/${j.id}/files/${encodeURIComponent(name)}`;
-        if (!String(url).match(/\.(mp4|webm|mov)$/i)) continue;
-        out.push({ key: `${j.id}-${name}`, url, prompt: j.prompt || "", jobId: j.id });
+        if (!VIDEO_FILE_RE.test(name)) continue;
+        out.push({ key: `${j.id}-${name}`, url: api.jobOutputUrl(j.id, name), prompt: j.prompt || "", jobId: j.id });
       }
     }
     return out;
   }, [jobs, modeFilter, search]);
 
-  if (items.length === 0 && modeFilter === "all") {
-    return (
-      <Empty description="Completed videos will appear here" style={{ padding: "48px 0" }}>
-        <Button type="primary" onClick={onGoCreate}>Create a video</Button>
-      </Empty>
-    );
-  }
+  const previewItem = previewKey ? items.find((i) => i.key === previewKey) || null : null;
+
+  const hasCompleted = jobs.some(
+    (j) => j.status === "completed" && (j.output_names || []).some((n) => VIDEO_FILE_RE.test(n)),
+  );
 
   return (
     <div className="wv-section-wrap">
       <div className="wv-toolbar">
         <Space wrap>
-          <Select
-            value={modeFilter}
-            onChange={(v: string) => setModeFilter(v)}
-            style={{ width: 150 }}
-            options={[
-              { value: "all", label: "All modes" },
-              { value: "text_to_video", label: "Text → Video" },
-              { value: "image_to_video", label: "Image → Video" },
-              { value: "video_recreate", label: "Recreate" },
-            ]}
-          />
-          <Input.Search
-            allowClear
-            placeholder="Search prompts…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{ width: 220 }}
-          />
+          <ModeFilterSelect value={modeFilter} onChange={setModeFilter} />
+          <PromptSearchInput value={search} onChange={setSearch} />
           <span>{items.length} {items.length === 1 ? "video" : "videos"}</span>
         </Space>
         <Button icon={<DownloadOutlined />} href="/api/gallery/download-all" download="antwan-gallery.zip">
           Download all (ZIP)
         </Button>
       </div>
+      {items.length === 0 ? (
+        hasCompleted ? (
+          <EmptyState description="No videos match your search or filters">
+            <Button onClick={() => { setSearch(""); setModeFilter("all"); }}>Clear search &amp; filters</Button>
+          </EmptyState>
+        ) : (
+          <EmptyState description="Completed videos will appear here">
+            <Button type="primary" onClick={onGoCreate}>Create a video</Button>
+          </EmptyState>
+        )
+      ) : (
       <Row gutter={[16, 16]}>
         {items.map((item, idx) => (
           <Col xs={24} sm={12} lg={8} key={item.key}>
@@ -85,37 +84,33 @@ export default function GalleryView({ jobs = [], onGoCreate }: GalleryViewProps)
               transition={{ duration: 0.18, delay: Math.min(idx * 0.03, 0.18) }}
             >
             <Card className="wv-gallery-card" bodyStyle={{ padding: 12 }}>
-              <video src={item.url} controls preload="metadata" className="wv-video-preview" />
+              <LazyVideo src={item.url} className="wv-video-preview" />
               <Paragraph ellipsis={{ rows: 2 }} style={{ margin: "8px 0" }}>
                 {item.prompt || "Untitled video"}
               </Paragraph>
               <Space size="small" wrap>
-                <Button size="small" icon={<ExpandOutlined />} onClick={() => setPreviewItem(item)}>
+                <Button size="small" icon={<ExpandOutlined />} onClick={() => setPreviewKey(item.key)}>
                   Preview
                 </Button>
                 <Button size="small" icon={<DownloadOutlined />} href={item.url} download>
                   Download
                 </Button>
-                <Button
-                  size="small"
-                  icon={<CopyOutlined />}
-                  onClick={() => {
-                    const abs = new URL(item.url, window.location.origin).href;
-                    navigator.clipboard?.writeText(abs).then(() => message.success("Link copied"));
-                  }}
-                >
-                  Copy link
-                </Button>
+                <CopyButton
+                  text={new URL(item.url, window.location.origin).href}
+                  label="Copy link"
+                  successText="Link copied"
+                />
               </Space>
             </Card>
             </motion.div>
           </Col>
         ))}
       </Row>
+      )}
 
       <Modal
         open={Boolean(previewItem)}
-        onCancel={() => setPreviewItem(null)}
+        onCancel={() => setPreviewKey(null)}
         footer={null}
         width={820}
         title="Video preview"
@@ -135,15 +130,12 @@ export default function GalleryView({ jobs = [], onGoCreate }: GalleryViewProps)
               <Button type="primary" icon={<DownloadOutlined />} href={previewItem.url} download>
                 Download
               </Button>
-              <Button
-                icon={<CopyOutlined />}
-                onClick={() => {
-                  const abs = new URL(previewItem.url, window.location.origin).href;
-                  navigator.clipboard?.writeText(abs).then(() => message.success("Link copied"));
-                }}
-              >
-                Copy link
-              </Button>
+              <CopyButton
+                size="middle"
+                text={new URL(previewItem.url, window.location.origin).href}
+                label="Copy link"
+                successText="Link copied"
+              />
             </Space>
           </div>
         )}

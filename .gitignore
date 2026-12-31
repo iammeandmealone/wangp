@@ -27,3 +27,6 @@ WanGP/
 tests/data/
 
 e2e/node_modules/
+
+# pipeline bundle builds (tools/build_pipeline_bundle.py)
+dist/

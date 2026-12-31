@@ -3,6 +3,7 @@
 Oris is built with official Deepy as reference; /api/oris/* and
 /api/deepy/* remain working aliases of /api/oris/*.
 """
+
 import os
 import sys
 import time
@@ -10,7 +11,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 os.environ.setdefault("WANGP_MODE", "live")
-os.environ.setdefault("DATA_DIR", str(Path(__file__).resolve().parents[1] / "data" / "test"))
+os.environ.setdefault(
+    "DATA_DIR", str(Path(__file__).resolve().parents[1] / "data" / "test")
+)
 
 from fastapi.testclient import TestClient  # noqa: E402
 from app.main import app  # noqa: E402
@@ -26,11 +29,24 @@ def _tiny_mp4() -> bytes:
         import subprocess
         import tempfile
         from imageio_ffmpeg import get_ffmpeg_exe
+
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "ref.mp4"
-            subprocess.run([get_ffmpeg_exe(), "-y", "-f", "lavfi", "-i",
-                            "color=c=red:s=160x90:d=0.5:r=12", "-pix_fmt", "yuv420p", str(p)],
-                           check=True, capture_output=True)
+            subprocess.run(
+                [
+                    get_ffmpeg_exe(),
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=red:s=160x90:d=0.5:r=12",
+                    "-pix_fmt",
+                    "yuv420p",
+                    str(p),
+                ],
+                check=True,
+                capture_output=True,
+            )
             _TINY_MP4 = p.read_bytes()
     return _TINY_MP4
 
@@ -52,7 +68,11 @@ def new_session(client):
 
 
 def send(client, sid, message, **kw):
-    r = client.post(f"/api/oris/sessions/{sid}/messages", data={"message": message, "context": "{}"}, **kw)
+    r = client.post(
+        f"/api/oris/sessions/{sid}/messages",
+        data={"message": message, "context": "{}"},
+        **kw,
+    )
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -61,25 +81,56 @@ def test_tools_and_health():
     from app.oris import AGENT_NAME
     from app.antwan import AGENT_NAME as ORIS_NAME  # former-name shim still works
     from app.agent import AGENT_NAME as SHIM_NAME  # pre-Oris import path still works
+
     assert AGENT_NAME == ORIS_NAME == SHIM_NAME == "Oris"
     with TestClient(app) as client:
         body = client.get("/api/oris/tools").json()
         names = {t["name"] for t in body["tools"]}
-        assert names == {"plan_shots", "build_settings", "generate_video",
-                         "generate_series", "check_job", "list_jobs",
-                         "list_models", "model_info", "validate_settings",
-                         "inspect_media", "regenerate_job", "list_templates",
-                         "list_presets", "wait_for_job", "chain_jobs", "set_default_template",
-                         "clear_default_template", "cancel_job", "delete_job"}
-        assert body["agent"]["name"] == "Oris" and "discover" in body["agent"]["workflow"][0]
+        assert names == {
+            "plan_shots",
+            "build_settings",
+            "generate_video",
+            "generate_series",
+            "check_job",
+            "list_jobs",
+            "list_models",
+            "model_info",
+            "validate_settings",
+            "inspect_media",
+            "regenerate_job",
+            "list_templates",
+            "list_presets",
+            "wait_for_job",
+            "chain_jobs",
+            "set_default_template",
+            "clear_default_template",
+            "cancel_job",
+            "delete_job",
+            "remember_memory",
+            "recall_memory",
+            "forget_memory",
+        }
+        assert (
+            body["agent"]["name"] == "Oris"
+            and "discover" in body["agent"]["workflow"][0]
+        )
         # former-name alias routes still respond identically
         assert client.get("/api/antwan/tools").status_code == 200
         assert client.get("/api/agent/tools").status_code == 200
         assert client.get("/api/deepy/tools").status_code == 200
         h = client.get("/api/health").json()
-        assert h["app"]["name"] == "Antwan" and h["model"]["name"] == "Oris"  # Antwan = app, Oris = model
-        assert h["oris"]["name"] == "Oris" and h["oris"]["planner"] == "local"  # no ORIS_/ANTWAN_LLM key in tests
-        assert h["antwan"] == h["oris"] and h["agent"] == h["oris"] and h["deepy"] == h["oris"] and h["model"] == h["oris"]  # compat aliases
+        assert (
+            h["app"]["name"] == "Antwan" and h["model"]["name"] == "Oris"
+        )  # Antwan = app, Oris = model
+        assert (
+            h["oris"]["name"] == "Oris" and h["oris"]["planner"] == "local"
+        )  # no ORIS_/ANTWAN_LLM key in tests
+        assert (
+            h["antwan"] == h["oris"]
+            and h["agent"] == h["oris"]
+            and h["deepy"] == h["oris"]
+            and h["model"] == h["oris"]
+        )  # compat aliases
 
 
 def test_oris_migrates_antwan_tables_and_preferences(tmp_path, monkeypatch):
@@ -103,7 +154,8 @@ def test_oris_migrates_antwan_tables_and_preferences(tmp_path, monkeypatch):
         INSERT INTO antwan_sessions VALUES ('old-session-1', 'old chat', 't', 't');
         INSERT INTO antwan_preferences VALUES ('old-session-1', 'default_template', 'VACE Edit');
     """)
-    c.commit(); c.close()
+    c.commit()
+    c.close()
 
     monkeypatch.setattr(cfg, "DB_PATH", db_path)
     monkeypatch.setattr(cfg, "DATA_DIR", tmp_path)
@@ -111,7 +163,9 @@ def test_oris_migrates_antwan_tables_and_preferences(tmp_path, monkeypatch):
     assert session is not None and session["title"] == "old chat"
     assert oris._default_template("old-session-1") == "VACE Edit"
     c = sqlite3.connect(db_path)
-    tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    tables = {
+        r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
     assert "oris_sessions" in tables and "antwan_preferences" not in tables
     c.close()
 
@@ -124,9 +178,21 @@ def test_oris_llm_consolidated_to_one_default_model():
     import app.config as cfg
     from app import oris
 
-    keys = ["ORIS_LLM_MODEL", "ORIS_LLM_API_KEY", "ORIS_LLM_BASE_URL", "ORIS_LLM_FALLBACK_MODEL",
-            "ANTWAN_LLM_MODEL", "ANTWAN_LLM_API_KEY", "ANTWAN_LLM_BASE_URL", "ANTWAN_LLM_FALLBACK_MODEL", "OPENAI_API_KEY",
-            "AGENT_LLM_MODEL", "AGENT_LLM_API_KEY", "DEEPY_LLM_MODEL", "DEEPY_LLM_API_KEY"]
+    keys = [
+        "ORIS_LLM_MODEL",
+        "ORIS_LLM_API_KEY",
+        "ORIS_LLM_BASE_URL",
+        "ORIS_LLM_FALLBACK_MODEL",
+        "ANTWAN_LLM_MODEL",
+        "ANTWAN_LLM_API_KEY",
+        "ANTWAN_LLM_BASE_URL",
+        "ANTWAN_LLM_FALLBACK_MODEL",
+        "OPENAI_API_KEY",
+        "AGENT_LLM_MODEL",
+        "AGENT_LLM_API_KEY",
+        "DEEPY_LLM_MODEL",
+        "DEEPY_LLM_API_KEY",
+    ]
     saved = {k: os.environ.get(k) for k in keys}
 
     def restore():
@@ -152,7 +218,11 @@ def test_oris_llm_consolidated_to_one_default_model():
         importlib.reload(cfg)
         assert cfg.ORIS_LLM_MODEL == cfg.ORIS_LLM_MODEL_DEFAULT == "gpt-4o"
         assert cfg.ANTWAN_LLM_MODEL == "gpt-4o"  # former-name alias stays in sync
-        assert cfg.ORIS_LLM_FALLBACK_MODEL == cfg.ORIS_LLM_FALLBACK_MODEL_DEFAULT == "gpt-4o-mini"
+        assert (
+            cfg.ORIS_LLM_FALLBACK_MODEL
+            == cfg.ORIS_LLM_FALLBACK_MODEL_DEFAULT
+            == "gpt-4o-mini"
+        )
         conf = oris.llm_configured()
         assert conf["configured"] is True and conf["model"] == "gpt-4o"
         assert conf["fallback_model"] == "gpt-4o-mini"
@@ -169,7 +239,9 @@ def test_oris_llm_consolidated_to_one_default_model():
         os.environ["ORIS_LLM_BASE_URL"] = "http://localhost:11434/v1"
         os.environ.pop("ANTWAN_LLM_API_KEY")
         importlib.reload(cfg)
-        assert cfg.ORIS_LLM_MODEL == "llama3.1" and cfg.ORIS_LLM_BASE_URL.endswith("11434/v1")
+        assert cfg.ORIS_LLM_MODEL == "llama3.1" and cfg.ORIS_LLM_BASE_URL.endswith(
+            "11434/v1"
+        )
     finally:
         restore()
 
@@ -198,7 +270,9 @@ def test_agent_plans_shots_without_generating():
     with TestClient(app) as client:
         sid = new_session(client)
         before = len(client.get("/api/jobs").json()["jobs"])
-        out = send(client, sid, "Plan a 3-shot storyboard for an ad about a coffee brand")
+        out = send(
+            client, sid, "Plan a 3-shot storyboard for an ad about a coffee brand"
+        )
         plan = [s for s in out["steps"] if s["tool"] == "plan_shots"][0]
         assert plan["status"] == "done" and len(plan["shots"]) == 3, plan
         assert len(client.get("/api/jobs").json()["jobs"]) == before  # nothing queued
@@ -211,8 +285,12 @@ def test_agent_recreate_needs_attached_video():
         gen = [s for s in out["steps"] if s["tool"] == "generate_video"]
         assert gen and gen[0]["status"] == "needs_input", out["steps"]
         # with the video attached it queues a recreate job (live mode transforms it)
-        out2 = send(client, sid, "Recreate this video as a rainy neon night scene",
-                    files=[("files", ("ref.mp4", _tiny_mp4(), "video/mp4"))])
+        out2 = send(
+            client,
+            sid,
+            "Recreate this video as a rainy neon night scene",
+            files=[("files", ("ref.mp4", _tiny_mp4(), "video/mp4"))],
+        )
         gen2 = [s for s in out2["steps"] if s["tool"] == "generate_video"][0]
         assert gen2["status"] == "queued", gen2
         job = wait_for(client, gen2["job_id"])
@@ -222,10 +300,15 @@ def test_agent_recreate_needs_attached_video():
 def test_agent_series_endpoint_queues_shots_in_order():
     with TestClient(app) as client:
         sid = new_session(client)
-        r = client.post(f"/api/oris/sessions/{sid}/series", data={
-            "topic": "a robot learning to surf", "shot_count": 3, "mode": "text_to_video",
-            "style_prompt": "same robot, same cinematic style",
-        })
+        r = client.post(
+            f"/api/oris/sessions/{sid}/series",
+            data={
+                "topic": "a robot learning to surf",
+                "shot_count": 3,
+                "mode": "text_to_video",
+                "style_prompt": "same robot, same cinematic style",
+            },
+        )
         assert r.status_code == 201, r.text
         body = r.json()
         assert body["series_id"] and len(body["shots"]) == 3, body
@@ -235,7 +318,9 @@ def test_agent_series_endpoint_queues_shots_in_order():
             assert job["status"] == "succeeded", job
             jobs.append(job)
         assert {j["series_id"] for j in jobs} == {body["series_id"]}
-        assert [j["shot_index"] for j in sorted(jobs, key=lambda j: j["shot_index"])] == [0, 1, 2]
+        assert [
+            j["shot_index"] for j in sorted(jobs, key=lambda j: j["shot_index"])
+        ] == [0, 1, 2]
         assert all(j["shot_count"] == 3 and "robot" in j["series_title"] for j in jobs)
         # series was recorded in the chat session
         saved = client.get(f"/api/oris/sessions/{sid}").json()
@@ -245,17 +330,25 @@ def test_agent_series_endpoint_queues_shots_in_order():
 def test_agent_series_recreate_needs_video():
     with TestClient(app) as client:
         sid = new_session(client)
-        r = client.post(f"/api/oris/sessions/{sid}/series", data={
-            "topic": "neon remake", "shot_count": 2, "mode": "video_recreate"})
+        r = client.post(
+            f"/api/oris/sessions/{sid}/series",
+            data={"topic": "neon remake", "shot_count": 2, "mode": "video_recreate"},
+        )
         assert r.status_code == 422, r.text  # no reference video attached
 
 
 def test_agent_chat_series_request():
     with TestClient(app) as client:
         sid = new_session(client)
-        out = send(client, sid, "Make a series of 3 videos about a robot learning to surf")
+        out = send(
+            client, sid, "Make a series of 3 videos about a robot learning to surf"
+        )
         series = [s for s in out["steps"] if s["tool"] == "generate_series"]
-        assert series and series[0]["status"] == "queued" and len(series[0].get("job_ids", [])) == 3, out["steps"]
+        assert (
+            series
+            and series[0]["status"] == "queued"
+            and len(series[0].get("job_ids", [])) == 3
+        ), out["steps"]
         for jid in series[0]["job_ids"]:
             assert wait_for(client, jid)["series_id"] == series[0]["series_id"]
 
@@ -279,8 +372,12 @@ def test_agent_discovers_models_and_alias_paths_still_work():
 def test_agent_spoken_model_name_steers_generation():
     with TestClient(app) as client:
         sid = new_session(client)
-        out = send(client, sid, "Use VACE to recreate this as a rainy neon night",
-                   files=[("files", ("ref.mp4", _tiny_mp4(), "video/mp4"))])
+        out = send(
+            client,
+            sid,
+            "Use VACE to recreate this as a rainy neon night",
+            files=[("files", ("ref.mp4", _tiny_mp4(), "video/mp4"))],
+        )
         gen = [s for s in out["steps"] if s["tool"] == "generate_video"][0]
         assert gen["status"] == "queued", gen
         job = wait_for(client, gen["job_id"])
@@ -295,11 +392,18 @@ def test_agent_templates_preflight_inspect_and_regenerate():
     with TestClient(app) as client:
         sid = new_session(client)
         # template + auto-preflight ride along on generation steps
-        out = send(client, sid, "Use VACE to recreate this as a rainy neon night",
-                   files=[("files", ("ref.mp4", _tiny_mp4(), "video/mp4"))])
+        out = send(
+            client,
+            sid,
+            "Use VACE to recreate this as a rainy neon night",
+            files=[("files", ("ref.mp4", _tiny_mp4(), "video/mp4"))],
+        )
         gen = [s for s in out["steps"] if s["tool"] == "generate_video"][0]
         assert "VACE Edit" in gen["summary"], gen
-        assert gen["preflight"]["ok"] is True and gen["preflight"]["template"] == "VACE Edit", gen
+        assert (
+            gen["preflight"]["ok"] is True
+            and gen["preflight"]["template"] == "VACE Edit"
+        ), gen
         first_job = wait_for(client, gen["job_id"])
         assert first_job["status"] == "succeeded", first_job
 
@@ -312,14 +416,18 @@ def test_agent_templates_preflight_inspect_and_regenerate():
         # inspect the finished result (media details in the summary)
         out_i = send(client, sid, "Inspect the latest result")
         ins = [s for s in out_i["steps"] if s["tool"] == "inspect_media"][0]
-        assert ins["status"] == "done" and first_job["output_names"][0] in ins["summary"], ins
+        assert (
+            ins["status"] == "done" and first_job["output_names"][0] in ins["summary"]
+        ), ins
 
         # regenerate = a new take with a fresh seed, same job otherwise
         out_r = send(client, sid, "Regenerate the latest job with a new seed")
         reg = [s for s in out_r["steps"] if s["tool"] == "regenerate_job"][0]
         assert reg["status"] == "queued" and reg["job_id"] != first_job["id"], reg
         take2 = wait_for(client, reg["job_id"])
-        assert take2["status"] == "succeeded" and take2["prompt"] == first_job["prompt"], take2
+        assert (
+            take2["status"] == "succeeded" and take2["prompt"] == first_job["prompt"]
+        ), take2
 
 
 def test_antwan_lists_templates_and_remembers_default_template():
@@ -329,34 +437,55 @@ def test_antwan_lists_templates_and_remembers_default_template():
         out = send(client, sid, "What templates do you have?")
         step = [s for s in out["steps"] if s["tool"] == "list_templates"][0]
         assert step["status"] == "done" and "VACE Edit" in step["summary"], step
-        assert {t["name"] for t in step["templates"]} >= {"Video Generator", "VACE Edit"}
+        assert {t["name"] for t in step["templates"]} >= {
+            "Video Generator",
+            "VACE Edit",
+        }
         assert step["default_template"] == ""  # nothing remembered yet in this chat
 
         # remember a default template for this chat (configured template)
         out2 = send(client, sid, "Always use VACE Edit for recreates")
         setstep = [s for s in out2["steps"] if s["tool"] == "set_default_template"][0]
-        assert setstep["status"] == "done" and setstep["template"] == "VACE Edit", setstep
+        assert (
+            setstep["status"] == "done" and setstep["template"] == "VACE Edit"
+        ), setstep
 
         # ...which now steers a recreate that doesn't name a model
-        out3 = send(client, sid, "Recreate this video as a rainy neon night scene",
-                    files=[("files", ("ref.mp4", _tiny_mp4(), "video/mp4"))])
+        out3 = send(
+            client,
+            sid,
+            "Recreate this video as a rainy neon night scene",
+            files=[("files", ("ref.mp4", _tiny_mp4(), "video/mp4"))],
+        )
         gen = [s for s in out3["steps"] if s["tool"] == "generate_video"][0]
-        assert "VACE Edit" in gen["summary"] and gen["preflight"]["template"] == "VACE Edit", gen
+        assert (
+            "VACE Edit" in gen["summary"]
+            and gen["preflight"]["template"] == "VACE Edit"
+        ), gen
         job = wait_for(client, gen["job_id"])
         assert job["model_type"] == "vace_14B", job
 
         # forgetting the default returns to the mode's standard template
         out4 = send(client, sid, "Forget my default template")
-        assert [s for s in out4["steps"] if s["tool"] == "clear_default_template"][0]["status"] == "done"
-        out5 = send(client, sid, "Recreate this video as a rainy neon night scene",
-                    files=[("files", ("ref.mp4", _tiny_mp4(), "video/mp4"))])
+        assert [s for s in out4["steps"] if s["tool"] == "clear_default_template"][0][
+            "status"
+        ] == "done"
+        out5 = send(
+            client,
+            sid,
+            "Recreate this video as a rainy neon night scene",
+            files=[("files", ("ref.mp4", _tiny_mp4(), "video/mp4"))],
+        )
         gen5 = [s for s in out5["steps"] if s["tool"] == "generate_video"][0]
         assert "VACE Edit" not in gen5["summary"], gen5
         assert wait_for(client, gen5["job_id"])["model_type"] == "bernini"
 
 
 def _make_direct_video(client, prompt="a cat on the moon"):
-    r = client.post("/api/jobs", data={"prompt": prompt, "mode": "text_to_video", "video_length": 25})
+    r = client.post(
+        "/api/jobs",
+        data={"prompt": prompt, "mode": "text_to_video", "video_length": 25},
+    )
     assert r.status_code == 201, r.text
     job = wait_for(client, r.json()["id"])
     assert job["status"] == "succeeded" and job["output_names"], job
@@ -369,8 +498,12 @@ def test_antwan_recreates_previous_video_without_attachment():
         sid = new_session(client)
         # Deepy-style media reference: no upload needed, Oris resolves
         # "the previous video" to the latest finished job's output.
-        out = send(client, sid, "Recreate the previous video as a rainy neon night scene")
-        assert "previous video" in out["assistant_message"]["content"].lower(), out["assistant_message"]
+        out = send(
+            client, sid, "Recreate the previous video as a rainy neon night scene"
+        )
+        assert "previous video" in out["assistant_message"]["content"].lower(), out[
+            "assistant_message"
+        ]
         gen = [s for s in out["steps"] if s["tool"] == "generate_video"][0]
         assert gen["status"] == "queued", gen
         job = wait_for(client, gen["job_id"])
@@ -381,8 +514,14 @@ def test_antwan_uses_frame_from_previous_video_and_animates():
     with TestClient(app) as client:
         _make_direct_video(client, "waves at sunrise")
         sid = new_session(client)
-        out = send(client, sid, "Take the frame at 0 seconds from the previous video and animate it with moving waves")
-        assert "frame at 0s" in out["assistant_message"]["content"].lower(), out["assistant_message"]
+        out = send(
+            client,
+            sid,
+            "Take the frame at 0 seconds from the previous video and animate it with moving waves",
+        )
+        assert "frame at 0s" in out["assistant_message"]["content"].lower(), out[
+            "assistant_message"
+        ]
         gen = [s for s in out["steps"] if s["tool"] == "generate_video"][0]
         assert gen["status"] == "queued", gen
         job = wait_for(client, gen["job_id"])
@@ -391,15 +530,433 @@ def test_antwan_uses_frame_from_previous_video_and_animates():
 
 def test_agent_local_planner_modes():
     from app.oris import local_plan
+
     # image attached + animate -> image_to_video
     plan = local_plan("Animate this image, waves moving", [Path("/tmp/x.png")])
     params = [s["params"] for s in plan["steps"] if s["tool"] == "generate_video"][0]
     assert params["mode"] == "image_to_video"
     # unknown / empty-ish -> still a safe text_to_video plan, valid tools only
     plan = local_plan("hello there friend", [])
-    assert all(s["tool"] in {"plan_shots", "build_settings", "generate_video",
-                             "generate_series", "check_job", "list_jobs",
-                             "list_models", "model_info", "validate_settings",
-                             "inspect_media", "regenerate_job", "list_templates",
-                             "set_default_template", "clear_default_template"}
-           for s in plan["steps"])
+    assert all(
+        s["tool"]
+        in {
+            "plan_shots",
+            "build_settings",
+            "generate_video",
+            "generate_series",
+            "check_job",
+            "list_jobs",
+            "list_models",
+            "model_info",
+            "validate_settings",
+            "inspect_media",
+            "regenerate_job",
+            "list_templates",
+            "set_default_template",
+            "clear_default_template",
+            "remember_memory",
+            "recall_memory",
+            "forget_memory",
+        }
+        for s in plan["steps"]
+    )
+
+
+def test_oris_memory_across_sessions_and_forgetting():
+    """Studio-wide memory: remember in one chat, recall/forget in another."""
+    import uuid
+
+    tag = "zz" + uuid.uuid4().hex[:8]
+    text = f"I prefer vertical reels {tag}"
+    with TestClient(app) as client:
+        s1 = new_session(client)
+        out = send(client, s1, f"Remember that I prefer vertical reels {tag}")
+        step = [s for s in out["steps"] if s["tool"] == "remember_memory"][0]
+        assert step["status"] == "done" and step["memory"]["kind"] == "preference", step
+        assert tag in step["summary"]
+
+        # a different chat sees it (all chats, unlike the per-chat template)
+        s2 = new_session(client)
+        out2 = send(client, s2, "What do you remember?")
+        step2 = [s for s in out2["steps"] if s["tool"] == "recall_memory"][0]
+        assert step2["status"] == "done" and tag in step2["summary"], step2
+        assert any(m["text"] == text for m in step2["memories"])
+
+        # the REST list agrees, and the old-names aliases work too
+        listed = client.get("/api/oris/memories", params={"query": tag}).json()[
+            "memories"
+        ]
+        assert len(listed) == 1 and listed[0]["id"] == step["memory_id"], listed
+        assert (
+            client.get("/api/antwan/memories", params={"query": tag}).status_code == 200
+        )
+
+        # forgetting from the other chat removes it everywhere
+        out3 = send(client, s2, f"Forget the {tag} thing")
+        step3 = [s for s in out3["steps"] if s["tool"] == "forget_memory"][0]
+        assert step3["status"] == "done" and tag in step3["summary"], step3
+        assert (
+            client.get("/api/oris/memories", params={"query": tag}).json()["memories"]
+            == []
+        )
+        # forgetting again is a clean error, not a crash
+        out4 = send(client, s2, f"Forget the {tag} thing")
+        assert [s for s in out4["steps"] if s["tool"] == "forget_memory"][0][
+            "status"
+        ] == "error"
+
+
+def test_oris_memory_store_and_api_delete():
+    """Store-level: dedup on repeat, kind sanitisation, id-prefix forget;
+    API: DELETE /api/oris/memories/{id} is 204 once, then 404."""
+    import uuid
+    from app import oris
+
+    tag = "zz" + uuid.uuid4().hex[:8]
+    rec1 = oris.remember_fact(f"Project codename {tag} ships Friday", "bogus-kind")
+    rec2 = oris.remember_fact(f"  project codename {tag} ships friday  ", "fact")
+    assert rec1["created"] and not rec2["created"] and rec1["id"] == rec2["id"]
+    assert rec1["kind"] == "note"  # unknown kinds degrade to note
+    assert tag in oris._memory_context()  # injected into planner prompts
+    with TestClient(app) as client:
+        assert client.delete(f"/api/oris/memories/{rec1['id'][:8]}").status_code == 204
+        assert (
+            client.get("/api/oris/memories", params={"query": tag}).json()["memories"]
+            == []
+        )
+        assert client.delete(f"/api/oris/memories/{rec1['id']}").status_code == 404
+        assert (
+            client.get("/api/deepy/memories", params={"query": tag}).status_code == 200
+        )
+    assert oris.forget_fact(text=f"codename {tag}") is None  # already gone
+
+
+def test_oris_memory_planner_edges():
+    """Empty remember is an error step; 'forget my default template' still
+    routes to the per-chat template tools, not studio memory."""
+    from app import oris
+
+    res = oris.execute_steps(
+        "edge-session", [{"tool": "remember_memory", "params": {}}], []
+    )
+    assert res[0]["status"] == "error"
+    plan = oris.local_plan("Forget my default template", [])
+    assert [s["tool"] for s in plan["steps"]] == ["clear_default_template"]
+    # memory tools are registered and profiled
+    assert {"remember_memory", "recall_memory", "forget_memory"} <= oris.TOOL_NAMES
+    assert "remember_memory" in oris.AGENT_PROFILES["general"]["tools"]
+    assert "remember_memory" in oris.MUTATING_TOOLS
+    assert "recall_memory" not in oris.MUTATING_TOOLS
+
+
+def test_oris_memory_frontend_panel_wired():
+    """The Oris view ships a memory panel backed by the memories API."""
+    root = Path(__file__).resolve().parents[1]
+    api_ts = (root / "frontend/src/api.ts").read_text(encoding="utf-8")
+    panel = root / "frontend/src/components/MemoriesPanel.tsx"
+    oris_view = (root / "frontend/src/components/OrisView.tsx").read_text(
+        encoding="utf-8"
+    )
+    types_ts = (root / "frontend/src/types.ts").read_text(encoding="utf-8")
+    assert "/api/oris/memories" in api_ts and "deleteMemory" in api_ts
+    assert panel.exists()
+    panel_ts = panel.read_text(encoding="utf-8")
+    assert "api.memories" in panel_ts and "api.deleteMemory" in panel_ts
+    assert "MemoriesPanel" in oris_view
+    assert "interface OrisMemory" in types_ts
+
+
+def _isolated_oris(tmp_path, monkeypatch):
+    """Point the Oris store at a throwaway DB under tmp_path (same pattern
+    as the migration test) and return the oris module."""
+    import app.config as cfg
+    from app import oris
+
+    monkeypatch.setattr(cfg, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(cfg, "DATA_DIR", tmp_path)
+    return oris
+
+
+def test_get_session_tolerates_corrupt_stored_json(tmp_path, monkeypatch):
+    """A chat with corrupt/legacy-shaped steps_json must still load (the
+    broken row degrades to empty steps/attachments, not a 500 forever)."""
+    import sqlite3
+
+    oris = _isolated_oris(tmp_path, monkeypatch)
+    s = oris.create_session("chat")
+    oris._add_message(s["id"], "assistant", "hi", steps=[{"tool": "x"}], attachments=[])
+
+    c = sqlite3.connect(tmp_path / "test.db")
+    c.execute(
+        "UPDATE oris_messages SET steps_json='{broken', attachments_json='{\"a\": 1}'"
+    )
+    c.commit()
+    c.close()
+    msg = oris.get_session(s["id"])["messages"][-1]
+    assert msg["steps"] == [] and msg["attachments"] == []
+
+    c = sqlite3.connect(tmp_path / "test.db")
+    c.execute("UPDATE oris_messages SET steps_json='5', attachments_json='[7, null]'")
+    c.commit()
+    c.close()
+    msg = oris.get_session(s["id"])["messages"][-1]
+    assert msg["steps"] == []
+    assert msg["attachments"] == ["7"]  # null entries dropped, rest str()-coerced
+
+
+def test_list_sessions_limit_is_clamped(tmp_path, monkeypatch):
+    oris = _isolated_oris(tmp_path, monkeypatch)
+    for i in range(3):
+        oris.create_session(f"c{i}")
+    assert len(oris.list_sessions(-1)) == 1  # SQLite LIMIT -1 would mean unlimited
+    assert len(oris.list_sessions(10**9)) == 3
+    assert len(oris.list_sessions("bogus")) == 3  # falls back to the default
+    assert len(oris.list_sessions(2)) == 2
+
+
+def test_llm_planners_bound_history_and_message(tmp_path, monkeypatch):
+    """Both LLM paths (single-shot plan + agent loop) send a bounded,
+    well-shaped history: huge stored messages can't blow up the request,
+    garbage entries are dropped, roles are validated."""
+    import json as _json
+
+    oris = _isolated_oris(tmp_path, monkeypatch)
+    monkeypatch.setattr(oris.config, "ORIS_LLM_MODEL", "fake-model")
+    captured = []
+
+    def fake_plan_chat(convo, temperature=0.3):
+        captured.append([dict(m) for m in convo])
+        return (
+            {
+                "choices": [
+                    {"message": {"content": _json.dumps({"reply": "ok", "steps": []})}}
+                ]
+            },
+            "fake",
+        )
+
+    monkeypatch.setattr(oris.llm, "chat", fake_plan_chat)
+
+    history = [
+        {"role": "user", "content": "u" * 5000},
+        {"role": "assistant", "content": "a" * 5000},
+        "garbage",
+        {"role": "system", "content": "s" * 100},
+    ] + [
+        {"role": "user", "content": ("t" * 5000 if i == 3 else f"turn {i}")}
+        for i in range(4)
+    ]
+    planned = oris._llm_plan("m" * 10000, [], history, {})
+    assert planned is not None
+    convo = captured[-1]
+    assert convo[0]["role"] == "system"
+    assert convo[-1] == {"role": "user", "content": "m" * 6000}
+    hist_msgs = convo[1:-1]
+    assert len(hist_msgs) == 5  # last 6 entries, the non-dict one dropped
+    assert all(len(m["content"]) <= 1500 for m in hist_msgs)
+    assert max(len(m["content"]) for m in hist_msgs) == 1500
+    assert all(m["role"] in ("user", "assistant") for m in hist_msgs)
+
+    def fake_final_chat(convo, temperature=0.3):
+        captured.append([dict(m) for m in convo])
+        return (
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": _json.dumps({"thought": "hi", "final": "done"})
+                        }
+                    }
+                ]
+            },
+            "fake",
+        )
+
+    monkeypatch.setattr(oris.llm, "chat", fake_final_chat)
+    out = oris.run_agent_loop("sid", "n" * 9000, [], history, {})
+    assert out is not None and out[0] == "done"
+    convo = captured[-1]
+    assert convo[-1] == {"role": "user", "content": "n" * 6000}
+    assert all(len(m["content"]) <= 1500 for m in convo[1:-1])
+    assert all(m["role"] in ("user", "assistant") for m in convo[1:-1])
+
+
+def test_execute_steps_tolerates_malformed_steps(tmp_path, monkeypatch):
+    """Malformed step entries / non-dict params become contained error
+    results — one bad step never kills the whole execution."""
+    oris = _isolated_oris(tmp_path, monkeypatch)
+    results = oris.execute_steps(
+        "sid",
+        [None, "junk", {"tool": "list_jobs", "params": "not-a-dict"}, {"nope": 1}],
+        [],
+        {},
+    )
+    assert len(results) == 4
+    assert results[0]["status"] == "error" and "Malformed" in results[0]["summary"]
+    assert results[1]["status"] == "error" and "Malformed" in results[1]["summary"]
+    assert results[2]["tool"] == "list_jobs" and results[2]["status"] == "done"
+    assert results[3]["status"] == "error" and "Unknown tool" in results[3]["summary"]
+
+
+def test_handle_message_and_create_session_coerce_inputs(tmp_path, monkeypatch):
+    oris = _isolated_oris(tmp_path, monkeypatch)
+    s = oris.create_session(12345)  # non-str title used to crash on [:80]
+    assert s["title"] == "12345"
+    assert oris.create_session("x" * 500)["title"] == "x" * 80
+
+    out = oris.handle_message(s["id"], None, attachments=[str(tmp_path / "clip.mp4")])
+    assert out["assistant_message"]["role"] == "assistant"
+    assert isinstance(out["assistant_message"]["content"], str)
+    assert out["user_message"]["content"] == ""
+
+
+def test_agent_upload_count_cap_rejects_before_saving(tmp_path, monkeypatch):
+    """More than MAX_AGENT_UPLOAD_FILES attachments in one message is a
+    422 before anything touches disk."""
+    import app.config as cfg
+
+    monkeypatch.setattr(cfg, "DATA_DIR", tmp_path)
+    with TestClient(app) as client:
+        sid = new_session(client)
+        files = [
+            ("files", (f"f{i}.png", b"x", "image/png"))
+            for i in range(cfg.MAX_AGENT_UPLOAD_FILES + 1)
+        ]
+        r = client.post(
+            f"/api/oris/sessions/{sid}/messages",
+            data={"message": "hi", "context": "{}"},
+            files=files,
+        )
+        assert r.status_code == 422, r.text
+        assert "too many files" in r.json()["detail"]
+    upload_dir = tmp_path / "oris_uploads" / sid
+    assert not upload_dir.exists() or not any(upload_dir.iterdir())
+
+
+def test_agent_upload_total_cap_cleans_up_partial_saves(tmp_path, monkeypatch):
+    """Two files each under the per-file cap but over the per-message
+    total -> 413, and the first (already saved) file is removed too."""
+    import app.config as cfg
+
+    monkeypatch.setattr(cfg, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(cfg, "MAX_UPLOAD_MB", 1)
+    with TestClient(app) as client:
+        sid = new_session(client)
+        blob = b"x" * 600_000  # 0.6 MB: under 1 MB alone, over it together
+        files = [
+            ("files", ("a.png", blob, "image/png")),
+            ("files", ("b.png", blob, "image/png")),
+        ]
+        r = client.post(
+            f"/api/oris/sessions/{sid}/messages",
+            data={"message": "hi", "context": "{}"},
+            files=files,
+        )
+        assert r.status_code == 413, r.text
+    upload_dir = tmp_path / "oris_uploads" / sid
+    assert not upload_dir.exists() or not any(upload_dir.iterdir())
+
+
+def test_agent_upload_single_small_file_still_works(tmp_path, monkeypatch):
+    import app.config as cfg
+
+    monkeypatch.setattr(cfg, "DATA_DIR", tmp_path)
+    with TestClient(app) as client:
+        sid = new_session(client)
+        r = client.post(
+            f"/api/oris/sessions/{sid}/messages",
+            data={"message": "what can you do?", "context": "{}"},
+            files=[("files", ("pic.png", b"tiny-png-bytes", "image/png"))],
+        )
+        assert r.status_code == 200, r.text
+    saved = list((tmp_path / "oris_uploads" / sid).iterdir())
+    assert [p.name for p in saved] == ["pic.png"]
+
+
+def test_oris_conn_fast_path_skips_schema_when_current(tmp_path, monkeypatch):
+    """Once the oris tables exist and no legacy tables remain, _conn()
+    skips the migration/executescript pass (sentinel SCHEMA never runs),
+    while sessions keep working."""
+    oris = _isolated_oris(tmp_path, monkeypatch)
+    s = oris.create_session("chat")  # first _conn: full migration/init path
+    monkeypatch.setattr(
+        oris, "SCHEMA", "CREATE TABLE IF NOT EXISTS oris_sentinel_tbl (a INTEGER)"
+    )
+    loaded = oris.get_session(s["id"])  # fast path
+    assert loaded["title"] == "chat"
+    import sqlite3
+
+    c = sqlite3.connect(tmp_path / "test.db")
+    names = {
+        r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    c.close()
+    assert "oris_sentinel_tbl" not in names
+    assert {
+        "oris_sessions",
+        "oris_messages",
+        "oris_preferences",
+        "oris_memory",
+    } <= names
+
+
+def test_probe_media_labels_audio_not_video(tmp_path):
+    from app import oris
+
+    song = tmp_path / "chapter23.mp3"
+    song.write_bytes(b"not really mp3" * 64)
+    label = oris._probe_media(song)
+    assert label.startswith("audio"), label
+
+
+def test_resolve_reference_reattaches_session_song(tmp_path, monkeypatch):
+    oris = _isolated_oris(tmp_path, monkeypatch)
+    song_dir = oris.oris_upload_dir("sess-audio")
+    (song_dir / "chapter23.mp3").write_bytes(b"x" * 32)
+    got, notes = oris._resolve_reference(
+        "sess-audio", "make a video of the island and use that song", []
+    )
+    assert [p.name for p in got] == ["chapter23.mp3"]
+    assert any("soundtrack" in n for n in notes)
+    # no audio words -> nothing is attached out of thin air
+    got2, _ = oris._resolve_reference("sess-audio", "make a video of a cat", [])
+    assert got2 == []
+
+
+def test_local_plan_acknowledges_attached_song_without_forcing_recreate():
+    from app import oris
+
+    plan = oris.local_plan(
+        "make a video of a lighthouse with this song", [Path("theme.mp3")]
+    )
+    assert "audio" in plan["reply"].lower() and "theme.mp3" in plan["reply"]
+    gen = [s for s in plan["steps"] if s["tool"] == "generate_video"]
+    # audio alone never satisfies (or forces) a mode that needs video/image
+    assert gen and gen[0]["params"]["mode"] == "text_to_video"
+
+
+def test_agent_song_attachment_rides_along_and_can_be_reused():
+    with TestClient(app) as client:
+        sid = new_session(client)
+        out = send(
+            client,
+            sid,
+            "make a video of a lighthouse with this song",
+            files=[("files", ("chapter.mp3", b"fake audio bytes", "audio/mpeg"))],
+        )
+        reply1 = out["assistant_message"]["content"]
+        assert "chapter.mp3" in reply1, reply1
+        gen = [s for s in out["steps"] if s["tool"] == "generate_video"][0]
+        assert gen["status"] == "queued", gen
+        job = wait_for(client, gen["job_id"])
+        assert job["status"] == "succeeded", job
+        assert "chapter.mp3" in (job.get("input_names") or []), job
+
+        # second message, no re-upload: "that song" resolves from the session
+        out2 = send(client, sid, "make another video of the sea and use that song")
+        reply2 = out2["assistant_message"]["content"]
+        assert "chapter.mp3" in reply2 and "soundtrack" in reply2, reply2
+        gen2 = [s for s in out2["steps"] if s["tool"] == "generate_video"][0]
+        assert gen2["status"] == "queued", gen2
+        job2 = wait_for(client, gen2["job_id"])
+        assert "chapter.mp3" in (job2.get("input_names") or []), job2
