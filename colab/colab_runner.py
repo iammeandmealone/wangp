@@ -57,17 +57,28 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
 WAN_GIT_URL = "https://github.com/deepbeepmeep/WanGP"
 TAILSCALE_INSTALL_URL = "https://tailscale.com/install.sh"
-TELA_INSTALL_URL = "https://raw.githubusercontent.com/sfumato-ai/tela/main/install.sh"
+# Pinned to a commit, never "main"; the download must also match git's blob id
+# for that commit before it is executed. Bump both together (see docs/TELA.md).
+TELA_INSTALL_COMMIT = "4d3d1c55779b0a8007c13522db038dd539e9a568"
+TELA_INSTALL_URL = (
+    f"https://raw.githubusercontent.com/sfumato-ai/tela/{TELA_INSTALL_COMMIT}/install.sh"
+)
+TELA_INSTALL_BLOB = "ac80605ae217d2bc1ac01cd13f8fb38fea2bd725"
 TAILSCALE_HOSTNAME = "wangp-colab"
 PLACEHOLDER_TOKEN = "change-me-to-a-long-secret"
 OLLAMA_MODEL = "llama3.1"
 OLLAMA_PORT = 11434
+# Public Ollama goes through colab/ollama_gate.py on this port, which requires
+# the token as a Bearer key. Ollama itself has no auth, so it is never tunnelled.
+OLLAMA_GATE_PORT = 11435
 OLLAMA_INSTALL_URL = "https://ollama.com/install.sh"
 
 
@@ -124,7 +135,11 @@ def ollama_env() -> dict:
 
 
 def credentials_payload(
-    tunnel_url, token, ollama_url=None, ollama_model: str = OLLAMA_MODEL
+    tunnel_url,
+    token,
+    ollama_url=None,
+    ollama_model: str = OLLAMA_MODEL,
+    llm_api_key: str = "",
 ) -> dict:
     """Antwan /api/credentials body built from the tunnels this runner opened."""
     payload = {"mode": "colab", "colab_url": tunnel_url or "", "colab_token": token}
@@ -136,6 +151,9 @@ def credentials_payload(
                 "llm_fallback_model": "",
             }
         )
+        # Only send a key when there is one: an empty key would clear a saved one.
+        if llm_api_key:
+            payload["llm_api_key"] = llm_api_key
     return payload
 
 
@@ -149,11 +167,12 @@ def push_credentials(
     ollama_url=None,
     ollama_model: str = OLLAMA_MODEL,
     api_key=None,
+    llm_api_key: str = "",
 ) -> bool:
     """POST the READY values straight into Antwan (best effort, never fatal).
     `api_key` is sent when the studio requires one (ANTWAN_API_KEY)."""
     body = json.dumps(
-        credentials_payload(tunnel_url, token, ollama_url, ollama_model)
+        credentials_payload(tunnel_url, token, ollama_url, ollama_model, llm_api_key)
     ).encode()
     headers = {"Content-Type": "application/json"}
     if api_key:
@@ -392,7 +411,12 @@ def pause_step(enabled: bool, message: str, input_fn=input) -> None:
 
 
 def ready_box(
-    url: str | None, token: str, gpu, ollama_url=None, ollama_model: str = OLLAMA_MODEL
+    url: str | None,
+    token: str,
+    gpu,
+    ollama_url=None,
+    ollama_model: str = OLLAMA_MODEL,
+    llm_api_key: str = "",
 ) -> str:
     lines = [
         "=" * 48,
@@ -405,7 +429,8 @@ def ready_box(
     if ollama_url:
         lines += [
             "LLM base URL (Ollama): " + ollama_url.rstrip("/") + "/v1",
-            f"LLM model: {ollama_model}  (leave the API key blank)",
+            f"LLM model: {ollama_model}",
+            "LLM API key: " + llm_api_key,
         ]
     lines += [
         f"Then Save -> Test Colab bridge (GPU: {gpu}).",
@@ -497,9 +522,28 @@ def ensure_wangp(wan_root, install: bool = True, python: str | None = None) -> N
     print("WanGP ready at", root)
 
 
-def _pkill(pattern: str) -> None:
+def _pkill(pattern: str, *, exact: bool = False) -> None:
+    """Stop earlier copies on re-run. Same narrow patterns as the notebook:
+    `-f` patterns are bracketed so pkill never matches its own shell."""
     if shutil.which("pkill"):
-        subprocess.run(["pkill", "-f", pattern], capture_output=True)
+        subprocess.run(["pkill", "-x" if exact else "-f", pattern], capture_output=True)
+
+
+def fetch_pinned_tela_installer(url: str = TELA_INSTALL_URL, blob: str = TELA_INSTALL_BLOB):
+    """Download tela's install.sh and return its bytes only if git's blob id
+    (sha1 of b"blob <len>\\0" + body) equals the pinned one; else None."""
+    import hashlib
+
+    try:
+        body = urllib.request.urlopen(url, timeout=60).read()
+    except Exception as exc:  # network failure: report, never run anything
+        print(f"tela installer download failed: {exc}")
+        return None
+    got = hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest()
+    if got != blob:
+        print(f"tela installer did not match its pinned checksum ({got}); not running it.")
+        return None
+    return body
 
 
 def ensure_tailscale() -> str | None:
@@ -531,12 +575,12 @@ def ensure_tela() -> str | None:
     found = shutil.which("tela")
     if found:
         return found
-    r = subprocess.run(
-        f"curl -fsSL {TELA_INSTALL_URL} | sh",
-        shell=True,
-        capture_output=True,
-        text=True,
-    )
+    body = fetch_pinned_tela_installer()
+    if body is None:
+        return None
+    script = Path(tempfile.mkdtemp(prefix="tela-")) / "install.sh"
+    script.write_bytes(body)
+    r = subprocess.run(["sh", str(script)])
     if r.returncode != 0:
         return None
     return shutil.which("tela")
@@ -614,7 +658,7 @@ def _start_tailscale_tunnel(
         logged_in = False
     daemon = None
     if not logged_in:
-        _pkill("[t]ailscaled")
+        _pkill("tailscaled", exact=True)
         daemon = subprocess.Popen(
             [
                 daemon_bin,
@@ -690,7 +734,7 @@ def start_tunnel(
 def start_bridge(
     bridge_path, wan_root, port: int, token: str, data_dir=None, log_path="bridge.log"
 ):
-    _pkill("wangp_colab_bridge.py")
+    _pkill("[p]ython.*wangp_colab_bridge[.]py")
     time.sleep(1)
     env = {**os.environ, "BRIDGE_TOKEN": token}
     log = open(log_path, "wb")
@@ -729,7 +773,7 @@ def ensure_ollama(model: str = OLLAMA_MODEL) -> bool:
 
 
 def start_ollama(log_path="ollama.log"):
-    _pkill("ollama serve")
+    _pkill("^ollama serve")
     time.sleep(1)
     log = open(log_path, "wb")
     proc = subprocess.Popen(
@@ -750,6 +794,40 @@ def start_ollama(log_path="ollama.log"):
     tail = _log_tail(log_path)
     print(f"ollama did not answer — last log lines:\n{tail}")
     return proc
+
+
+def start_ollama_gate(gate_token: str, log_path="ollama_gate.log"):
+    """Run colab/ollama_gate.py in front of Ollama. Returns the process once it
+    answers (an unauthenticated probe must get 401), else None."""
+    _pkill("[p]ython.*ollama_gate[.]py")
+    time.sleep(1)
+    log = open(log_path, "wb")
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("ollama_gate.py")),
+            "--listen-port",
+            str(OLLAMA_GATE_PORT),
+            "--upstream",
+            f"http://127.0.0.1:{OLLAMA_PORT}",
+        ],
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        env={**os.environ, "OLLAMA_GATE_TOKEN": gate_token},
+    )
+    log.close()
+    for _ in range(20):
+        time.sleep(0.5)
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{OLLAMA_GATE_PORT}/api/tags", timeout=3)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 401:  # gate is up and refusing unauthenticated calls
+                print(f"ollama gate up on :{OLLAMA_GATE_PORT} (token required)")
+                return proc
+        except Exception:
+            continue
+    print(f"ollama gate did not answer — see {log_path}")
+    return None
 
 
 def verify(port: int, token: str, tunnel_url: str | None) -> tuple[dict, dict | None]:
@@ -950,6 +1028,8 @@ def main(argv=None) -> int:
         ollama_proc = None
         ollama_tunnel_proc = None
         ollama_tunnel_url = None
+        # Bearer token the gate checks; Antwan stores it as the LLM API key.
+        ollama_gate_token = os.environ.get("OLLAMA_GATE_TOKEN", "").strip() or secrets.token_urlsafe(24)
         if args.no_ollama:
             print(
                 "== 6) Ollama skipped (--no-ollama) — Oris chat replies with setup help =="
@@ -959,9 +1039,11 @@ def main(argv=None) -> int:
             if ensure_ollama(args.ollama_model):
                 ollama_proc = start_ollama()
                 procs.append(ollama_proc)
-                if not args.no_tunnel:
+                gate_proc = start_ollama_gate(ollama_gate_token) if not args.no_tunnel else None
+                if gate_proc is not None:
+                    procs.append(gate_proc)
                     ollama_tunnel_proc, ollama_tunnel_url = start_tunnel(
-                        OLLAMA_PORT,
+                        OLLAMA_GATE_PORT,
                         https_port=8443,
                         tailscale_authkey=args.tailscale_authkey,
                     )
@@ -991,6 +1073,7 @@ def main(argv=None) -> int:
                 local.get("gpu"),
                 ollama_url=ollama_tunnel_url,
                 ollama_model=args.ollama_model,
+                llm_api_key=ollama_gate_token if ollama_tunnel_url else "",
             )
         )
         pause_step(
@@ -1010,6 +1093,7 @@ def main(argv=None) -> int:
                 ollama_tunnel_url,
                 args.ollama_model,
                 api_key=antwan_key,
+                llm_api_key=ollama_gate_token if ollama_tunnel_url else "",
             )
             if pushed and not args.no_test_job:
                 try:

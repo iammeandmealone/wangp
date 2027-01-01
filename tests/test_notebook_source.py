@@ -80,7 +80,7 @@ def test_percent_markers_match_cell_count(generated):
         for ln in SRC.read_text(encoding="utf-8").splitlines()
         if ln.startswith("# %%")
     ]
-    assert len(markers) == len(generated["cells"]) == 10
+    assert len(markers) == len(generated["cells"]) == 13  # +3: bridge/gate headings, gate cell
 
 
 def test_builder_check_mode_passes():
@@ -122,3 +122,28 @@ def test_notebook_embedded_bridge_matches_repo_file():
         .rstrip("\n")
     )
     assert embedded == bridge
+
+
+def test_notebook_embedded_ollama_gate_matches_repo_file():
+    """Notebook cell 5b embeds a %%writefile copy of colab/ollama_gate.py: the
+    public Ollama tunnel must never reach an ungated copy."""
+    src = (ROOT / "colab" / "notebook_src.py").read_text(encoding="utf-8")
+    lines = src.splitlines(keepends=True)
+    wf = next(
+        i
+        for i, line in enumerate(lines)
+        if line.startswith("%%writefile /content/ollama_gate.py")
+    )
+    nxt = next(i for i in range(wf + 1, len(lines)) if lines[i].startswith("# %%"))
+    embedded = "".join(lines[wf + 1 : nxt]).rstrip("\n")
+    gate = (ROOT / "colab" / "ollama_gate.py").read_text(encoding="utf-8").rstrip("\n")
+    assert embedded == gate
+
+
+def test_writefile_magic_is_first_line_of_its_cell():
+    """IPython only treats %%writefile as a cell magic on the cell's first line;
+    a heading comment above it turns it into a broken line magic."""
+    lines = (ROOT / "colab" / "notebook_src.py").read_text(encoding="utf-8").splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith("%%writefile"):
+            assert lines[i - 1].startswith("# %%"), line  # the magic starts its cell

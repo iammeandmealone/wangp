@@ -43,9 +43,6 @@ jobs:
     runs-on: ubuntu-latest
     # A hung test must fail the job quickly, not hold a runner for hours.
     timeout-minutes: 25
-    # Python 3.10 is non-blocking: its runs hang for reasons not yet diagnosed
-    # (see PR #36). 3.11 still gates the merge. Remove this line once 3.10 is fixed.
-    continue-on-error: ${{ matrix.python-version == '3.10' }}
     # run.sh and the README promise Python 3.10+; test both ends of that range.
     strategy:
       fail-fast: false

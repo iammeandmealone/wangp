@@ -361,41 +361,56 @@ def test_gallery_download_selected_zip():
         )
 
 
+class _StillConnected:
+    async def is_disconnected(self):
+        return False
+
+
+def _first_sse_snapshot(instance=None):
+    """Read the first SSE snapshot of /api/jobs/stream by calling the generator.
+
+    TestClient cannot end an endless stream: leaving the `with client.stream`
+    block waits for the app to finish, which never happens, and the test hangs
+    (seen in CI on Python 3.10). Reading one chunk and closing the generator
+    checks the same payload without that wait."""
+    import asyncio
+    import json
+
+    import app.main as main_mod
+
+    async def take_one():
+        resp = await main_mod.stream_jobs(_StillConnected(), instance)
+        assert resp.media_type == "text/event-stream"
+        it = resp.body_iterator
+        try:
+            chunk = await it.__anext__()
+        finally:
+            await it.aclose()
+        return chunk
+
+    chunk = asyncio.run(asyncio.wait_for(take_one(), 20))
+    text = chunk.decode("utf-8") if isinstance(chunk, bytes) else chunk
+    assert text.startswith("data:"), text[:80]
+    return json.loads(text[len("data:") :].strip())
+
+
 def test_jobs_stream_pushes_public_rows():
     """SSE feed: immediate snapshot of the public job rows (basenames only)."""
-    import json as _json
     from app import db as _db
 
-    with TestClient(app) as client:
-        _db.create_job(prompt="stream-snapshot-job")
-        with client.stream("GET", "/api/jobs/stream") as resp:
-            assert resp.status_code == 200
-            assert resp.headers["content-type"].startswith("text/event-stream")
-            for line in resp.iter_lines():
-                if line.startswith("data:"):
-                    rows = _json.loads(line[len("data:") :].strip())
-                    assert isinstance(rows, list)
-                    assert any(j["prompt"] == "stream-snapshot-job" for j in rows)
-                    break
-            else:  # pragma: no cover - a stream with no data is a bug
-                raise AssertionError("no snapshot emitted")
+    _db.create_job(prompt="stream-snapshot-job")
+    rows = _first_sse_snapshot()
+    assert isinstance(rows, list)
+    assert any(j["prompt"] == "stream-snapshot-job" for j in rows)
 
 
 def test_jobs_stream_scoped_to_instance():
-    import json as _json
     from app import db as _db
 
-    with TestClient(app) as client:
-        _db.create_job(prompt="scoped-stream-job", instance_id="studio-b")
-        with client.stream(
-            "GET", "/api/jobs/stream", headers={"X-Instance-Id": "studio-a"}
-        ) as resp:
-            for line in resp.iter_lines():
-                if line.startswith("data:"):
-                    rows = _json.loads(line[len("data:") :].strip())
-                    assert not any(j["prompt"] == "scoped-stream-job" for j in rows)
-                    assert all(j.get("instance_id") == "studio-a" for j in rows)
-                    break
+    _db.create_job(prompt="scoped-stream-job", instance_id="studio-b")
+    rows = _first_sse_snapshot("studio-a")
+    assert not any(j["prompt"] == "scoped-stream-job" for j in rows)
+    assert all(j.get("instance_id") == "studio-a" for j in rows)
 
 
 def test_public_job_lists_only_outputs_that_still_exist(tmp_path):

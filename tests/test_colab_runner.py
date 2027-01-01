@@ -210,6 +210,13 @@ def test_ollama_helpers_and_ready_box():
     assert "Ollama" not in cr.ready_box("https://wangp-colab.b.ts.net", "tok", "L4")
 
 
+def test_credentials_payload_sends_gate_token_as_llm_key():
+    # The gate token is the Antwan LLM key, sent only alongside a tunnelled Ollama.
+    with_key = cr.credentials_payload("https://b.ts.net", "tok", "https://o.ts.net:8443", "llama3.1", "gate-xyz")
+    assert with_key["llm_api_key"] == "gate-xyz"
+    assert "llm_api_key" not in cr.credentials_payload("https://b.ts.net", "tok", None, "llama3.1", "gate-xyz")
+
+
 def test_credentials_payload_for_automated_push():
     payload = cr.credentials_payload(
         "https://wangp-colab.b.ts.net", "tok", "https://wangp-colab.o.ts.net:8443/"
@@ -676,3 +683,31 @@ def test_push_credentials_and_test_job_send_api_key_when_given(monkeypatch):
     seen3 = _capture_headers(monkeypatch, b'{"id": "j1"}')
     assert cr.send_test_job("http://a.test", api_key="sekret")["id"] == "j1"
     assert seen3["headers"].get("x-api-key") == "sekret"
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_tela_pin_and_kill_patterns_agree_across_colab_files():
+    # The notebook, runner, verify script and doc must pin the same tela commit
+    # and blob, and use the same narrowed pkill patterns (drift = silent mismatch).
+    files = {
+        "notebook": (ROOT / "colab" / "notebook_src.py").read_text(encoding="utf-8"),
+        "verify": (ROOT / "tools" / "verify_tela_gpu.sh").read_text(encoding="utf-8"),
+        "doc": (ROOT / "docs" / "TELA.md").read_text(encoding="utf-8"),
+        "runner": (ROOT / "colab" / "colab_runner.py").read_text(encoding="utf-8"),
+    }
+    for name, text in files.items():
+        assert cr.TELA_INSTALL_COMMIT in text, name
+        assert cr.TELA_INSTALL_BLOB in text, name
+        assert "/main/install.sh" not in text, name
+    for pattern in ("[p]ython.*wangp_colab_bridge[.]py", "^ollama serve"):
+        assert pattern in files["notebook"] and pattern in files["runner"], pattern
+    assert "tailscaled" in files["notebook"] and "tailscaled" in files["runner"]
+
+
+def test_pinned_tela_installer_refused_on_checksum_mismatch(monkeypatch):
+    import io
+
+    monkeypatch.setattr(cr.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b"rm -rf /\n"))
+    assert cr.fetch_pinned_tela_installer() is None  # wrong bytes never reach `sh`

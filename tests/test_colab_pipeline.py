@@ -262,11 +262,9 @@ def test_colab_notebook_is_the_easy_path():
     assert "ANTWAN_SITE_URL" in cells[-1]
     assert "secrets.token_urlsafe" in whole  # token auto-generated if unset
     assert (
-        "pkill -f wangp_colab_bridge.py" in whole
-    )  # re-running a cell replaces the bridge
-    assert (
-        "pkill -f '[t]ailscaled'" in whole
-    )  # tunnel daemon replaced on re-run (bracketed: never kills its own shell)
+        "pkill -f '[p]ython.*wangp_colab_bridge[.]py'" in whole
+    )  # re-running a cell replaces the bridge (bracketed: never kills its own shell)
+    assert "pkill -x tailscaled" in whole  # tunnel daemon replaced on re-run (exact name)
     assert "public (tunnel) health" in whole  # end-to-end check through the tunnel
     # Tunneling is Tailscale Funnel only (key from Colab Secrets); the old
     # providers must not creep back. (Names concatenated: grep-clean check.)
@@ -281,11 +279,15 @@ def test_colab_notebook_is_the_easy_path():
     # optional tela install cell (GPU-gated; weights pull is opt-in)
     assert "# 7) OPTIONAL: tela" in whole and "PULL_WEIGHTS" in whole
     assert "raw.githubusercontent.com/sfumato-ai/tela" in whole
+    # tela's installer is pinned to a commit and checked before it runs, never "main"
+    assert "/main/install.sh" not in whole
+    assert "hashlib.sha1" in whole and "_TELA_INSTALL_BLOB" in whole
     assert "sm_86" in whole and "tela doctor" in whole
     assert (
         "import os, re, secrets, shutil, subprocess, time, urllib.request" in whole
     )  # _healthy's urllib
-    assert '"gpu": gpu' in cells[3]  # embedded bridge matches the repo bridge
+    bridge_cell = next(c for c in cells if "%%writefile /content/wangp_colab_bridge.py" in c)
+    assert '"gpu": gpu' in bridge_cell  # embedded bridge matches the repo bridge
     assert '"=" * 48' in whole  # short copy-friendly READY box
 
 
