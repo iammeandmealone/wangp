@@ -725,7 +725,8 @@ html, body { overflow-x: clip; }
 .wv-chat-box {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 20px;
+  box-shadow: var(--shadow-card);
   padding: 16px;
   min-height: 360px;
   max-height: 58vh;
@@ -741,6 +742,11 @@ html, body { overflow-x: clip; }
 .wv-msg-user .wv-msg-body { background: var(--accent-gradient); border-color: transparent; color: var(--text-on-fill); padding: 10px 14px; border-radius: 18px 18px 6px 18px; display: inline-block; max-width: 90%; box-shadow: var(--accent-shadow); }
 .wv-chat-composer { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 12px; box-shadow: var(--shadow-card); transition: border-color 140ms ease, box-shadow 140ms ease; }
 .wv-chat-composer:focus-within { border-color: var(--fill-primary); box-shadow: 0 0 0 3px var(--focus-ring), var(--shadow-card); }
+/* inside the chat panel the box is the frame — bubbles go borderless;
+   user bubbles align right like every other chat surface */
+.wv-chat-box .wv-msg-body { border: 0; box-shadow: none; background: var(--hover-bg); }
+.wv-chat-box .wv-msg-user .wv-msg-body { background: var(--accent-gradient); }
+.wv-msg-user { text-align: right; }
 
 /* ---------- structured compact sidebar studio shell ---------- */
 .studio-shell {
@@ -1021,6 +1027,12 @@ html, body { overflow-x: clip; }
   .wv-chat-box { min-height: 0; max-height: calc(100dvh - 300px); }
   .wv-chat-empty { padding: 36px 8px; }
   .wv-chat-composer .ant-btn { min-height: 44px; }
+  /* dock the composer above the floating tab bar (Create submit-dock pattern) */
+  .wv-chat-composer {
+    position: sticky;
+    bottom: calc(84px + env(safe-area-inset-bottom));
+    z-index: 20;
+  }
 
   /* Jobs/Gallery: tap targets and wrapping action rows */
   .wv-job-card .ant-btn, .wv-gallery-card .ant-btn { min-height: 40px; }
