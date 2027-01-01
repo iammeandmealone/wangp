@@ -149,10 +149,23 @@ _SECURITY_HEADERS = {
 }
 
 
+def _security_headers() -> dict:
+    """Headers for every response, including 401/413/error ones.
+
+    Read per request (not captured at import) so WANGP_CSP can be changed — and
+    so tests can monkeypatch it.
+    """
+    headers = dict(_SECURITY_HEADERS)
+    csp = (config.CSP or "").strip()
+    if csp and csp.lower() not in {"off", "0", "false", "none"}:
+        headers["Content-Security-Policy"] = csp
+    return headers
+
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
-    for name, value in _SECURITY_HEADERS.items():
+    for name, value in _security_headers().items():
         response.headers.setdefault(name, value)
     return response
 

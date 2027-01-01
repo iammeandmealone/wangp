@@ -55,13 +55,28 @@ per-status `counts`), `wangp_found`, the LLM planner and its **last error**, and
 the `limits` the browser enforces. Counts are per studio instance — pass
 `-H "X-Instance-Id: <id>"` to see one workspace, as the UI does.
 
-**Browser headers.** The app itself sends `X-Content-Type-Options: nosniff`,
-`Referrer-Policy: strict-origin-when-cross-origin` and a
-`Permissions-Policy` that switches off camera/microphone/geolocation. It does
-`not` send `Content-Security-Policy` or `X-Frame-Options`: the UI is styled at
-runtime by Ant Design, so a CSP has to be measured against the real build, and a
-blanket frame denial would break embedding previews. Add both at the TLS proxy
-you already need — e.g. in nginx
+**Browser headers.** The app sends `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin`, a `Permissions-Policy` that
+switches off camera/microphone/geolocation, and a `Content-Security-Policy`:
+
+```
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:;
+connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self';
+form-action 'self'
+```
+
+`'unsafe-inline'` is granted to **styles only** — Ant Design injects `<style>` at
+runtime. Scripts are same-origin and the built bundle contains no `eval`/
+`new Function` (a test keeps that true, so a dependency bump that needs
+`'unsafe-eval'` fails CI instead of quietly breaking the studio). Set
+`WANGP_CSP=off` to drop the header, or set it to your own policy to extend it —
+but re-run the tests first, they check the build against the default.
+
+There is deliberately **no `frame-ancestors`**: the studio is meant to run inside
+embedding previews, and a blanket frame denial breaks them. Set framing and HSTS
+at the TLS proxy you already need, where the embedding policy is known — e.g. in
+nginx
 `add_header Strict-Transport-Security "max-age=31536000" always;` and
 `add_header Content-Security-Policy "frame-ancestors 'self'" always;`.
 

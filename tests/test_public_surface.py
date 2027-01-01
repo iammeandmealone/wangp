@@ -225,3 +225,62 @@ def test_browser_hardening_headers_are_on_every_response():
             r = client.post("/api/jobs", data={"mode": "text_to_video", "prompt": "x"})
             assert r.status_code == 401
             assert r.headers.get("x-content-type-options") == "nosniff"
+
+
+def test_csp_is_measured_against_the_built_ui_not_guessed():
+    """A strict CSP is only safe if the build actually satisfies it.
+
+    The shell must have no inline <script> (script-src 'self' would block it)
+    and the bundle must not need eval (no 'unsafe-eval'). Those are the two
+    ways a dependency bump can invalidate the policy, so they are checked
+    against the real dist whenever it has been built.
+    """
+    import re
+    from pathlib import Path
+
+    from app import config
+
+    root = Path(__file__).resolve().parents[1]
+    index = root / "frontend" / "dist" / "index.html"
+    csp = config.DEFAULT_CSP
+    assert "script-src 'self'" in csp
+    assert "unsafe-eval" not in csp
+    assert "unsafe-inline" not in csp.split("script-src")[1].split(";")[0]
+    assert "style-src 'self' 'unsafe-inline'" in csp  # AntD styles at runtime
+    assert "object-src 'none'" in csp and "base-uri 'self'" in csp
+
+    if not index.is_file():
+        import pytest
+
+        pytest.skip("frontend/dist not built")
+    html = index.read_text(encoding="utf-8")
+    inline = [
+        m
+        for m in re.findall(r"<script\b[^>]*>(.*?)</script>", html, re.S)
+        if m.strip()
+    ]
+    assert inline == [], f"inline script would be blocked by the CSP: {inline[:1]}"
+    for js in (root / "frontend" / "dist" / "assets").glob("*.js"):
+        text = js.read_text(encoding="utf-8", errors="replace")
+        assert "new Function(" not in text, f"{js.name} needs 'unsafe-eval'"
+        assert "eval(" not in text, f"{js.name} needs 'unsafe-eval'"
+
+
+def test_csp_header_is_sent_and_can_be_turned_off(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import config
+    from app.main import app
+
+    with TestClient(app) as client:
+        r = client.get("/api/health")
+        assert "script-src 'self'" in r.headers.get("content-security-policy", "")
+        assert "frame-ancestors" not in r.headers["content-security-policy"]
+
+        monkeypatch.setattr(config, "CSP", "")
+        assert "content-security-policy" not in client.get("/api/health").headers
+
+        monkeypatch.setattr(config, "CSP", "default-src 'none'")
+        assert client.get("/api/health").headers["content-security-policy"] == (
+            "default-src 'none'"
+        )

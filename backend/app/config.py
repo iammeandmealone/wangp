@@ -188,6 +188,27 @@ MAX_AGENT_UPLOAD_FILES = 10  # per chat message (see main._save_agent_uploads)
 MAX_JOB_UPLOAD_FILES = 10  # per job form submission (see main._save_form_uploads)
 MAX_MESSAGE_CHARS = _env_int("WANGP_MAX_MESSAGE_CHARS", 20000)  # one chat message
 MAX_CONTEXT_CHARS = _env_int("WANGP_MAX_CONTEXT_CHARS", 100000)  # chat context JSON
+
+# Content-Security-Policy for everything this app serves (the SPA, the API, the
+# media routes). Measured against the real build rather than guessed:
+#   - the shell has one external module script and no inline <script>, and the
+#     bundle contains no eval()/new Function(), so script-src 'self' holds;
+#   - Ant Design styles the UI at runtime (inline <style>), so styles need
+#     'unsafe-inline' — styles only, never scripts;
+#   - the SPA talks to its own origin (relative URLs), and previews use
+#     blob:/data: URLs for images and video.
+# No frame-ancestors here on purpose: the studio is meant to run inside
+# embedding previews, and a blanket frame denial breaks them. Set it at the TLS
+# proxy (docs/DEPLOY.md) where the deployment's embedding policy is known.
+DEFAULT_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; "
+    "connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; "
+    "form-action 'self'"
+)
+# WANGP_CSP=off disables it; any other value is sent verbatim (so a deployment
+# can extend it without patching code).
+CSP = os.environ.get("WANGP_CSP", DEFAULT_CSP).strip()
 ALLOWED_EXTENSIONS = {
     ".mp4",
     ".mov",
