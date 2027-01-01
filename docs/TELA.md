@@ -71,7 +71,7 @@ not GPU-proven.
 1. **Binary check** ✅ implemented (opt-in): notebook cell 7 / runner
    `--tela` checks the GPU capability against sm_86/sm_89/sm_120 first
    (clear bail message on T4/A100), installs via upstream `install.sh`
-   (`curl -fsSL https://raw.githubusercontent.com/sfumato-ai/tela/main/install.sh | sh`),
+   (pinned to commit `4d3d1c55779b0a8007c13522db038dd539e9a568`; the download must match blob `ac80605ae217d2bc1ac01cd13f8fb38fea2bd725` before it runs — see `colab/colab_runner.py`),
    and runs `tela doctor`.
 2. **Weights** ✅ implemented (opt-in, off by default): `PULL_WEIGHTS = True`
    in notebook cell 7 / `--tela-pull` in the runner downloads the recipe

@@ -57,13 +57,20 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
 
 WAN_GIT_URL = "https://github.com/deepbeepmeep/WanGP"
 TAILSCALE_INSTALL_URL = "https://tailscale.com/install.sh"
-TELA_INSTALL_URL = "https://raw.githubusercontent.com/sfumato-ai/tela/main/install.sh"
+# Pinned to a commit, never "main"; the download must also match git's blob id
+# for that commit before it is executed. Bump both together (see docs/TELA.md).
+TELA_INSTALL_COMMIT = "4d3d1c55779b0a8007c13522db038dd539e9a568"
+TELA_INSTALL_URL = (
+    f"https://raw.githubusercontent.com/sfumato-ai/tela/{TELA_INSTALL_COMMIT}/install.sh"
+)
+TELA_INSTALL_BLOB = "ac80605ae217d2bc1ac01cd13f8fb38fea2bd725"
 TAILSCALE_HOSTNAME = "wangp-colab"
 PLACEHOLDER_TOKEN = "change-me-to-a-long-secret"
 OLLAMA_MODEL = "llama3.1"
@@ -497,9 +504,28 @@ def ensure_wangp(wan_root, install: bool = True, python: str | None = None) -> N
     print("WanGP ready at", root)
 
 
-def _pkill(pattern: str) -> None:
+def _pkill(pattern: str, *, exact: bool = False) -> None:
+    """Stop earlier copies on re-run. Same narrow patterns as the notebook:
+    `-f` patterns are bracketed so pkill never matches its own shell."""
     if shutil.which("pkill"):
-        subprocess.run(["pkill", "-f", pattern], capture_output=True)
+        subprocess.run(["pkill", "-x" if exact else "-f", pattern], capture_output=True)
+
+
+def fetch_pinned_tela_installer(url: str = TELA_INSTALL_URL, blob: str = TELA_INSTALL_BLOB):
+    """Download tela's install.sh and return its bytes only if git's blob id
+    (sha1 of b"blob <len>\\0" + body) equals the pinned one; else None."""
+    import hashlib
+
+    try:
+        body = urllib.request.urlopen(url, timeout=60).read()
+    except Exception as exc:  # network failure: report, never run anything
+        print(f"tela installer download failed: {exc}")
+        return None
+    got = hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest()
+    if got != blob:
+        print(f"tela installer did not match its pinned checksum ({got}); not running it.")
+        return None
+    return body
 
 
 def ensure_tailscale() -> str | None:
@@ -531,12 +557,12 @@ def ensure_tela() -> str | None:
     found = shutil.which("tela")
     if found:
         return found
-    r = subprocess.run(
-        f"curl -fsSL {TELA_INSTALL_URL} | sh",
-        shell=True,
-        capture_output=True,
-        text=True,
-    )
+    body = fetch_pinned_tela_installer()
+    if body is None:
+        return None
+    script = Path(tempfile.mkdtemp(prefix="tela-")) / "install.sh"
+    script.write_bytes(body)
+    r = subprocess.run(["sh", str(script)])
     if r.returncode != 0:
         return None
     return shutil.which("tela")
@@ -614,7 +640,7 @@ def _start_tailscale_tunnel(
         logged_in = False
     daemon = None
     if not logged_in:
-        _pkill("[t]ailscaled")
+        _pkill("tailscaled", exact=True)
         daemon = subprocess.Popen(
             [
                 daemon_bin,
@@ -690,7 +716,7 @@ def start_tunnel(
 def start_bridge(
     bridge_path, wan_root, port: int, token: str, data_dir=None, log_path="bridge.log"
 ):
-    _pkill("wangp_colab_bridge.py")
+    _pkill("[p]ython.*wangp_colab_bridge[.]py")
     time.sleep(1)
     env = {**os.environ, "BRIDGE_TOKEN": token}
     log = open(log_path, "wb")
@@ -729,7 +755,7 @@ def ensure_ollama(model: str = OLLAMA_MODEL) -> bool:
 
 
 def start_ollama(log_path="ollama.log"):
-    _pkill("ollama serve")
+    _pkill("^ollama serve")
     time.sleep(1)
     log = open(log_path, "wb")
     proc = subprocess.Popen(

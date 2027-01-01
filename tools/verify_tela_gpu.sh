@@ -25,6 +25,13 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
 TELA_BIN="${TELA_BIN:-tela}"
+# Same pin as colab/colab_runner.py and colab/notebook_src.py — bump all together.
+TELA_INSTALL_COMMIT="4d3d1c55779b0a8007c13522db038dd539e9a568"
+TELA_INSTALL_URL="https://raw.githubusercontent.com/sfumato-ai/tela/${TELA_INSTALL_COMMIT}/install.sh"
+TELA_INSTALL_BLOB="ac80605ae217d2bc1ac01cd13f8fb38fea2bd725"
+git_blob_sha1() {  # git's blob id: sha1 of "blob <bytes>\0" + content
+  { printf 'blob %s\0' "$(wc -c < "$1" | tr -d ' ')"; cat "$1"; } | sha1sum | cut -d' ' -f1
+}
 PULL=0
 TIMEOUT_SECS="${VERIFY_TELA_TIMEOUT:-1200}"
 OUT="${VERIFY_TELA_OUT:-/tmp/tela-verify.mp4}"
@@ -67,9 +74,17 @@ echo "capability gate: PASS ($CAP supported)"
 
 # --- 2) tela binary ----------------------------------------------------------
 if ! command -v "$TELA_BIN" >/dev/null 2>&1; then
-  echo "tela not found on PATH — installing via upstream install.sh ..."
-  curl -fsSL https://raw.githubusercontent.com/sfumato-ai/tela/main/install.sh | sh
-  hash -r || true
+  echo "tela not found on PATH — installing via upstream install.sh (pinned commit) ..."
+  # Pinned to a commit, and the download must match git's blob id before it runs.
+  tmp_install="$(mktemp)"
+  if curl -fsSL "$TELA_INSTALL_URL" -o "$tmp_install" \
+     && [ "$(git_blob_sha1 "$tmp_install")" = "$TELA_INSTALL_BLOB" ]; then
+    sh "$tmp_install"
+    hash -r || true
+  else
+    echo "tela installer missing or did not match its pinned checksum; not running it." >&2
+  fi
+  rm -f "$tmp_install"
 fi
 if ! command -v "$TELA_BIN" >/dev/null 2>&1; then
   for cand in "$HOME/.tela/bin/tela" "$HOME/.local/bin/tela"; do
