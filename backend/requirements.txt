@@ -1,7 +1,10 @@
-fastapi>=0.110
-uvicorn[standard]>=0.29
-python-multipart>=0.0.9
-pillow>=10.0
-imageio[ffmpeg]>=2.37
+# Floors are the versions CI actually installs and tests (pyproject's suite
+# passes on exactly these): raising them keeps a fresh `pip install` from
+# resolving to something years old on a machine with a stale cache.
+fastapi>=0.170.1
+uvicorn[standard]>=0.58.0
+python-multipart>=0.0.37
+pillow>=13.0.0
+imageio[ffmpeg]>=2.39.0
 # Test/development deps (pytest, httpx2 for starlette's TestClient) live in
 # requirements-dev.txt — the app itself does not import them.
