@@ -132,6 +132,8 @@ const FRIENDLY_BY_STATUS: Record<number, string> = {
   409: "That conflicts with the current state. Refresh and try again.",
   413: "That file is too large.",
   429: "Too many requests. Wait a moment and try again.",
+  // The backend's 429 carries the honest wait; the UI shows that instead.
+  507: "The studio's disk is full — delete some old jobs to free space.",
   502: "The studio's GPU link is unavailable right now.",
   503: "The studio is temporarily unavailable.",
   504: "The studio took too long to respond. Try again.",
