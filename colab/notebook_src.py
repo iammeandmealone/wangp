@@ -820,7 +820,7 @@ def _open_tailscale(port, https_port=443):
     except Exception:
         logged_in = False
     if not logged_in:
-        subprocess.run("pkill -f '[t]ailscaled' || true", shell=True, capture_output=True)
+        subprocess.run("pkill -x tailscaled || true", shell=True, capture_output=True)
         subprocess.Popen(["tailscaled", "--tun=userspace-networking", "--statedir=/content/tailscale-state"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(3)
@@ -895,7 +895,7 @@ if problem is None and not os.path.exists("/content/WanGP/wgp.py"):
 if problem:
     print("BRIDGE NOT STARTED:", problem)
 else:
-    subprocess.run("pkill -f wangp_colab_bridge.py || true", shell=True, capture_output=True)
+    subprocess.run("pkill -f '[p]ython.*wangp_colab_bridge[.]py' || true", shell=True, capture_output=True)
     time.sleep(1)
     env = {**os.environ, "BRIDGE_TOKEN": TOKEN}
     _log = open("/content/bridge.log", "wb")
@@ -930,7 +930,7 @@ else:
 #    help (the site, bridge and forms still work). The first pull is about 5 GB.
 import os, re, shutil, subprocess, threading, time, urllib.request
 globals()["OLLAMA_TUNNEL_URL"] = None
-subprocess.run("pkill -f 'ollama serve' || true", shell=True, capture_output=True)
+subprocess.run("pkill -f '^ollama serve' || true", shell=True, capture_output=True)
 
 def _run(cmd, what, tries=2):
     """Run a command, retry once, and print what failed. Returns True on success."""
@@ -1023,8 +1023,25 @@ if cap not in {(8, 6), (8, 9), (12, 0)}:
 else:
     tela = shutil.which("tela")
     if not tela:
-        _run("curl -fsSL https://raw.githubusercontent.com/sfumato-ai/tela/main/install.sh | sh",
-             "install tela")
+        # Pinned to a commit, not "main", so upstream changes can't silently
+        # change what runs here. The download must also match git's blob id
+        # for that commit before it is executed. Bump both together to upgrade.
+        import hashlib
+        import urllib.request
+        _TELA_INSTALL_URL = ("https://raw.githubusercontent.com/sfumato-ai/tela/"
+                             "4d3d1c55779b0a8007c13522db038dd539e9a568/install.sh")
+        _TELA_INSTALL_BLOB = "ac80605ae217d2bc1ac01cd13f8fb38fea2bd725"
+        try:
+            _body = urllib.request.urlopen(_TELA_INSTALL_URL, timeout=60).read()
+            _blob = hashlib.sha1(b"blob %d\0" % len(_body) + _body).hexdigest()
+        except Exception as _e:
+            _body, _blob = b"", "download failed: %s" % _e
+        if _blob == _TELA_INSTALL_BLOB:
+            with open("/tmp/tela-install.sh", "wb") as _f:
+                _f.write(_body)
+            _run("sh /tmp/tela-install.sh", "install tela")
+        else:
+            print("tela installer did not match its pinned checksum (%s); not running it." % _blob)
         tela = shutil.which("tela")
     if not tela:
         print("tela install did not complete. Fix: check the connection and run cell 7 again "
@@ -1188,7 +1205,7 @@ if ready:
 if not ready:
     print("ANTWAN NOT STARTED: a step above failed. Usually a network hiccup. Fix: run cell 9 again.")
 else:
-    subprocess.run("pkill -f 'uvicorn app.main:app' || true", shell=True, capture_output=True)
+    subprocess.run("pkill -f '[u]vicorn app[.]main:app' || true", shell=True, capture_output=True)
     time.sleep(1)
     # Site password: anyone with the public link must enter it in Setup (API key). Set your own
     # by putting WANGP_API_KEY in the environment first, or let this cell create one.
