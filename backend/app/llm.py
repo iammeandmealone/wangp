@@ -4,7 +4,7 @@ shape with a resilient model chain:
     good primary model (config.ORIS_LLM_MODEL, default gpt-4o)
       -> cheap fallback model (config.ORIS_LLM_FALLBACK_MODEL, default gpt-4o-mini)
         -> every model exhausted: OrisModel tells the user the model is
-           unreachable (there is no local planner anymore)
+           unreachable (Oris is model-only — no offline planner)
 
 Per model: transient failures (network errors, timeouts, HTTP 429/5xx) are
 retried with exponential backoff (ORIS_LLM_MAX_RETRIES / _RETRY_BACKOFF_SECONDS);

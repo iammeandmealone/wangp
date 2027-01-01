@@ -719,7 +719,8 @@ def ensure_ollama(model: str = OLLAMA_MODEL) -> bool:
         )
     if shutil.which("ollama") is None:
         print(
-            "Ollama did not install — Oris will use the built-in local planner (still fine)."
+            "Ollama did not install — Oris chat will reply with setup help "
+            "until a model is configured (bridge still fine)."
         )
         return False
     print(f"Pulling {model} (first run downloads the model)…")
@@ -874,7 +875,7 @@ def main(argv=None) -> int:
     ap.add_argument(
         "--no-ollama",
         action="store_true",
-        help="skip Ollama for Oris chat (local planner only)",
+        help="skip Ollama for Oris chat (chat replies with setup help; bridge unaffected)",
     )
     ap.add_argument(
         "--ollama-model",
@@ -950,7 +951,9 @@ def main(argv=None) -> int:
         ollama_tunnel_proc = None
         ollama_tunnel_url = None
         if args.no_ollama:
-            print("== 6) Ollama skipped (--no-ollama) — Oris uses the local planner ==")
+            print(
+                "== 6) Ollama skipped (--no-ollama) — Oris chat replies with setup help =="
+            )
         else:
             print("== 6) Ollama (Oris chat) ==")
             if ensure_ollama(args.ollama_model):
@@ -1079,7 +1082,8 @@ def main(argv=None) -> int:
             ):
                 print(
                     f"ollama exited (code {ollama_proc.returncode}) — Oris chat "
-                    "falls back to the local planner (bridge unaffected)"
+                    "replies with setup help until a model is configured "
+                    "(bridge unaffected)"
                 )
                 ollama_warned = True
     except KeyboardInterrupt:

@@ -2495,7 +2495,7 @@ def handle_message(
     # Everything goes to the model through the OrisModel wrapper: the
     # iterative loop (think -> tool -> observe), with the wrapper's
     # single-shot plan as its own fallback and honest setup/unreachable
-    # replies when no model answers. No local rules anywhere.
+    # replies when no model answers. No keyword rules anywhere.
     profile = (
         ctx.get("agent_profile")
         if ctx.get("agent_profile") in AGENT_PROFILES

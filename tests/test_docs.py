@@ -59,6 +59,31 @@ def test_readme_documents_every_api_route():
     assert not missing, f"routes missing from README API tables: {sorted(missing)}"
 
 
+def test_no_local_planner_references_remain():
+    # Oris is model-only (the OrisModel wrapper): no surface may promise a
+    # built-in/local fallback planner again. tests/ is excluded: this guard
+    # must name the phrases it bans.
+    banned = ("local planner", "local rules", "built-in planner", "built-in local")
+    scan_roots = [
+        ROOT / "backend" / "app",
+        ROOT / "frontend" / "src",
+        ROOT / "docs",
+        ROOT / "tools",
+        ROOT / "colab",
+        ROOT / "deploy",
+        ROOT / ".github",
+    ]
+    files = [ROOT / "README.md", ROOT / ".env.example", ROOT / "run.sh"]
+    for base in scan_roots:
+        files.extend(p for p in base.rglob("*") if p.is_file())
+    for path in files:
+        if "__pycache__" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore").lower()
+        for phrase in banned:
+            assert phrase not in text, f"{phrase!r} remains in {path.relative_to(ROOT)}"
+
+
 def test_no_deepy_references_remain():
     # Deepy (shim module, /api/deepy/* aliases, docs framing, env names) was
     # removed entirely — Oris is the agent. Keep the name out of the product

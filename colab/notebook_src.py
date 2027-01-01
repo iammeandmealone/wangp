@@ -832,7 +832,8 @@ else:
 # %%
 # 6) OPTIONAL: Ollama for Oris chat (no OpenAI key needed). Runs a local LLM
 #    (llama3.1) in this runtime and tunnels it. Problems here are not fatal:
-#    Oris falls back to its built-in planner. The first pull is about 5 GB.
+#    Oris chat is model-only: with no model reachable it replies with setup
+#    help (the site, bridge and forms still work). The first pull is about 5 GB.
 import os, re, shutil, subprocess, threading, time, urllib.request
 globals()["OLLAMA_TUNNEL_URL"] = None
 subprocess.run("pkill -f 'ollama serve' || true", shell=True, capture_output=True)
@@ -874,14 +875,14 @@ if ollama_ok:
         ollama_ok = _run(["ollama", "pull", "llama3.1"], "download llama3.1")
 
 if not (ollama_ok and up):
-    print("Oris will use the built-in local planner. Fix (optional): re-run cell 6 when the connection is back.")
+    print("Oris chat needs this model: until it is reachable, chat replies with setup help (bridge + forms unaffected). Fix (optional): re-run cell 6 when the connection is back.")
 elif "_open_tunnel" not in globals():
     print("Ollama is up inside this runtime, but the tunnel helper is missing. Fix (optional): run cell 4, then cell 6.")
 else:
     if _open_tunnel(11434, "OLLAMA_TUNNEL_URL", "/api/tags", r'"models"'):
         print("Ollama is reachable through the tunnel above.")
     else:
-        print("No Ollama tunnel. Oris will use the built-in planner. Fix (optional): run cell 6 again.")
+        print("No Ollama tunnel. Oris chat will reply with setup help until a model is configured. Fix (optional): run cell 6 again.")
 
 # %%
 # 7) OPTIONAL: tela — the low-VRAM MiniMax-H3 engine (alternative to the bridge).
@@ -994,7 +995,7 @@ else:
     print("Mode:  colab")
     print("Colab bridge URL:   " + TUNNEL_URL)
     print("Colab bridge token: " + TOKEN)
-    print("LLM base URL (Ollama, optional): " + ((OLLAMA_TUNNEL_URL + "/v1") if OLLAMA_TUNNEL_URL else "<not running: Oris uses the built-in planner>"))
+    print("LLM base URL (Ollama, optional): " + ((OLLAMA_TUNNEL_URL + "/v1") if OLLAMA_TUNNEL_URL else "<not running: Oris chat replies with setup help>"))
     print("LLM model: llama3.1  (leave the API key blank)")
     print("Then Save -> Test Colab bridge (GPU: %s)." % local.get("gpu"))
     print("=" * 48)
