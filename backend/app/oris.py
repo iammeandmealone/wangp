@@ -683,9 +683,15 @@ _AUDIO_OUT_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}  # songs/sou
 
 def _clean_prompt(message: str) -> str:
     p = re.sub(
-        r"^(please\s+)?(make|create|generate|animate|recreate|remake|edit|restyle|transform|plan)\b",
+        r"^(abeg|help me|i wan|i want to|i want|make we|make una)\s+",
         "",
         message.strip(),
+        flags=re.I,
+    )
+    p = re.sub(
+        r"^(please\s+)?(make am|animate am|do am|make|create|generate|animate|recreate|remake|edit|restyle|transform|plan|copy)\b",
+        "",
+        p.strip(),
         flags=re.I,
     )
     p = re.sub(
@@ -783,14 +789,18 @@ def local_plan(
         "edit",
         "transform",
         "turn ",
+        "copy",
+        "build",
     )
 
     # greetings / help
-    if msg in {"hi", "hello", "hey"} or _has(msg, "what can you do", "help me"):
+    if msg in {"hi", "hello", "hey", "how far"} or (
+        _has(msg, "what can you do", "help me") and not wants_gen
+    ):
         return {
             "reply": "Hi! I'm Oris — the model inside Antwan (our own agent). I discover a model/template, validate it, generate, then inspect and refine right here in this chat. Tell me what to make — e.g. "
             "'make a video of a cat on the moon', 'recreate the previous video as a neon night scene', "
-            "'use the frame at 2 seconds from the last video and animate it', or 'what templates do you have?'. "
+            "'use the frame at 2 seconds from the last video and animate it', 'abeg make a video of a cat wey dey dance', or 'what templates do you have?'. "
             "Say 'always use VACE Edit for recreates' and I'll remember that default for this chat. "
             "Say 'remember that I prefer vertical reels' and I'll keep it across chats ('what do you remember?' lists them, 'forget ...' removes one).",
             "steps": [],
@@ -831,6 +841,9 @@ def local_plan(
     if _has(
         msg,
         "what do you remember",
+        "what you remember",
+        "wetin you remember",
+        "show me wetin",
         "show memories",
         "list memories",
         "your memory",
@@ -848,7 +861,9 @@ def local_plan(
                 "reply": f"Forgetting: {_what[:120]} — checking my memory for a match.",
                 "steps": [{"tool": "forget_memory", "params": {"text": _what}}],
             }
-    _rm = re.search(r"\bremember (?:that |to )?(?P<what>.+)", message.strip(), re.I)
+    _rm = re.search(
+        r"\bremember (?:that |to |say )?(?P<what>.+)", message.strip(), re.I
+    )
     if _rm:
         _what = _rm.group("what").strip().rstrip(".! ")
         if _what:
@@ -868,7 +883,9 @@ def local_plan(
             }
 
     # regenerate a take (refine-in-conversation loop)
-    if _has(msg, "regenerate", "redo", "another take", "new seed", "try again") and (
+    if _has(
+        msg, "regenerate", "redo", "another take", "new seed", "try again", "am again"
+    ) and (
         _has(msg, "job", "take", "seed", "again", "it", "last", "latest") or jm_early
     ):
         return {
@@ -946,9 +963,9 @@ def local_plan(
                 }
             ],
         }
-    if re.search(r"\bdelete (the |this |that )?(latest )?job\b", msg) or (
-        re.search(r"\bdelete\b", msg) and jm_early
-    ):
+    if re.search(
+        r"\b(delete|remove|comot) (the |this |that )?(latest )?job\b", msg
+    ) or (re.search(r"\b(delete|remove|comot)\b", msg) and jm_early):
         return {
             "reply": "Deleting that job and its files.",
             "steps": [
@@ -963,7 +980,10 @@ def local_plan(
     # take list_jobs with a status filter; singular "the job" stays check_job.
     if (
         not re.search(r"[a-f0-9]{32}", msg)
-        and re.search(r"\bjobs\b", msg)
+        and (
+            re.search(r"\bjobs\b", msg)
+            or (re.search(r"\bvideos\b", msg) and _has(msg, "show", "list"))
+        )
         and _has(
             msg, "what", "which", "list", "show", "all", "my", "recent", "how many"
         )
@@ -992,8 +1012,19 @@ def local_plan(
 
     # status checks
     jm = re.search(r"[a-f0-9]{32}", msg)
-    if _has(msg, "status", "check", "result", "finished", "done?") and (
-        _has(msg, "job") or jm
+    if (
+        _has(
+            msg,
+            "status",
+            "check",
+            "result",
+            "finish",
+            "done?",
+            "don ready",
+            "ready?",
+        )
+        and (_has(msg, "job", "video") or jm)
+        and not wants_gen
     ):
         return {
             "reply": "Checking that job for you.",
@@ -1242,6 +1273,9 @@ def _llm_plan(message, attachments, history, context) -> dict | None:
         '{"reply": str, "steps": [{"tool": ..., "params": {...}}]}. '
         "Tools (name(params): purpose):\n" + tool_schema_text("general") + " "
         "Modes (video only): text_to_video, image_to_video, video_recreate. "
+        "Users may write in Nigerian Pidgin or casual shorthand ('I wan make video', "
+        "'video don ready?', 'abeg help me'); interpret the intent correctly, keep "
+        "replies in clear simple English, and write generation prompts in plain English. "
         f"Attachments in this message (extensions): {kinds or 'none'}. "
         "video_recreate requires an attached video; image_to_video requires an attached image. "
         "Audio attachments (.mp3/.wav/.flac/.ogg/.m4a/.aac) are soundtracks: they ride along "
@@ -2722,6 +2756,9 @@ def run_agent_loop(
         "After each tool call you will see its real result; use it to decide the next step. "
         f"Attachments in this message (extensions): {kinds or 'none'}. "
         "Modes (video only): text_to_video, image_to_video, video_recreate. "
+        "Users may write in Nigerian Pidgin or casual shorthand ('I wan make video', "
+        "'video don ready?', 'abeg help me'); interpret the intent correctly, keep "
+        "replies in clear simple English, and write generation prompts in plain English. "
         "video_recreate requires an attached video; image_to_video requires an attached image. "
         "Audio attachments (.mp3/.wav/.flac/.ogg/.m4a/.aac) are soundtracks: they ride along "
         "as job inputs and are mixed onto the finished video afterwards (same filename) — "

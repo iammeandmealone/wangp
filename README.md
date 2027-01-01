@@ -272,7 +272,7 @@ it first"). `/api/health` shows the same reason as `oris.last_error` after a fai
 This only works when the app can reach the Ollama server: same machine, or the
 Colab notebook, which starts Ollama itself.
 
-No key (and no explicit `ORIS_LLM_MODEL`) → the built-in local rule planner runs, no API call at all (understands *make/animate/
+No key (and no explicit `ORIS_LLM_MODEL`) → the built-in local rule planner runs, no API call at all (understands English and Nigerian Pidgin — *make/animate/
 recreate/plan/check…*, “5 seconds”, “vertical”, shot counts). Any LLM/network/
 parse failure falls back to it automatically. `/api/health` reports `oris.planner` (`agent` key is an alias).
 Not yet (deliberate v1 scope): Python sandbox, web search, scheduler,

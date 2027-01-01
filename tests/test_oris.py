@@ -951,3 +951,44 @@ def test_agent_song_attachment_rides_along_and_can_be_reused():
         assert gen2["status"] == "queued", gen2
         job2 = wait_for(client, gen2["job_id"])
         assert "chapter.mp3" in (job2.get("input_names") or []), job2
+
+
+def test_local_plan_understands_pidgin():
+    """Nigerian Pidgin (and casual shorthand) maps onto the same intents:
+    generation with a cleaned prompt, recreate via attachment, status,
+    listing, regenerate, memory chat, greeting."""
+    from app.oris import local_plan
+
+    def tools(plan):
+        return [s["tool"] for s in plan["steps"]]
+
+    # generation: Pidgin opener + verb stripped from the prompt
+    plan = local_plan("Abeg make video of a woman wey dey dance", [])
+    assert tools(plan) == ["generate_video"], plan
+    prompt = plan["steps"][0]["params"]["prompt"]
+    assert "woman" in prompt and "abeg" not in prompt.lower(), prompt
+    assert "make video" not in prompt.lower(), prompt
+
+    # "I wan" opener + copy with a video attached -> recreate mode
+    plan = local_plan("I wan copy dis video", [Path("/tmp/x.mp4")])
+    assert tools(plan) == ["generate_video"], plan
+    assert plan["steps"][0]["params"]["mode"] == "video_recreate", plan
+
+    # "help me" + a generation request generates (no greeting fallback)
+    plan = local_plan("help me make a video of a cat", [])
+    assert tools(plan) == ["generate_video"], plan
+
+    # greeting in Pidgin
+    plan = local_plan("how far", [])
+    assert plan["steps"] == [] and "Oris" in plan["reply"], plan
+
+    # status / listing / regenerate in Pidgin
+    assert tools(local_plan("my video don ready?", [])) == ["check_job"]
+    assert tools(local_plan("show me my videos", [])) == ["list_jobs"]
+    assert tools(local_plan("do am again", [])) == ["regenerate_job"]
+
+    # memory taught + recalled in Pidgin-flavoured phrasing
+    plan = local_plan("remember say I prefer vertical reels", [])
+    assert tools(plan) == ["remember_memory"], plan
+    assert plan["steps"][0]["params"]["text"] == "I prefer vertical reels", plan
+    assert tools(local_plan("wetin you remember?", [])) == ["recall_memory"]
