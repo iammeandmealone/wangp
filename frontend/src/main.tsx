@@ -36,8 +36,8 @@ const FONT_FAMILY =
 function studioTokens(dark: boolean) {
   return dark
     ? {
-        colorPrimary: "#f5f5f5",
-        colorLink: "#f5f5f5",
+        colorPrimary: "#7c5cff",
+        colorLink: "#a78bfa",
         colorBgLayout: "#0b0b0b",
         colorBgContainer: "#161616",
         colorBgElevated: "#1e1e1e",
@@ -53,8 +53,8 @@ function studioTokens(dark: boolean) {
         fontFamily: FONT_FAMILY,
       }
     : {
-        colorPrimary: "#171717",
-        colorLink: "#171717",
+        colorPrimary: "#6d28d9",
+        colorLink: "#6d28d9",
         colorBgLayout: "#f6f6f4",
         colorBgContainer: "#ffffff",
         colorBgElevated: "#ffffff",
@@ -82,11 +82,11 @@ function ThemedRoot() {
         token: studioTokens(dark),
         components: {
           Card: { headerFontSize: 15 },
-          Segmented: { itemSelectedBg: dark ? "#2b2b2b" : "#e9e9e4" },
+          Segmented: { itemSelectedBg: dark ? "#7c5cff" : "#6d28d9" },
           Input: {
             activeShadow: dark
-              ? "0 0 0 3px rgba(245, 245, 245, 0.14)"
-              : "0 0 0 3px rgba(23, 23, 23, 0.10)",
+              ? "0 0 0 3px rgba(167, 139, 250, 0.22)"
+              : "0 0 0 3px rgba(109, 40, 217, 0.14)",
           },
         },
       }}

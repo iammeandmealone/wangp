@@ -509,4 +509,7 @@ def test_studio_theme_dark_mode_wiring():
     # CSS layer: variables for both palettes, switched by the attribute
     assert '[data-theme="dark"]' in css and "--text-primary:" in css
     assert "var(--surface)" in css and "var(--fill-primary)" in css
+    # the accent system: violet fills in both modes, themed card shadows
+    assert "#6d28d9" in main and "#7c5cff" in main
+    assert "--shadow-card:" in css and "var(--shadow-card)" in css
     assert "linear-gradient" not in css  # flat editorial identity holds in both modes
