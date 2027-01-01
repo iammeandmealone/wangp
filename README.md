@@ -333,9 +333,9 @@ Frontend development: run the backend above, then `cd frontend && npm run dev`
 (`@ant-design/x` — `Bubble` chat, `Sender`, `ThoughtChain` tool traces,
 `Conversations` sessions, `Prompts` quick actions) for Oris.
 The visual design is one system (`frontend/src/theme.tsx` mode +
-`frontend/src/main.tsx` AntD tokens + `index.css` CSS variables): a flat
-editorial light theme by default (warm paper background, violet accent
-actions, hairline borders, no gradients) with a persisted dark mode (topbar toggle,
+`frontend/src/main.tsx` AntD tokens + `index.css` CSS variables): a warm
+editorial light theme by default (warm paper background, coral-pink
+gradient accent actions, hairline borders) with a persisted dark mode (topbar toggle,
 defaults to the OS preference) that inverts the same palette — the CSS layer
 and AntD tokens mirror each other. Max-width 1320px page, sticky sidebar and
 blurred topbar with a compact status pill (Colab GPU · AI / WanGP ready),

@@ -509,7 +509,9 @@ def test_studio_theme_dark_mode_wiring():
     # CSS layer: variables for both palettes, switched by the attribute
     assert '[data-theme="dark"]' in css and "--text-primary:" in css
     assert "var(--surface)" in css and "var(--fill-primary)" in css
-    # the accent system: violet fills in both modes, themed card shadows
-    assert "#6d28d9" in main and "#7c5cff" in main
+    # the accent system: solid rose tokens behind the one signature
+    # gradient (brand mark, primary actions, active pill), themed shadows
+    assert "#f43f5e" in main and "#fb7185" in main
     assert "--shadow-card:" in css and "var(--shadow-card)" in css
-    assert "linear-gradient" not in css  # flat editorial identity holds in both modes
+    assert "--accent-gradient:" in css and "var(--accent-gradient)" in css
+    assert "linear-gradient(45deg" in css  # the single signature gradient

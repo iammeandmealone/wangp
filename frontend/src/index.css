@@ -1,14 +1,18 @@
 /* Antwan studio — design system
    Editorial studio theme: warm paper background, white surfaces,
-   hairline borders, violet accent actions. Flat by design — no gradients,
-   no glows. Layout classes are used from App.tsx; polish lives here.
-   Colors are CSS variables (light :root + [data-theme="dark"] below);
-   --fill-primary is the accent, --text-primary the ink. */
+   hairline borders, and a coral-pink gradient accent (dating-app
+   energy — bold, rounded, pill-shaped primaries). The gradient is
+   the single signature fill: brand mark, primary actions, active
+   nav pill, segmented selection, progress, switches. Layout classes
+   are used from App.tsx; polish lives here. Colors are CSS variables
+   (light :root + [data-theme="dark"] below); --fill-primary is the
+   solid rose core, --accent-gradient the signature, --text-primary
+   the ink. */
 
 :root {
   color-scheme: light;
   --text-primary: #171717;
-  --fill-primary: #6d28d9;
+  --fill-primary: #f43f5e;
   --text-on-fill: #ffffff;
   --surface: #ffffff;
   --hover-bg: #f4f4f0;
@@ -18,12 +22,14 @@
   --text-secondary: #3f444b;
   --text-tertiary: #8a8d94;
   --header-bg: rgba(255, 255, 255, 0.88);
-  --selection: rgba(109, 40, 217, 0.16);
-  --focus-ring: rgba(109, 40, 217, 0.14);
+  --selection: rgba(244, 63, 94, 0.16);
+  --focus-ring: rgba(244, 63, 94, 0.16);
   --scrollbar: #cfcfc8;
   --code-bg: #171717;
   --code-border: #2a2a2a;
-  --fill-hover: #5b21b6;
+  --fill-hover: #e11d48;
+  --accent-gradient: linear-gradient(45deg, #ff7854 0%, #fd267a 100%);
+  --accent-shadow: 0 8px 20px rgba(253, 38, 122, 0.28);
   --border-strong: #dcdcd4;
   --shadow-card: 0 1px 2px rgba(23, 23, 23, 0.05), 0 8px 24px rgba(23, 23, 23, 0.06);
   --shadow-lift: 0 12px 32px rgba(23, 23, 23, 0.1);
@@ -32,7 +38,7 @@
 [data-theme="dark"] {
   color-scheme: dark;
   --text-primary: #f5f5f5;
-  --fill-primary: #7c5cff;
+  --fill-primary: #fb7185;
   --text-on-fill: #ffffff;
   --surface: #161616;
   --hover-bg: #1e1e1e;
@@ -42,12 +48,14 @@
   --text-secondary: #a8a8a8;
   --text-tertiary: #737373;
   --header-bg: rgba(18, 18, 18, 0.85);
-  --selection: rgba(167, 139, 250, 0.28);
-  --focus-ring: rgba(167, 139, 250, 0.22);
+  --selection: rgba(251, 113, 133, 0.28);
+  --focus-ring: rgba(251, 113, 133, 0.22);
   --scrollbar: #3a3a3a;
   --code-bg: #0b0b0b;
   --code-border: #2b2b2b;
-  --fill-hover: #9d7bff;
+  --fill-hover: #f43f5e;
+  --accent-gradient: linear-gradient(45deg, #ff7854 0%, #fd267a 100%);
+  --accent-shadow: 0 8px 20px rgba(253, 38, 122, 0.35);
   --border-strong: #383838;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 24px rgba(0, 0, 0, 0.35);
   --shadow-lift: 0 12px 32px rgba(0, 0, 0, 0.45);
@@ -107,9 +115,9 @@ body .ant-tag { border-radius: 999px; font-weight: 600; }
 .brand-mark {
   width: 40px; height: 40px; flex: none;
   display: grid; place-items: center;
-  border-radius: 11px;
+  border-radius: 13px;
   font-size: 19px; color: var(--text-on-fill);
-  background: var(--fill-primary);
+  background: var(--accent-gradient);
 }
 .brand-name { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; color: var(--text-primary); }
 .brand-sub { color: var(--text-tertiary); font-size: 12.5px; white-space: nowrap; }
@@ -121,13 +129,13 @@ body .ant-tag { border-radius: 999px; font-weight: 600; }
   font-size: 13px; font-weight: 600; color: var(--text-secondary); white-space: nowrap;
 }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #059669; flex: none; }
-.status-dot.is-colab { background: #7c3aed; }
+.status-dot.is-colab { background: #fd267a; }
 .status-dot.warn { background: #d97706; }
 
 /* ---------- page + cards ---------- */
 .page-wrap { max-width: 1320px; margin: 0 auto; padding: 24px 24px 16px; }
 .section-card.ant-card {
-  border-radius: 16px;
+  border-radius: 20px;
   border: 1px solid var(--border);
   background: var(--surface);
   box-shadow: var(--shadow-card);
@@ -163,7 +171,7 @@ body .ant-tag { border-radius: 999px; font-weight: 600; }
   border-radius: 12px;
 }
 .mode-segmented .ant-segmented-item { border-radius: 9px; }
-.mode-segmented .ant-segmented-thumb { border-radius: 9px; background: var(--fill-primary); }
+.mode-segmented .ant-segmented-thumb { border-radius: 9px; background: var(--accent-gradient); }
 .form-section-title {
   display: flex; align-items: center; gap: 12px;
   margin: 22px 0 12px;
@@ -270,17 +278,21 @@ pre.tool-detail {
 }
 .pipeline-quick-label { display: block; font-weight: 700; font-size: 13.5px; color: var(--text-secondary); margin-bottom: 8px; }
 
-/* solid ink actions + quiet defaults */
-body .ant-btn { transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
+/* gradient pill actions (the signature look) + quiet defaults */
+body .ant-btn { transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, filter 0.15s ease, box-shadow 0.15s ease; }
 body .ant-btn-primary {
-  background: var(--fill-primary);
-  border-color: var(--fill-primary);
-  box-shadow: none;
+  background: var(--accent-gradient);
+  border-color: transparent;
+  border-radius: 999px;
+  padding-inline: 22px;
+  box-shadow: var(--accent-shadow);
 }
-body .ant-btn-primary:not(:disabled):hover {
-  background: var(--fill-hover) !important;
-  border-color: var(--fill-hover) !important;
-}
+body .ant-btn-primary:not(:disabled):hover { filter: brightness(1.07); }
+body .ant-btn-primary:not(:disabled):active { filter: brightness(0.97); }
+body .ant-btn-primary:disabled { opacity: 0.55; box-shadow: none; }
+/* progress bars + switches carry the same signature fill */
+body .ant-progress-bg { background: var(--accent-gradient); }
+body .ant-switch.ant-switch-checked { background: var(--accent-gradient); }
 body .ant-btn-default {
   background: var(--surface);
   border-color: var(--border-strong);
@@ -290,10 +302,10 @@ body .ant-btn-default:not(:disabled):hover {
   border-color: var(--text-primary) !important;
   color: var(--text-primary) !important;
 }
-body .ant-segmented-item-selected { background: var(--fill-primary); color: var(--text-on-fill); }
+body .ant-segmented-item-selected { background: var(--accent-gradient); color: var(--text-on-fill); }
 body .ant-input:focus, body .ant-input-focused, body .ant-input-number-focused,
 body .ant-select-focused .ant-select-selector {
-  border-color: var(--text-primary) !important;
+  border-color: var(--fill-primary) !important;
   box-shadow: 0 0 0 3px var(--focus-ring) !important;
 }
 .ant-input-affix-wrapper, .ant-select .ant-select-selector, .ant-input-number {
@@ -572,7 +584,7 @@ html, body { overflow-x: clip; }
   color: var(--text-primary);
   font-size: 13.5px;
 }
-.wv-session-item.active { background: var(--fill-primary); border-color: var(--fill-primary); color: var(--text-on-fill); }
+.wv-session-item.active { background: var(--accent-gradient); border-color: transparent; color: var(--text-on-fill); }
 .wv-memory-panel { margin-top: 18px; }
 .wv-memory-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; }
 .wv-memory-item {
@@ -626,7 +638,7 @@ html, body { overflow-x: clip; }
   border-bottom: 1px solid var(--border-soft);
   margin-bottom: 12px;
 }
-.studio-brand-mark { width: 36px; height: 36px; font-size: 17px; border-radius: 10px; }
+.studio-brand-mark { width: 36px; height: 36px; font-size: 17px; border-radius: 12px; }
 .studio-brand-name { font-size: 15px; font-weight: 700; letter-spacing: -0.02em; color: var(--text-primary); line-height: 1.15; }
 .studio-brand-sub { font-size: 11px; color: var(--text-tertiary); }
 .studio-nav { display: flex; flex-direction: column; gap: 4px; flex: 1; }
@@ -636,10 +648,10 @@ html, body { overflow-x: clip; }
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
+  padding: 8px 14px;
   min-height: 38px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 999px;
   background: transparent;
   color: var(--text-secondary);
   font-size: 14px;
@@ -654,8 +666,8 @@ html, body { overflow-x: clip; }
 .studio-nav-pill {
   position: absolute;
   inset: 0;
-  background: var(--fill-primary);
-  border-radius: 10px;
+  background: var(--accent-gradient);
+  border-radius: 999px;
   z-index: 0;
 }
 .studio-nav-icon, .studio-nav-label { position: relative; z-index: 1; }
@@ -763,7 +775,7 @@ html, body { overflow-x: clip; }
   font-weight: 600;
   cursor: pointer;
 }
-.studio-copilot-toggle.active { background: var(--fill-primary); border-color: var(--fill-primary); color: var(--text-on-fill); }
+.studio-copilot-toggle.active { background: var(--accent-gradient); border-color: transparent; color: var(--text-on-fill); }
 .studio-copilot {
   width: 360px;
   flex: none;

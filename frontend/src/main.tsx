@@ -31,13 +31,14 @@ const FONT_FAMILY =
 
 /** AntD tokens per mode. The palettes mirror the CSS variables in
  * index.css (--bg-layout, --surface, --border, --text-primary, …) so the
- * CSS layer and AntD components always agree. Dark inverts the ink-on-
- * paper identity instead of inventing a new brand color. */
+ * CSS layer and AntD components always agree. The accent is the coral-
+ * pink gradient in index.css (--accent-gradient); these tokens carry
+ * its solid rose core for generated states (hover, links, switches). */
 function studioTokens(dark: boolean) {
   return dark
     ? {
-        colorPrimary: "#7c5cff",
-        colorLink: "#a78bfa",
+        colorPrimary: "#fb7185",
+        colorLink: "#fda4af",
         colorBgLayout: "#0b0b0b",
         colorBgContainer: "#161616",
         colorBgElevated: "#1e1e1e",
@@ -46,15 +47,15 @@ function studioTokens(dark: boolean) {
         colorText: "#f5f5f5",
         colorTextSecondary: "#a8a8a8",
         colorTextTertiary: "#737373",
-        borderRadius: 10,
-        borderRadiusLG: 16,
-        borderRadiusSM: 8,
+        borderRadius: 12,
+        borderRadiusLG: 18,
+        borderRadiusSM: 10,
         controlHeight: 40,
         fontFamily: FONT_FAMILY,
       }
     : {
-        colorPrimary: "#6d28d9",
-        colorLink: "#6d28d9",
+        colorPrimary: "#f43f5e",
+        colorLink: "#e11d48",
         colorBgLayout: "#f6f6f4",
         colorBgContainer: "#ffffff",
         colorBgElevated: "#ffffff",
@@ -63,9 +64,9 @@ function studioTokens(dark: boolean) {
         colorText: "#171717",
         colorTextSecondary: "#6b6f76",
         colorTextTertiary: "#9a9da3",
-        borderRadius: 10,
-        borderRadiusLG: 16,
-        borderRadiusSM: 8,
+        borderRadius: 12,
+        borderRadiusLG: 18,
+        borderRadiusSM: 10,
         controlHeight: 40,
         fontFamily: FONT_FAMILY,
       };
@@ -82,11 +83,11 @@ function ThemedRoot() {
         token: studioTokens(dark),
         components: {
           Card: { headerFontSize: 15 },
-          Segmented: { itemSelectedBg: dark ? "#7c5cff" : "#6d28d9" },
+          Segmented: { itemSelectedBg: dark ? "#fb7185" : "#f43f5e" },
           Input: {
             activeShadow: dark
-              ? "0 0 0 3px rgba(167, 139, 250, 0.22)"
-              : "0 0 0 3px rgba(109, 40, 217, 0.14)",
+              ? "0 0 0 3px rgba(251, 113, 133, 0.22)"
+              : "0 0 0 3px rgba(244, 63, 94, 0.16)",
           },
         },
       }}

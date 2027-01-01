@@ -10,7 +10,13 @@ def _read(rel: str) -> str:
 def test_modular_frontend_structure():
     assert (ROOT / "frontend/src/api.ts").exists()
     assert (ROOT / "frontend/src/store/useAntwanCore.ts").exists()
-    for view in ("CreateView.tsx", "JobsView.tsx", "GalleryView.tsx", "OrisView.tsx", "SetupView.tsx"):
+    for view in (
+        "CreateView.tsx",
+        "JobsView.tsx",
+        "GalleryView.tsx",
+        "OrisView.tsx",
+        "SetupView.tsx",
+    ):
         assert (ROOT / "frontend/src/components" / view).exists()
 
 
@@ -33,7 +39,7 @@ def test_editorial_light_theme_present():
     css = _read("frontend/src/index.css")
     assert "defaultAlgorithm" in main
     assert "#171717" in main
-    assert "linear-gradient" not in css
+    assert "linear-gradient(45deg" in css  # one confined signature gradient
     assert ".wv-prompt-card" in css
 
 
@@ -42,7 +48,7 @@ def test_create_view_wan_video_style():
     # mode labels have one home (components/ui.tsx); Create imports them
     ui = _read("frontend/src/components/ui.tsx")
     assert "Text → Video" in ui and "Image → Video" in ui and "Recreate" in ui
-    assert 'MODE_OPTIONS' in create and 'from "./ui"' in create
+    assert "MODE_OPTIONS" in create and 'from "./ui"' in create
     assert "Connect your GPU to start" in create
     assert "Advanced — " in create
     assert "Shape" in create and "Length" in create and "Quality" in create
