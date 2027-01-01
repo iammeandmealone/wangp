@@ -68,3 +68,26 @@ def test_constraints_pin_every_declared_dependency():
     )
     declared -= {"-r"}
     assert declared <= pins, sorted(declared - pins)
+
+
+def test_every_pin_satisfies_its_declared_range():
+    # A range bump (Dependabot raises floors in requirements.txt) must come with a
+    # pin that meets it, or the install fails on the pinned Python.
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+
+    declared = {}
+    for name in ("requirements.txt", "requirements-dev.txt"):
+        for raw in (ROOT / "backend" / name).read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if line and not line.startswith(("#", "-")):
+                req = Requirement(line)
+                declared.setdefault(req.name.lower(), []).append(req.specifier)
+    for raw in (ROOT / "backend" / "constraints.txt").read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        pin = Requirement(line)
+        (version,) = [s.version for s in pin.specifier]
+        for spec in declared.get(pin.name.lower(), []):
+            assert Version(version) in spec, f"{line} is outside {spec}"
