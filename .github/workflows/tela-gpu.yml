@@ -27,7 +27,7 @@ jobs:
     runs-on: [self-hosted, gpu]
     timeout-minutes: 300  # generous: optional tens-of-GB pull + render
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Verify tela on this GPU (TELA.md step 5)
         env:
           # GitHub expressions have no arithmetic operators (a `*` here made

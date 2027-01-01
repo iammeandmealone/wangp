@@ -15,7 +15,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # full history for generated release notes
       - uses: actions/setup-node@v4
@@ -32,7 +32,7 @@ jobs:
         run: |
           cd frontend && zip -qr "../antwan-studio-${GITHUB_REF_NAME}.zip" dist
       - name: Check out WanGP (embedded in the pipeline bundle)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: deepbeepmeep/WanGP
           path: .wangp-upstream
@@ -58,7 +58,7 @@ jobs:
     needs: release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
