@@ -664,6 +664,26 @@ html, body { overflow-x: clip; }
   align-items: center;
   gap: 10px;
   margin-bottom: 16px;
+  position: sticky;
+  top: calc(68px + env(safe-area-inset-top));
+  z-index: 30;
+  background: var(--header-bg);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 10px 12px;
+  box-shadow: var(--shadow-card);
+  backdrop-filter: blur(14px);
+}
+/* filters + search read as pills inside the control bar */
+.wv-toolbar .ant-select .ant-select-selector,
+.wv-toolbar .ant-input-affix-wrapper { border-radius: 999px !important; }
+.wv-toolbar-count {
+  display: inline-flex; align-items: center;
+  padding: 4px 12px; border-radius: 999px;
+  background: var(--hover-bg); border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px; font-weight: 600; color: var(--text-secondary);
+  white-space: nowrap;
 }
 .wv-job-card, .wv-gallery-card {
   border-radius: 18px;

@@ -60,7 +60,7 @@ export default function GalleryView({ jobs = [], loading = false, onGoCreate }: 
         <Space wrap>
           <ModeFilterSelect value={modeFilter} onChange={setModeFilter} />
           <PromptSearchInput value={search} onChange={setSearch} />
-          <span>{items.length} {items.length === 1 ? "video" : "videos"}</span>
+          <span className="wv-toolbar-count">{items.length} {items.length === 1 ? "video" : "videos"}</span>
         </Space>
         <Button icon={<DownloadOutlined />} href="/api/gallery/download-all" download="antwan-gallery.zip">
           Download all (ZIP)
