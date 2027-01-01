@@ -588,6 +588,24 @@ def test_mix_soundtrack_leaves_outputs_untouched_without_usable_audio(tmp_path):
     assert not list(tmp_path.glob("*.soundtrack.mp4"))
 
 
+def test_mix_soundtrack_reports_a_dropped_soundtrack(tmp_path):
+    # Best-effort stays (the video is still delivered), but a silently dropped
+    # attached soundtrack must be reported through `notes`, not swallowed.
+    from app.pipeline import mix_soundtrack
+
+    _, video, _audio = _tiny_video_and_tone(tmp_path)
+    fake = tmp_path / "song.mp3"
+    fake.write_bytes(b"not audio at all")
+    notes: list[str] = []
+    assert mix_soundtrack([fake], [video], None, notes) == [video]
+    assert notes and notes[0].startswith("soundtrack not mixed")
+
+    # No audio attached is normal, not a problem: no note.
+    clean: list[str] = []
+    mix_soundtrack([], [video], None, clean)
+    assert clean == []
+
+
 def test_colab_error_snippet_is_read_bounded(monkeypatch):
     # the bridge error detail must be read with a cap, not read-all-then-slice:
     # a bridge erroring with a huge body must not be slurped into memory

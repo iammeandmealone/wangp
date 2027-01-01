@@ -381,7 +381,10 @@ def _conn():
         ("antwan_preferences", "oris_preferences"),
     ):
         if old_name in existing and new_name not in existing:
-            conn.execute(f"ALTER TABLE {old_name} RENAME TO {new_name}")
+            # Table names come from the fixed tuple above; checked anyway.
+            conn.execute(
+                f"ALTER TABLE {db.sql_ident(old_name)} RENAME TO {db.sql_ident(new_name)}"
+            )
             existing.discard(old_name)
             existing.add(new_name)
     # If both preference tables exist (one created empty by SCHEMA under a

@@ -220,11 +220,15 @@ def _save_credentials(payload: dict) -> dict:
     # same directory, restrict it, then rename over the target.
     tmp = path.parent / (path.name + ".tmp")
     try:
-        tmp.write_text(json.dumps(saved, indent=2), encoding="utf-8")
-        try:
-            tmp.chmod(0o600)
-        except OSError:
-            pass
+        # Create it 0600 from the first byte: write_text() would create it
+        # with the umask default (often world-readable) and only then chmod,
+        # leaving the secrets readable for a moment.
+        # A leftover tmp (crash) keeps its old mode on O_CREAT, so drop it first
+        # and create the new one exclusively.
+        tmp.unlink(missing_ok=True)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(saved, indent=2))
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)

@@ -3,7 +3,7 @@ import type { MessageInstance } from "antd/es/message/interface";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api, authHeaders, ensureNotifyPermission, errorFromResponse, friendlyError, getApiKey, getInstanceId,
-  normalizeJobs, pushBrowserNotification,
+  normalizeJobs, openMediaSession, pushBrowserNotification,
   setApiKey as persistApiKey, setInstanceId as persistInstanceId,
 } from "../api";
 import type { Credentials, Health, Job, ModelInfo, OrisMessage, OrisSession, OrisTemplate, Preset } from "../types";
@@ -95,6 +95,9 @@ export function useAntwanCore(message: MessageInstance) {
   const [llmResult, setLlmResult] = useState<LlmResult | null>(null);
   const [agentError, setAgentError] = useState("");
   const [agentSending, setAgentSending] = useState(false);
+
+  // Returning visitors: refresh the media cookie (it expires) on load.
+  useEffect(() => { void openMediaSession(); }, []);
 
   // Abort an in-flight chat stream on unmount so the server stops
   // generating a reply nobody is reading.
@@ -566,6 +569,7 @@ export function useAntwanCore(message: MessageInstance) {
     const clean = (nextKey || "").trim();
     persistApiKey(clean);
     setApiKeyState(clean);
+    void openMediaSession();
     setDrafts({});  // drafts belong to the old key's scope
     knownStatusRef.current = {};  // completion alerts restart cleanly per scope
     message.success(clean ? "Access key saved in browser" : "Access key cleared");
@@ -578,6 +582,7 @@ export function useAntwanCore(message: MessageInstance) {
     const clean = persistInstanceId(nextId);
     setInstanceIdState(clean);
     setApiKeyState(getApiKey());
+    void openMediaSession();  // the media cookie is per key: re-issue for this instance
     setSessionId(null);
     setDrafts({});  // drafts belong to the old instance
     knownStatusRef.current = {};

@@ -37,6 +37,18 @@ export function setApiKey(key: string | null | undefined): void {
   } catch { /* ignore */ }
 }
 
+/**
+ * Exchange the saved key for the HttpOnly session cookie that lets browser
+ * media URLs (<video src>, <img>, download links) load on a keyed studio.
+ * Best effort: with no key, or on failure, the app still shows the 401 itself.
+ */
+export async function openMediaSession(): Promise<void> {
+  if (!getApiKey()) return;
+  try {
+    await fetch("/api/session", { method: "POST", headers: authHeaders() });
+  } catch { /* offline or server down: the normal request path reports it */ }
+}
+
 export function authHeaders(extra: HeadersInit = {}): Record<string, string> {
   const key = getApiKey();
   const headers: Record<string, string> = { ...(extra as Record<string, string>), "X-Instance-Id": getInstanceId() };

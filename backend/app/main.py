@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import hashlib
+import time
 import json
 import mimetypes
 import re
@@ -19,12 +20,12 @@ from pathlib import Path
 
 from contextlib import asynccontextmanager
 
-from fastapi import Body, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
-from . import config, credentials, db, llm, oris, pipeline_bundle, presets
+from . import access, config, credentials, db, llm, oris, pipeline_bundle, presets
 
 # Website-entered credentials (data/credentials.json) override env defaults.
 credentials.apply_saved_credentials()
@@ -56,6 +57,28 @@ FRONTEND_DIR = (
 )
 
 
+_ZIP_TMP_MAX_AGE_SECONDS = 600
+
+
+def _sweep_zip_tmp(max_age: int = _ZIP_TMP_MAX_AGE_SECONDS) -> int:
+    """Delete zip archives left behind by downloads that never finished (a
+    dropped connection skips the response's cleanup task). Only files older
+    than max_age are removed, so an in-flight download is never touched."""
+    zip_dir = config.OUTPUT_DIR / "zip_tmp"
+    if not zip_dir.is_dir():
+        return 0
+    cutoff = time.time() - max_age
+    removed = 0
+    for path in zip_dir.glob("*.zip"):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+                removed += 1
+        except OSError:
+            pass
+    return removed
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     config.ensure_dirs()
@@ -73,6 +96,10 @@ async def lifespan(_app: FastAPI):
     except Exception:  # never block startup on bookkeeping
         pass
     try:
+        _sweep_zip_tmp()
+    except Exception:  # best-effort housekeeping
+        pass
+    try:
         yield
     finally:
         stop_scheduler()
@@ -86,9 +113,18 @@ from . import errors as _errors  # noqa: E402
 _errors.install(app)
 
 
-def _check_key(x_api_key: str | None) -> None:
-    if config.API_KEY and x_api_key != config.API_KEY:
-        raise HTTPException(status_code=401, detail="Missing/invalid X-API-Key")
+# Access control lives in access.ApiKeyGate (one middleware for every /api/*
+# route), so no handler has to remember its own key check.
+app.add_middleware(access.ApiKeyGate)
+
+
+@app.post("/api/session")
+def open_media_session(request: Request):
+    """Exchange the studio key (X-API-Key header, enforced by the middleware)
+    for the HttpOnly cookie that lets browser media URLs load."""
+    response = Response(status_code=204)
+    access.set_session_cookie(response, request)
+    return response
 
 
 # --- shared job-form handling (create job + WanGP dry-run validate) -------- #
@@ -272,7 +308,6 @@ async def wangp_validate(
 
     Validation only: no job is queued and no generation/downloads happen.
     """
-    _check_key(x_api_key)
     files = _form_files(files, start_image, end_image, ref_video)
     extra = _validated_extra_settings(mode, prompt, files, settings, negative_prompt)
 
@@ -308,7 +343,6 @@ def credentials_status(x_api_key: str | None = Header(default=None)):
     and LLM configuration, which is infra detail a keyless caller (the
     studio's own client sends X-API-Key once entered) should not receive.
     """
-    _check_key(x_api_key)
     return credentials.status()
 
 
@@ -321,7 +355,6 @@ def credentials_save(
     Password fields left empty keep the saved secret; set a clear_* flag to
     remove one. Secrets are stored server-side only and never returned.
     """
-    _check_key(x_api_key)
     try:
         return credentials.save_credentials(payload or {})
     except ValueError as e:
@@ -331,7 +364,6 @@ def credentials_save(
 @app.post("/api/credentials/test-colab")
 def credentials_test_colab(x_api_key: str | None = Header(default=None)):
     """Probe the saved Colab bridge health endpoint (no secrets returned)."""
-    _check_key(x_api_key)
     return credentials.test_colab_bridge()
 
 
@@ -344,14 +376,12 @@ def pipeline_bundle_install(
     DATA_DIR/pipeline-bundle/. Body: {"url": optional override} — falls back
     to the server PIPELINE_BUNDLE_URL env. Poll /status for completion; when
     succeeded, run the returned install_command on the GPU machine."""
-    _check_key(x_api_key)
     return pipeline_bundle.start_install((payload or {}).get("url") or None)
 
 
 @app.get("/api/pipeline-bundle/status")
 def pipeline_bundle_status(x_api_key: str | None = Header(default=None)):
     """Current pipeline-bundle install state (idle/running/succeeded/failed)."""
-    _check_key(x_api_key)
     return pipeline_bundle.get_status()
 
 
@@ -359,7 +389,6 @@ def pipeline_bundle_status(x_api_key: str | None = Header(default=None)):
 def credentials_test_llm(x_api_key: str | None = Header(default=None)):
     """Send one tiny request to the configured LLM (OpenAI or Ollama) and report
     whether it answered. Never returns the API key."""
-    _check_key(x_api_key)
     return llm.ping()
 
 
@@ -396,7 +425,6 @@ async def create_job(
     ref_video: UploadFile | None = File(default=None),
     x_api_key: str | None = Header(default=None),
 ):
-    _check_key(x_api_key)
     files = _form_files(files, start_image, end_image, ref_video)
     extra = _validated_extra_settings(mode, prompt, files, settings, negative_prompt)
 
@@ -502,13 +530,14 @@ def get_job(job_id: str):
 
 @app.post("/api/jobs/{job_id}/cancel")
 def cancel_job(job_id: str, x_api_key: str | None = Header(default=None)):
-    _check_key(x_api_key)
     job = db.get_job(job_id)
     if not job:
         raise HTTPException(404, "job not found")
-    if job["status"] == "queued":
-        db.update_job(job_id, status="cancelled", stage="Cancelled", progress=0)
-    elif job["status"] == "running":
+    if job["status"] == "queued" and db.cancel_queued_job(job_id):
+        pass  # cancelled before any worker claimed it
+    elif db.get_job(job_id)["status"] == "running":
+        # Running now: either it was already running, or a worker claimed it
+        # between our read and the conditional cancel above.
         request_cancel(job_id)
         db.update_job(job_id, stage="Cancelling...")
     return _public_job(db.get_job(job_id))
@@ -516,7 +545,6 @@ def cancel_job(job_id: str, x_api_key: str | None = Header(default=None)):
 
 @app.post("/api/jobs/{job_id}/retry", status_code=201)
 def retry_job(job_id: str, x_api_key: str | None = Header(default=None)):
-    _check_key(x_api_key)
     old = db.get_job(job_id)
     if not old:
         raise HTTPException(404, "job not found")
@@ -558,7 +586,6 @@ def retry_job(job_id: str, x_api_key: str | None = Header(default=None)):
 
 @app.delete("/api/jobs/{job_id}", status_code=204)
 def delete_job(job_id: str, x_api_key: str | None = Header(default=None)):
-    _check_key(x_api_key)
     if not db.get_job(job_id):
         raise HTTPException(404, "job not found")
     if db.get_job(job_id)["status"] == "running":
@@ -718,7 +745,6 @@ def agent_list_sessions():
 def agent_create_session(
     payload: dict | None = None, x_api_key: str | None = Header(default=None)
 ):
-    _check_key(x_api_key)
     return agent.create_session(title=(payload or {}).get("title", ""))
 
 
@@ -736,7 +762,6 @@ def agent_get_session(session_id: str):
 @app.delete("/api/oris/sessions/{session_id}", status_code=204)
 @app.delete("/api/agent/sessions/{session_id}", status_code=204)
 def agent_delete_session(session_id: str, x_api_key: str | None = Header(default=None)):
-    _check_key(x_api_key)
     if not agent.get_session(session_id):
         raise HTTPException(404, "session not found")
     agent.delete_session(session_id)
@@ -768,7 +793,6 @@ async def agent_send_message(
     files: list[UploadFile] = File(default=[]),
     x_api_key: str | None = Header(default=None),
 ):
-    _check_key(x_api_key)
     if not agent.get_session(session_id):
         raise HTTPException(404, "session not found")
     if not message.strip() and not files:
@@ -808,7 +832,6 @@ async def agent_send_message_stream(
     """Streaming twin of agent_send_message: SSE `data:` frames as Oris works —
     {"type": "thought"|"tool"|"final"|"done"|"error", ...}. The blocking chat
     runs in a thread; its events bridge back via call_soon_threadsafe."""
-    _check_key(x_api_key)
     if not agent.get_session(session_id):
         raise HTTPException(404, "session not found")
     if not message.strip() and not files:
@@ -900,7 +923,6 @@ def nodes_check(
 ):
     from . import nodes
 
-    _check_key(x_api_key)
     return nodes.check(payload.get("blocks") or [])
 
 
@@ -917,7 +939,6 @@ def nodes_list(
     x_instance_id: str | None = Header(default=None),
     x_api_key: str | None = Header(default=None),
 ):
-    _check_key(x_api_key)
     return {
         "graphs": [
             _public_graph(g) for g in db.list_graphs(_instance_scope(x_instance_id))
@@ -934,7 +955,6 @@ def nodes_save(
     """Save a graph. Drafts with errors are allowed; running them is not."""
     from . import nodes
 
-    _check_key(x_api_key)
     name = str(payload.get("name") or "Untitled graph").strip()[:80] or "Untitled graph"
     blocks = payload.get("blocks") or []
     if not isinstance(blocks, list) or len(blocks) > nodes.MAX_BLOCKS:
@@ -969,7 +989,6 @@ def nodes_get(
     x_instance_id: str | None = Header(default=None),
     x_api_key: str | None = Header(default=None),
 ):
-    _check_key(x_api_key)
     graph = db.get_graph(graph_id, _instance_scope(x_instance_id))
     if not graph:
         raise HTTPException(404, "graph not found")
@@ -982,7 +1001,6 @@ def nodes_delete(
     x_instance_id: str | None = Header(default=None),
     x_api_key: str | None = Header(default=None),
 ):
-    _check_key(x_api_key)
     if not db.delete_graph(graph_id, _instance_scope(x_instance_id)):
         raise HTTPException(404, "graph not found")
     return None
@@ -996,7 +1014,6 @@ def nodes_run(
 ):
     from . import nodes
 
-    _check_key(x_api_key)
     scope = _instance_scope(x_instance_id)
     graph = db.get_graph(graph_id, scope)
     if not graph:
@@ -1034,7 +1051,6 @@ def nodes_run_status(
     x_instance_id: str | None = Header(default=None),
     x_api_key: str | None = Header(default=None),
 ):
-    _check_key(x_api_key)
     run_row = db.get_run(run_id, _instance_scope(x_instance_id))
     if not run_row:
         raise HTTPException(404, "run not found")
@@ -1048,7 +1064,6 @@ def oris_script_check(
     """Parse + type-check an Oris Script without running it (for editors/linters)."""
     from . import oscript
 
-    _check_key(x_api_key)
     profile = payload.get("profile") or "general"
     try:
         program = oscript.check(
@@ -1071,7 +1086,6 @@ def oris_script_run(
     x_api_key: str | None = Header(default=None),
 ):
     """Run an Oris Script in a chat session. Syntax/scope errors return 422 before anything is queued."""
-    _check_key(x_api_key)
     if not agent.get_session(session_id):
         raise HTTPException(404, "session not found")
     context = payload.get("context") or {}
@@ -1112,7 +1126,6 @@ async def agent_generate_series(
     shot_prompts (optional): a JSON list of 1-12 shot descriptions written by the
     user; when given, they replace the generic beats and shot_count is ignored.
     """
-    _check_key(x_api_key)
     if not agent.get_session(session_id):
         raise HTTPException(404, "session not found")
     if not topic.strip():

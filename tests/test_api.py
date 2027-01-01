@@ -653,8 +653,12 @@ def test_oris_message_runs_off_the_event_loop(monkeypatch):
 
     idents: dict = {}
 
-    def fake_check_key(_key):
-        idents["handler"] = threading.get_ident()
+    real_get_session = oris_mod.get_session
+
+    def probe_get_session(*a, **k):
+        # The handler's first synchronous call runs on the event loop thread.
+        idents.setdefault("handler", threading.get_ident())
+        return real_get_session(*a, **k)
 
     def fake_handle(session_id, message, attachments, ctx, *a, **k):
         idents["handle"] = threading.get_ident()
@@ -667,7 +671,7 @@ def test_oris_message_runs_off_the_event_loop(monkeypatch):
 
     with TestClient(app) as client:
         sid = client.post("/api/oris/sessions", json={"title": "t"}).json()["id"]
-        monkeypatch.setattr(main_mod, "_check_key", fake_check_key)
+        monkeypatch.setattr(oris_mod, "get_session", probe_get_session)
         monkeypatch.setattr(oris_mod, "handle_message", fake_handle)
         r = client.post(f"/api/oris/sessions/{sid}/messages", data={"message": "hi"})
         assert r.status_code == 200
@@ -683,8 +687,11 @@ def test_series_generation_runs_off_the_event_loop(monkeypatch):
 
     idents: dict = {}
 
-    def fake_check_key(_key):
-        idents["handler"] = threading.get_ident()
+    real_get_session = oris_mod.get_session
+
+    def probe_get_session(*a, **k):
+        idents.setdefault("handler", threading.get_ident())
+        return real_get_session(*a, **k)
 
     def fake_series(session_id, spec, attachments, *a, **k):
         idents["series"] = threading.get_ident()
@@ -692,7 +699,7 @@ def test_series_generation_runs_off_the_event_loop(monkeypatch):
 
     with TestClient(app) as client:
         sid = client.post("/api/oris/sessions", json={"title": "t"}).json()["id"]
-        monkeypatch.setattr(main_mod, "_check_key", fake_check_key)
+        monkeypatch.setattr(oris_mod, "get_session", probe_get_session)
         monkeypatch.setattr(oris_mod, "generate_series_jobs", fake_series)
         r = client.post(f"/api/oris/sessions/{sid}/series", data={"topic": "a cat"})
         assert r.status_code == 422
