@@ -19,7 +19,9 @@ import hashlib
 import hmac
 import os
 import time
+import secrets
 from contextvars import ContextVar
+from datetime import datetime, timedelta, timezone
 
 from . import config, db
 
@@ -63,7 +65,9 @@ def authenticate(email: str, password: str) -> dict | None:
     user = db.user_by_email(email or "")
     stored = user["password_hash"] if user else _dummy_hash()
     ok = verify_password(password or "", stored)
-    return user if (user and ok) else None
+    if user and ok and not user.get("is_disabled"):
+        return user
+    return None
 
 
 def _sign(payload: str) -> str:
@@ -101,9 +105,47 @@ def public_user(user: dict) -> dict:
     }
 
 
+RESET_TTL_SECONDS = 3600
+
+
+def _hash_reset_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_reset_token(email: str) -> str | None:
+    """Mint a single-use reset token (stored hashed, 1h expiry).
+
+    Returns None for unknown/disabled emails so callers cannot enumerate
+    accounts. Delivery is the caller's job (email transport is not wired
+    yet); the plaintext token is returned for that transport."""
+    user = db.user_by_email(email or "")
+    if not user or user.get("is_disabled"):
+        return None
+    token = secrets.token_urlsafe(32)
+    expires = datetime.now(timezone.utc) + timedelta(seconds=RESET_TTL_SECONDS)
+    db.store_password_reset(user["id"], _hash_reset_token(token), expires.isoformat())
+    return token
+
+
+def consume_reset_token(token: str, new_password: str) -> bool:
+    """Set a new password if the token is live; the token is single-use."""
+    uid = db.consume_password_reset(_hash_reset_token(token or ""))
+    if uid is None:
+        return False
+    db.set_password_hash(uid, hash_password(new_password))
+    return True
+
+
 # Paths reachable without identity even when REQUIRE_AUTH is on.
 PUBLIC_PATHS = frozenset(
-    {"/api/health", "/api/auth/register", "/api/auth/login", "/api/auth/logout"}
+    {
+        "/api/health",
+        "/api/auth/register",
+        "/api/auth/login",
+        "/api/auth/logout",
+        "/api/auth/forgot-password",
+        "/api/auth/reset-password",
+    }
 )
 
 
@@ -132,6 +174,10 @@ class SaaSAuthMiddleware:
             authz = headers.get("authorization", "")
             if authz.lower().startswith("bearer "):
                 user_id = verify_token(authz[7:].strip())
+        if user_id is not None:
+            user = db.user_by_id(user_id)
+            if not user or user.get("is_disabled"):
+                user_id = None  # deleted/disabled: token stops working now
         if (
             config.REQUIRE_AUTH
             and path.startswith("/api/")

@@ -174,6 +174,14 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `GET /api/billing/subscription` | Current user's plan, period, limits, and today's usage (401 when signed out) |
 | `POST /api/billing/subscribe` | Activate a plan (`{plan}`; stub checkout — no payment taken yet) |
 | `POST /api/billing/cancel` | Cancel at period end (paid plan stays active until then) |
+| `POST /api/auth/forgot-password` | Start a password reset (always 200, no account enumeration; email delivery not wired yet) |
+| `POST /api/auth/reset-password` | Complete a reset with the single-use token (min 8-char password) |
+| `GET /api/billing/usage-history` | Last N days (default 7, max 90) of per-day job + Oris message counts for the current user |
+| `GET /api/admin/users` | Admin: all accounts with plan + today's jobs (admin token or service key) |
+| `GET /api/admin/overview` | Admin: instance totals (users, admins, disabled, Pro subscriptions, jobs today) |
+| `POST /api/admin/users/{user_id}/plan` | Admin: grant a plan to a user (`{plan}`) |
+| `POST /api/admin/users/{user_id}/disable` | Admin: disable an account (login and existing tokens stop working immediately) |
+| `POST /api/admin/users/{user_id}/enable` | Admin: re-enable a disabled account |
 | `GET /api/pipeline-bundle/status` | Pipeline-bundle install state (idle/running/succeeded/failed) |
 | `POST /api/pipeline-bundle/install` | Start single-flight background download+verify+extract of the pipeline bundle (`{url}` override optional) |
 | `GET /api/nodes/kinds` | Flow-editor node-kind catalog + block cap |

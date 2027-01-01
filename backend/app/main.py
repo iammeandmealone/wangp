@@ -123,6 +123,20 @@ def _check_quota(kind: str, user_id: int) -> None:
         raise HTTPException(429, str(exc))
 
 
+def _check_admin(x_api_key: str | None) -> None:
+    """Admin surface: instance admins (by token) or the service key."""
+    if auth.current_is_service.get():
+        return
+    uid = auth.current_user_id.get()
+    if uid is not None:
+        user = db.user_by_id(uid)
+        if user and user.get("is_admin") and not user.get("is_disabled"):
+            return
+    if config.API_KEY and x_api_key == config.API_KEY:
+        return
+    raise HTTPException(403, "admin access required")
+
+
 # --- shared job-form handling (create job + WanGP dry-run validate) -------- #
 JOB_MODES = {"text_to_video", "image_to_video", "video_recreate"}  # video-only product
 _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
@@ -301,6 +315,25 @@ def auth_me():
     return {"user": auth.public_user(user)}
 
 
+@app.post("/api/auth/forgot-password")
+def auth_forgot_password(payload: dict = Body(default={})):
+    # Always 200: the response must not reveal whether the email exists.
+    # Delivery (email) is not wired yet; the token is minted + stored hashed.
+    auth.create_reset_token(str((payload or {}).get("email") or ""))
+    return {"ok": True}
+
+
+@app.post("/api/auth/reset-password")
+def auth_reset_password(payload: dict = Body(default={})):
+    payload = payload or {}
+    password = str(payload.get("password") or "")
+    if len(password) < 8:
+        raise HTTPException(422, "password must be at least 8 characters")
+    if not auth.consume_reset_token(str(payload.get("token") or ""), password):
+        raise HTTPException(400, "invalid or expired reset token")
+    return {"ok": True}
+
+
 @app.post("/api/auth/logout")
 def auth_logout():
     # Stateless tokens: logout is client-side (discard the token).
@@ -336,6 +369,82 @@ def billing_subscribe(payload: dict = Body(default={})):
 @app.post("/api/billing/cancel")
 def billing_cancel():
     return billing.cancel(_require_billing_user())
+
+
+@app.get("/api/billing/usage-history")
+def billing_usage_history(days: int = 7):
+    return {"days": billing.usage_history(_require_billing_user(), days)}
+
+
+@app.get("/api/admin/users")
+def admin_list_users(x_api_key: str | None = Header(default=None)):
+    _check_admin(x_api_key)
+    today = billing.day_start_iso()
+    users = []
+    for u in db.list_users():
+        plan, _limits, sub = billing.effective(u["id"])
+        users.append(
+            {
+                "id": u["id"],
+                "email": u["email"],
+                "is_admin": bool(u.get("is_admin")),
+                "is_disabled": bool(u.get("is_disabled")),
+                "created_at": u.get("created_at"),
+                "plan": plan,
+                "subscription_status": (sub or {}).get("status") or "free",
+                "jobs_today": db.count_jobs_since(u["id"], today),
+            }
+        )
+    return {"users": users}
+
+
+@app.get("/api/admin/overview")
+def admin_overview(x_api_key: str | None = Header(default=None)):
+    _check_admin(x_api_key)
+    today = billing.day_start_iso()
+    users = db.list_users()
+    return {
+        "users": len(users),
+        "admins": sum(1 for u in users if u.get("is_admin")),
+        "disabled": sum(1 for u in users if u.get("is_disabled")),
+        "pro_subscriptions": sum(
+            1 for u in users if billing.effective(u["id"])[0] == "pro"
+        ),
+        "jobs_today": sum(db.count_jobs_since(u["id"], today) for u in users),
+    }
+
+
+@app.post("/api/admin/users/{user_id}/plan")
+def admin_set_plan(
+    user_id: int,
+    payload: dict = Body(default={}),
+    x_api_key: str | None = Header(default=None),
+):
+    _check_admin(x_api_key)
+    plan = str((payload or {}).get("plan") or "")
+    if plan not in billing.PLANS:
+        raise HTTPException(422, "unknown plan")
+    if not db.user_by_id(user_id):
+        raise HTTPException(404, "user not found")
+    return billing.subscribe(user_id, plan)  # admin grant: same activation
+
+
+@app.post("/api/admin/users/{user_id}/disable")
+def admin_disable_user(user_id: int, x_api_key: str | None = Header(default=None)):
+    _check_admin(x_api_key)
+    if not db.user_by_id(user_id):
+        raise HTTPException(404, "user not found")
+    db.set_user_disabled(user_id, True)
+    return {"ok": True, "user_id": user_id, "is_disabled": True}
+
+
+@app.post("/api/admin/users/{user_id}/enable")
+def admin_enable_user(user_id: int, x_api_key: str | None = Header(default=None)):
+    _check_admin(x_api_key)
+    if not db.user_by_id(user_id):
+        raise HTTPException(404, "user not found")
+    db.set_user_disabled(user_id, False)
+    return {"ok": True, "user_id": user_id, "is_disabled": False}
 
 
 @app.get("/api/presets")

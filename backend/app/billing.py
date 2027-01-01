@@ -142,9 +142,7 @@ def subscribe(user_id: int, plan: str) -> dict:
     """Stub checkout: activate the plan for one period immediately."""
     if plan not in PLANS:
         raise ValueError(f"unknown plan: {plan!r}")
-    period_end = (
-        datetime.now(timezone.utc) + timedelta(days=PERIOD_DAYS)
-    ).isoformat()
+    period_end = (datetime.now(timezone.utc) + timedelta(days=PERIOD_DAYS)).isoformat()
     db.upsert_subscription(user_id, plan, "active", period_end)
     return snapshot(user_id)
 
@@ -153,7 +151,25 @@ def cancel(user_id: int) -> dict:
     """Cancel at period end: keep the paid plan until period_end."""
     sub = db.get_subscription(user_id)
     if sub and sub.get("status") == "active":
-        db.upsert_subscription(
-            user_id, sub["plan"], "canceled", sub.get("period_end")
-        )
+        db.upsert_subscription(user_id, sub["plan"], "canceled", sub.get("period_end"))
     return snapshot(user_id)
+
+
+def usage_history(user_id: int, days: int = 7) -> list[dict]:
+    """Per-day job/message counts for the last `days` days (UTC, zero-filled)."""
+    days = max(1, min(int(days), 90))
+    today = datetime.now(timezone.utc).date()
+    since = (today - timedelta(days=days - 1)).isoformat() + "T00:00:00+00:00"
+    jobs = db.count_jobs_by_day(user_id, since)
+    msgs = oris.count_user_messages_by_day(user_id, since)
+    out = []
+    for offset in range(days - 1, -1, -1):
+        day = (today - timedelta(days=offset)).isoformat()
+        out.append(
+            {
+                "date": day,
+                "jobs": jobs.get(day, 0),
+                "oris_messages": msgs.get(day, 0),
+            }
+        )
+    return out

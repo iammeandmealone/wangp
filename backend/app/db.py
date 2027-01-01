@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
     password_hash TEXT NOT NULL,
     is_admin INTEGER NOT NULL DEFAULT 0,
+    is_disabled INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
 """
@@ -67,6 +68,10 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     user_id INTEGER PRIMARY KEY, plan TEXT NOT NULL DEFAULT 'free',
     status TEXT NOT NULL DEFAULT 'free', period_end TEXT,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS password_resets (
+    token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+    expires_at TEXT NOT NULL, used_at TEXT
 );
 """
 
@@ -133,6 +138,11 @@ def _connect_and_migrate(conn: sqlite3.Connection) -> None:
         if col not in cols:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {ddl}")
     conn.executescript(_JOBS_INDEXES)
+    user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+    if "is_disabled" not in user_cols:
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN is_disabled INTEGER NOT NULL DEFAULT 0"
+        )
     return conn
 
 
@@ -646,3 +656,67 @@ def count_active_jobs(user_id: int) -> int:
             (user_id,),
         ).fetchone()
     return int(row["n"]) if row else 0
+
+
+def list_users() -> list[dict]:
+    with _lock, connect() as conn:
+        rows = conn.execute("SELECT * FROM users ORDER BY id").fetchall()
+    return [dict(r) for r in rows]
+
+
+def set_user_disabled(user_id: int, disabled: bool) -> None:
+    with _lock, connect() as conn:
+        conn.execute(
+            "UPDATE users SET is_disabled = ? WHERE id = ?",
+            (1 if disabled else 0, user_id),
+        )
+        conn.commit()
+
+
+def set_password_hash(user_id: int, password_hash: str) -> None:
+    with _lock, connect() as conn:
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (password_hash, user_id),
+        )
+        conn.commit()
+
+
+def store_password_reset(user_id: int, token_hash: str, expires_at: str) -> None:
+    with _lock, connect() as conn:
+        conn.execute(
+            "INSERT INTO password_resets (token_hash, user_id, expires_at, used_at)"
+            " VALUES (?, ?, ?, NULL)"
+            " ON CONFLICT(token_hash) DO UPDATE SET user_id = excluded.user_id,"
+            " expires_at = excluded.expires_at, used_at = NULL",
+            (token_hash, user_id, expires_at),
+        )
+        conn.commit()
+
+
+def consume_password_reset(token_hash: str) -> int | None:
+    """Return the user_id for a live reset token and burn it (single-use)."""
+    with _lock, connect() as conn:
+        row = conn.execute(
+            "SELECT user_id, expires_at, used_at FROM password_resets"
+            " WHERE token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+        if not row or row["used_at"] or row["expires_at"] <= _now():
+            return None
+        conn.execute(
+            "UPDATE password_resets SET used_at = ? WHERE token_hash = ?",
+            (_now(), token_hash),
+        )
+        conn.commit()
+    return int(row["user_id"])
+
+
+def count_jobs_by_day(user_id: int, since_iso: str) -> dict[str, int]:
+    with _lock, connect() as conn:
+        rows = conn.execute(
+            "SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n FROM jobs"
+            " WHERE user_id = ? AND created_at >= ? GROUP BY day",
+            (user_id, since_iso),
+        ).fetchall()
+    return {r["day"]: int(r["n"]) for r in rows}

@@ -2574,3 +2574,16 @@ def count_user_messages_since(user_id: int, since_iso: str) -> int:
             (user_id, since_iso),
         ).fetchone()
     return int(row["n"]) if row else 0
+
+
+def count_user_messages_by_day(user_id: int, since_iso: str) -> dict[str, int]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT substr(oris_messages.created_at, 1, 10) AS day,"
+            " COUNT(*) AS n FROM oris_messages"
+            " JOIN oris_sessions ON oris_sessions.id = oris_messages.session_id"
+            " WHERE oris_sessions.user_id = ? AND oris_messages.role = 'user'"
+            " AND oris_messages.created_at >= ? GROUP BY day",
+            (user_id, since_iso),
+        ).fetchall()
+    return {r["day"]: int(r["n"]) for r in rows}

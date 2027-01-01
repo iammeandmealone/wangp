@@ -92,9 +92,7 @@ def test_daily_job_quota_then_upgrade_relief(client, monkeypatch):
 
 def test_cancel_keeps_plan_until_period_end(client):
     user, token = _free_user(client, "cancel")
-    client.post(
-        "/api/billing/subscribe", json={"plan": "pro"}, headers=_auth(token)
-    )
+    client.post("/api/billing/subscribe", json={"plan": "pro"}, headers=_auth(token))
     canceled = client.post("/api/billing/cancel", headers=_auth(token))
     assert canceled.status_code == 200
     assert canceled.json()["status"] == "canceled"
@@ -132,9 +130,7 @@ def test_oris_message_quota(client, monkeypatch):
 def test_anonymous_bypass_and_billing_requires_user(client, monkeypatch):
     monkeypatch.setitem(billing.PLANS["free"], "jobs_per_day", 0)
     # Auth off (default): no token -> no quota, exactly like before SaaS.
-    r = client.post(
-        "/api/jobs", data={"prompt": "anon job", "mode": "text_to_video"}
-    )
+    r = client.post("/api/jobs", data={"prompt": "anon job", "mode": "text_to_video"})
     assert r.status_code == 201, r.text
     # Billing endpoints themselves need an identity.
     assert client.get("/api/billing/subscription").status_code == 401
