@@ -39,7 +39,7 @@ def test_dev_requirements_cover_test_deps():
 
 def test_ci_installs_dev_requirements():
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert "pip install -r backend/requirements-dev.txt" in ci
+    assert "pip install -c backend/constraints.txt -r backend/requirements-dev.txt" in ci
 
 
 def test_readme_documents_dev_requirements_and_python_floor():
@@ -52,3 +52,19 @@ def test_readme_documents_dev_requirements_and_python_floor():
 def test_run_sh_guards_python_version():
     run_sh = (ROOT / "run.sh").read_text(encoding="utf-8")
     assert "version_info" in run_sh and "(3, 10)" in run_sh
+
+
+def test_constraints_pin_every_declared_dependency():
+    # Every name in the requirement files has an exact pin, so CI and Docker
+    # resolve the same versions (ranges alone let each run drift).
+    pins = set()
+    for raw in (ROOT / "backend" / "constraints.txt").read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#"):
+            assert "==" in line, line
+            pins.add(re.split(r"[=;\s\[]", line)[0].lower())
+    declared = _req_names(ROOT / "backend" / "requirements.txt") | _req_names(
+        ROOT / "backend" / "requirements-dev.txt"
+    )
+    declared -= {"-r"}
+    assert declared <= pins, sorted(declared - pins)

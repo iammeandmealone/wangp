@@ -323,7 +323,7 @@ Setup. Docker users can run `docker compose up --build` instead.
 # Frontend (Ant Design UI — React + Vite): build once, backend serves dist/
 cd frontend && npm install && npm run build && cd ..
 
-pip install -r backend/requirements.txt
+pip install -c backend/constraints.txt -r backend/requirements.txt
 cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000   # default mode: colab (paste bridge URL/token in Setup)
 # open http://localhost:8000
 ```
@@ -373,7 +373,7 @@ mode in the product.
 Tests:
 
 ```bash
-pip install -r backend/requirements-dev.txt
+pip install -c backend/constraints.txt -r backend/requirements-dev.txt
 python -m pytest tests/ -q
 ```
 
@@ -391,7 +391,7 @@ export WANGP_ROOT=/path/to/WanGP
 export WANGP_PYTHON=python3                 # interpreter with WanGP deps (its install env!)
 # export WANGP_API_KEY=change-me-long-random-string   # recommended if exposed
 
-pip install -r backend/requirements.txt
+pip install -c backend/constraints.txt -r backend/requirements.txt
 cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
