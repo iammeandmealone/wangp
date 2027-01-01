@@ -18,9 +18,13 @@ select = ["E4", "E7", "E9", "F"]  # ruff's defaults, stated explicitly
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # A wedged test used to hang the 3.10 CI leg until GitHub's 6-hour limit with no
-# clue which test it was (both legs ran fine locally and on 3.11). This dumps
-# the stack of every thread when a single test runs longer than 15 minutes, so
-# the next hang names itself in the job log.
-faulthandler_timeout = 900
+# clue which test it was (the suite runs fine on 3.11 and locally, and the
+# slowest test here is ~4 s). pytest-timeout fails the test by name after 180 s
+# — a real timeout raises inside the test, so the traceback points at the wait —
+# and faulthandler_timeout dumps every thread's stack as a second witness for a
+# test wedged in C code where a signal cannot land.
+timeout = 180
+timeout_method = "signal"
+faulthandler_timeout = 150
 # A stray data/ checkout or a huggingface cache must never be collected.
 norecursedirs = [".git", "node_modules", "data", ".venv", "frontend", "e2e"]

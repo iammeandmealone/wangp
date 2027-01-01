@@ -52,3 +52,19 @@ def test_readme_documents_dev_requirements_and_python_floor():
 def test_run_sh_guards_python_version():
     run_sh = (ROOT / "run.sh").read_text(encoding="utf-8")
     assert "version_info" in run_sh and "(3, 10)" in run_sh
+
+
+def test_wedged_test_has_a_time_limit():
+    """The 3.10 leg hung at the Tests step twice; silence was the only clue.
+
+    pytest-timeout (dev-only, pinned) fails the test by name, and pyproject's
+    faulthandler_timeout dumps the stacks if the signal cannot land.
+    """
+    dev = (ROOT / "backend" / "requirements-dev.txt").read_text(encoding="utf-8")
+    pin = [ln.strip() for ln in dev.splitlines() if ln.strip().startswith("pytest-timeout")]
+    assert pin, "pytest-timeout must be in requirements-dev.txt"
+    assert "==" in pin[0], f"pin the timeout plugin: {pin[0]}"  # no silent upgrades
+
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert "timeout = 180" in pyproject
+    assert "faulthandler_timeout" in pyproject

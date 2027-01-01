@@ -30,3 +30,6 @@ e2e/node_modules/
 
 # pipeline bundle builds (tools/build_pipeline_bundle.py)
 dist/
+
+# `python -m pytest tests/ -q | tee pytest.log` (the CI shape) leaves this behind
+pytest.log
