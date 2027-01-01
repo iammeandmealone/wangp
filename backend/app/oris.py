@@ -66,7 +66,7 @@ WORKFLOW = [
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS oris_sessions (
     id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, user_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS oris_messages (
     id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
@@ -370,7 +370,16 @@ def _conn():
     # Fast path: current tables+indexes all present and no legacy tables
     # left to migrate — the executescript below is then a pure no-op, so
     # skip it (this runs on every Oris DB op).
-    if _ORIS_SCHEMA_OBJECTS <= existing and not (_ORIS_LEGACY_TABLES & existing):
+    cols = (
+        {r[1] for r in conn.execute("PRAGMA table_info(oris_sessions)")}
+        if "oris_sessions" in existing
+        else set()
+    )
+    if (
+        _ORIS_SCHEMA_OBJECTS <= existing
+        and not (_ORIS_LEGACY_TABLES & existing)
+        and "user_id" in cols
+    ):
         return conn
     # One-time migration from the former name (the brief antwan_* era
     # -> canonical oris_*): saved chats and remembered default templates
@@ -394,6 +403,9 @@ def _conn():
         conn.execute("DROP TABLE antwan_preferences")
         existing.discard("antwan_preferences")
     conn.executescript(SCHEMA)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(oris_sessions)")}
+    if "user_id" not in cols:
+        conn.execute("ALTER TABLE oris_sessions ADD COLUMN user_id INTEGER")
     return conn
 
 
@@ -579,13 +591,21 @@ def _memory_context(limit: int = 20) -> str:
     )
 
 
-def create_session(title: str = "") -> dict:
+def create_session(title: str = "", user_id: int | None = None) -> dict:
+    if user_id is None:
+        try:
+            from .auth import current_user_id
+
+            user_id = current_user_id.get()
+        except Exception:
+            user_id = None
     sid = uuid.uuid4().hex
     now = _now()
     with db._lock, _conn() as conn:
         conn.execute(
-            "INSERT INTO oris_sessions (id,title,created_at,updated_at) VALUES (?,?,?,?)",
-            (sid, str(title or "")[:80], now, now),
+            "INSERT INTO oris_sessions (id,title,created_at,updated_at,user_id) "
+            "VALUES (?,?,?,?,?)",
+            (sid, str(title or "")[:80], now, now, user_id),
         )
     return get_session(sid)
 
@@ -614,18 +634,28 @@ def get_session(session_id: str) -> dict | None:
     return {**dict(row), "messages": messages}
 
 
-def list_sessions(limit: int = 50) -> list[dict]:
+def list_sessions(limit: int = 50, user_id: int | None = None) -> list[dict]:
     try:
         limit = int(limit)
     except (TypeError, ValueError):
         limit = 50
     limit = max(1, min(limit, 200))
+    if user_id is None:
+        try:
+            from .auth import current_user_id
+
+            user_id = current_user_id.get()
+        except Exception:
+            user_id = None
+    where = "WHERE s.user_id = ?" if user_id is not None else ""
+    params: tuple = (user_id, limit) if user_id is not None else (limit,)
     with db._lock, _conn() as conn:
         rows = conn.execute(
-            """SELECT s.*, COUNT(m.id) AS message_count FROM oris_sessions s
+            f"""SELECT s.*, COUNT(m.id) AS message_count FROM oris_sessions s
                LEFT JOIN oris_messages m ON m.session_id=s.id
+               {where}
                GROUP BY s.id ORDER BY s.updated_at DESC LIMIT ?""",
-            (limit,),
+            params,
         ).fetchall()
     return [dict(r) for r in rows]
 

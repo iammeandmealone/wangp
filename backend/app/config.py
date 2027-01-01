@@ -177,6 +177,24 @@ ANTWAN_LLM_FALLBACK_MODEL = ORIS_LLM_FALLBACK_MODEL
 API_KEY = os.environ.get(
     "WANGP_API_KEY", ""
 ).strip()  # if set, mutating routes need X-API-Key
+# SaaS core: per-user accounts. Off by default (single-tenant self-hosted
+# behavior unchanged); ANTWAN_REQUIRE_AUTH=1 requires a user token (or the
+# WANGP_API_KEY service key) on every /api route except health + auth.
+REQUIRE_AUTH = os.environ.get("ANTWAN_REQUIRE_AUTH", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+# HMAC secret for user tokens. Falls back to the service API key, then a
+# dev-only constant — set ANTWAN_AUTH_SECRET in any real deployment
+# (rotating it invalidates outstanding user tokens).
+AUTH_SECRET = (
+    os.environ.get("ANTWAN_AUTH_SECRET", "").strip()
+    or API_KEY
+    or "antwan-dev-secret-change-me"
+)
+AUTH_TOKEN_TTL_SECONDS = 30 * 24 * 3600
 MAX_UPLOAD_MB = _env_int("WANGP_MAX_UPLOAD_MB", 512)
 MAX_AGENT_UPLOAD_FILES = 10  # per chat message (see main._save_agent_uploads)
 MAX_JOB_UPLOAD_FILES = 10  # per job form submission (see main._save_form_uploads)

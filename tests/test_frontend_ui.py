@@ -538,3 +538,23 @@ def test_studio_theme_dark_mode_wiring():
     )  # fair hairlines
     assert ".wv-session-list .empty-illo" in css  # Oris layout
     assert ".wv-setup-wrap .ant-input" in css  # form wells
+
+
+def test_saas_login_gate():
+    # Opt-in SaaS gate: token plumbing in the API client, the gate component,
+    # and App's health-driven switch (all inert when auth is off).
+    api_src = _read("api.ts")
+    assert "antwan.token" in api_src
+    assert "Authorization" in api_src and "Bearer" in api_src
+    assert "/api/auth/login" in api_src and "/api/auth/register" in api_src
+
+    login = _read("components/LoginView.tsx")
+    assert "Sign in" in login and "Create account" in login
+    assert "login-card" in login
+
+    app_src = _read("App.tsx")
+    assert "user_auth_required" in app_src
+    assert "LoginView" in app_src and "Sign out" in app_src
+
+    css = _read("index.css")
+    assert ".login-card" in css and ".studio-user-signout" in css

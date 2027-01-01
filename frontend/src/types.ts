@@ -134,6 +134,13 @@ export interface Credentials {
   [key: string]: unknown;
 }
 
+export interface User {
+  id: number;
+  email: string;
+  is_admin?: boolean;
+  created_at?: string;
+}
+
 export interface Health {
   ok?: boolean;
   queue?: {

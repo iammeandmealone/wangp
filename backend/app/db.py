@@ -39,9 +39,17 @@ CREATE TABLE IF NOT EXISTS jobs (
     series_title TEXT NOT NULL DEFAULT '',
     shot_index INTEGER NOT NULL DEFAULT 0,
     shot_count INTEGER NOT NULL DEFAULT 0,
+    user_id INTEGER,
     error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL,
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -54,6 +62,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at);
 CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_jobs_series ON jobs(series_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_instance_created ON jobs(instance_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_jobs_user_created ON jobs(user_id, created_at);
 """
 
 
@@ -114,6 +123,7 @@ def _connect_and_migrate(conn: sqlite3.Connection) -> None:
         "shot_index": "INTEGER NOT NULL DEFAULT 0",
         "shot_count": "INTEGER NOT NULL DEFAULT 0",
         "instance_id": "TEXT NOT NULL DEFAULT 'default'",
+        "user_id": "INTEGER",
     }.items():
         if col not in cols:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {ddl}")
@@ -155,11 +165,21 @@ def create_job(**kw) -> dict:
         series_title="",
         shot_index=0,
         shot_count=0,
+        user_id=None,
         error="",
         created_at=now,
         updated_at=now,
     )
     values.update(kw)
+    if values.get("user_id") is None:
+        # SaaS ownership: stamp the authenticated user when the caller
+        # didn't pass one explicitly (chat-created jobs included).
+        try:
+            from .auth import current_user_id
+
+            values["user_id"] = current_user_id.get()
+        except Exception:
+            pass
     values["inputs_json"] = json.dumps(values.pop("inputs"))
     values["outputs_json"] = json.dumps(values.pop("outputs"))
     values["settings_json"] = json.dumps(values.pop("settings"))
@@ -178,6 +198,34 @@ def get_job(job_id: str) -> dict | None:
     return _row_to_job(row) if row else None
 
 
+def create_user(email: str, password_hash: str, is_admin: bool = False) -> dict:
+    with _lock, connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO users (email, password_hash, is_admin, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (email, password_hash, 1 if is_admin else 0, _now()),
+        )
+        user_id = cur.lastrowid
+    return user_by_id(user_id)
+
+
+def user_by_email(email: str) -> dict | None:
+    with _lock, connect() as conn:
+        row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+    return dict(row) if row else None
+
+
+def user_by_id(user_id: int) -> dict | None:
+    with _lock, connect() as conn:
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def count_users() -> int:
+    with _lock, connect() as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+
+
 def status_counts(instance_id: str | None = None) -> dict:
     with _lock, connect() as conn:
         if instance_id:
@@ -192,17 +240,23 @@ def status_counts(instance_id: str | None = None) -> dict:
     return {r[0]: r[1] for r in rows}
 
 
-def list_jobs(limit: int = 100, instance_id: str | None = None) -> list[dict]:
+def list_jobs(
+    limit: int = 100, instance_id: str | None = None, user_id: int | None = None
+) -> list[dict]:
+    clauses: list[str] = []
+    params: list = []
+    if instance_id:
+        clauses.append("instance_id = ?")
+        params.append(instance_id)
+    if user_id is not None:
+        clauses.append("user_id = ?")
+        params.append(user_id)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with _lock, connect() as conn:
-        if instance_id:
-            rows = conn.execute(
-                "SELECT * FROM jobs WHERE instance_id = ? ORDER BY created_at DESC LIMIT ?",
-                (instance_id, limit),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,)
-            ).fetchall()
+        rows = conn.execute(
+            f"SELECT * FROM jobs {where} ORDER BY created_at DESC LIMIT ?",
+            (*params, limit),
+        ).fetchall()
     return [_row_to_job(r) for r in rows]
 
 

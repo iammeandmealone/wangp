@@ -1,7 +1,7 @@
 // Typed API client for the Antwan FastAPI backend.
 import type {
   Credentials, Health, Job, ModelInfo, NodeBlock, NodeCheck, NodeGraph, NodeRun,
-  NodeKinds, OrisSession, OrisTemplate, PipelineBundleStatus, Preset,
+  NodeKinds, OrisSession, OrisTemplate, PipelineBundleStatus, Preset, User,
 } from "./types";
 
 const INSTANCE_STORAGE = "antwan.instanceId";
@@ -37,10 +37,26 @@ export function setApiKey(key: string | null | undefined): void {
   } catch { /* ignore */ }
 }
 
+const TOKEN_STORAGE = "antwan.token";
+
+export function getToken(): string {
+  try { return localStorage.getItem(TOKEN_STORAGE) || ""; } catch { return ""; }
+}
+
+export function setToken(token: string | null | undefined): void {
+  try {
+    const clean = (token || "").trim();
+    if (clean) localStorage.setItem(TOKEN_STORAGE, clean);
+    else localStorage.removeItem(TOKEN_STORAGE);
+  } catch { /* ignore */ }
+}
+
 export function authHeaders(extra: HeadersInit = {}): Record<string, string> {
   const key = getApiKey();
+  const token = getToken();
   const headers: Record<string, string> = { ...(extra as Record<string, string>), "X-Instance-Id": getInstanceId() };
   if (key) headers["X-API-Key"] = key;
+  if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
 }
 
@@ -192,6 +208,18 @@ function jsonBody(method: string, payload: unknown): RequestInit {
 
 export const api = {
   health: () => apiJson<Health>("/api/health"),
+  register: (email: string, password: string) =>
+    apiJson<{ token: string; user: User }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+  login: (email: string, password: string) =>
+    apiJson<{ token: string; user: User }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+  me: () => apiJson<{ user: User }>("/api/auth/me"),
+  logout: () => apiJson<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
   models: () => apiJson<ModelInfo[] | { models?: ModelInfo[] }>("/api/models"),
   presets: () => apiJson<Preset[] | Record<string, unknown>>("/api/presets"),
   templates: () => apiJson<OrisTemplate[] | { templates?: OrisTemplate[] }>("/api/oris/templates"),

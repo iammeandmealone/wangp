@@ -166,6 +166,10 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `GET/POST /api/credentials` | Secret-free credential status / save Colab+LLM credentials from the website (key-gated; secrets stored server-side, never returned) |
 | `POST /api/credentials/test-colab` | Probe the saved Colab bridge health (no secrets returned) |
 | `POST /api/credentials/test-llm` | One tiny request to the configured LLM; reports whether it answered (never returns the key) |
+| `POST /api/auth/register` | Create a SaaS account (email + password, min 8 chars; the first account becomes admin); returns `{token, user}` |
+| `POST /api/auth/login` | Log in (email + password); returns `{token, user}` for `Authorization: Bearer …` |
+| `GET /api/auth/me` | Current user for the bearer token (401 when signed out) |
+| `POST /api/auth/logout` | Stateless logout acknowledgement (client discards its token) |
 | `GET /api/pipeline-bundle/status` | Pipeline-bundle install state (idle/running/succeeded/failed) |
 | `POST /api/pipeline-bundle/install` | Start single-flight background download+verify+extract of the pipeline bundle (`{url}` override optional) |
 | `GET /api/nodes/kinds` | Flow-editor node-kind catalog + block cap |
@@ -389,6 +393,8 @@ export WANGP_MODE=cli                       # or: api
 export WANGP_ROOT=/path/to/WanGP
 export WANGP_PYTHON=python3                 # interpreter with WanGP deps (its install env!)
 # export WANGP_API_KEY=change-me-long-random-string   # recommended if exposed
+# export ANTWAN_REQUIRE_AUTH=1             # SaaS core: per-user accounts required on /api
+# export ANTWAN_AUTH_SECRET=long-random-string  # signs user tokens (required in prod when auth is on)
 
 pip install -r backend/requirements.txt
 cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000

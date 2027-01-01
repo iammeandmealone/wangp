@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
-from . import config, credentials, db, llm, oris, pipeline_bundle, presets
+from . import auth, config, credentials, db, llm, oris, pipeline_bundle, presets
 
 # Website-entered credentials (data/credentials.json) override env defaults.
 credentials.apply_saved_credentials()
@@ -84,9 +84,20 @@ app = FastAPI(title="Antwan", version="1.0.0", lifespan=lifespan)
 from . import errors as _errors  # noqa: E402
 
 _errors.install(app)
+app.add_middleware(auth.SaaSAuthMiddleware)
 
 
 def _check_key(x_api_key: str | None) -> None:
+    # SaaS: an authenticated user (or the service key, via middleware) passes.
+    if auth.current_user_id.get() is not None or auth.current_is_service.get():
+        return
+    if config.API_KEY and x_api_key != config.API_KEY:
+        raise HTTPException(status_code=401, detail="Missing/invalid X-API-Key")
+
+
+def _check_service_key(x_api_key: str | None) -> None:
+    """Platform-level endpoints (credentials, pipeline bundle): the shared
+    service key only — per-user tokens intentionally do not pass."""
     if config.API_KEY and x_api_key != config.API_KEY:
         raise HTTPException(status_code=401, detail="Missing/invalid X-API-Key")
 
@@ -216,6 +227,7 @@ def health(x_instance_id: str | None = Header(default="default")):
         "wangp_found": (config.WANGP_ROOT / "wgp.py").exists(),
         "tela": tela_info(),
         "auth_required": bool(config.API_KEY),
+        "user_auth_required": bool(config.REQUIRE_AUTH),
         "queue": {
             "worker_alive": worker_alive(),
             "workers": config.WORKERS,
@@ -229,6 +241,49 @@ def health(x_instance_id: str | None = Header(default="default")):
         "antwan": oris_info,  # alias (app name; the agent was briefly called Antwan)
         "agent": oris_info,  # backward-compat alias (pre-Oris clients)
     }
+
+
+@app.post("/api/auth/register", status_code=201)
+def auth_register(payload: dict = Body(default={})):
+    email = str((payload or {}).get("email") or "").strip()
+    password = str((payload or {}).get("password") or "")
+    if email.count("@") != 1 or len(email) < 3 or " " in email:
+        raise HTTPException(422, "invalid email")
+    if len(password) < 8:
+        raise HTTPException(422, "password must be at least 8 characters")
+    if db.user_by_email(email):
+        raise HTTPException(409, "email already registered")
+    # Bootstrap: the first account is the instance admin.
+    user = db.create_user(
+        email, auth.hash_password(password), is_admin=db.count_users() == 0
+    )
+    return {"token": auth.issue_token(user["id"]), "user": auth.public_user(user)}
+
+
+@app.post("/api/auth/login")
+def auth_login(payload: dict = Body(default={})):
+    payload = payload or {}
+    user = auth.authenticate(
+        str(payload.get("email") or ""), str(payload.get("password") or "")
+    )
+    if not user:
+        raise HTTPException(401, "invalid email or password")
+    return {"token": auth.issue_token(user["id"]), "user": auth.public_user(user)}
+
+
+@app.get("/api/auth/me")
+def auth_me():
+    uid = auth.current_user_id.get()
+    user = db.user_by_id(uid) if uid is not None else None
+    if not user:
+        raise HTTPException(401, "not authenticated")
+    return {"user": auth.public_user(user)}
+
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    # Stateless tokens: logout is client-side (discard the token).
+    return {"ok": True}
 
 
 @app.get("/api/presets")
@@ -308,7 +363,7 @@ def credentials_status(x_api_key: str | None = Header(default=None)):
     and LLM configuration, which is infra detail a keyless caller (the
     studio's own client sends X-API-Key once entered) should not receive.
     """
-    _check_key(x_api_key)
+    _check_service_key(x_api_key)
     return credentials.status()
 
 
@@ -321,7 +376,7 @@ def credentials_save(
     Password fields left empty keep the saved secret; set a clear_* flag to
     remove one. Secrets are stored server-side only and never returned.
     """
-    _check_key(x_api_key)
+    _check_service_key(x_api_key)
     try:
         return credentials.save_credentials(payload or {})
     except ValueError as e:
@@ -331,7 +386,7 @@ def credentials_save(
 @app.post("/api/credentials/test-colab")
 def credentials_test_colab(x_api_key: str | None = Header(default=None)):
     """Probe the saved Colab bridge health endpoint (no secrets returned)."""
-    _check_key(x_api_key)
+    _check_service_key(x_api_key)
     return credentials.test_colab_bridge()
 
 
@@ -344,14 +399,14 @@ def pipeline_bundle_install(
     DATA_DIR/pipeline-bundle/. Body: {"url": optional override} — falls back
     to the server PIPELINE_BUNDLE_URL env. Poll /status for completion; when
     succeeded, run the returned install_command on the GPU machine."""
-    _check_key(x_api_key)
+    _check_service_key(x_api_key)
     return pipeline_bundle.start_install((payload or {}).get("url") or None)
 
 
 @app.get("/api/pipeline-bundle/status")
 def pipeline_bundle_status(x_api_key: str | None = Header(default=None)):
     """Current pipeline-bundle install state (idle/running/succeeded/failed)."""
-    _check_key(x_api_key)
+    _check_service_key(x_api_key)
     return pipeline_bundle.get_status()
 
 
@@ -359,19 +414,38 @@ def pipeline_bundle_status(x_api_key: str | None = Header(default=None)):
 def credentials_test_llm(x_api_key: str | None = Header(default=None)):
     """Send one tiny request to the configured LLM (OpenAI or Ollama) and report
     whether it answered. Never returns the API key."""
-    _check_key(x_api_key)
+    _check_service_key(x_api_key)
     return llm.ping()
 
 
 def _public_job(job: dict) -> dict:
     """Strip absolute server paths; expose basenames only."""
-    out = {k: v for k, v in job.items() if k not in {"inputs", "outputs"}}
+    out = {k: v for k, v in job.items() if k not in {"inputs", "outputs", "user_id"}}
     out["input_names"] = [Path(p).name for p in job.get("inputs", [])]
     # Only files that still exist: a deleted output must not show as a broken card.
     out["output_names"] = [
         Path(p).name for p in job.get("outputs", []) if Path(p).is_file()
     ]
     return out
+
+
+def _visible_job(job_id: str) -> dict:
+    """Fetch a job enforcing SaaS ownership: a signed-in user sees only
+    their own jobs (404, not 403, so existence doesn't leak). Anonymous /
+    service-key / auth-off callers keep the legacy unscoped behavior."""
+    job = db.get_job(job_id)
+    uid = auth.current_user_id.get()
+    if not job or (uid is not None and job.get("user_id") != uid):
+        raise HTTPException(404, "job not found")
+    return job
+
+
+def _visible_session(session_id: str) -> dict:
+    session = agent.get_session(session_id)
+    uid = auth.current_user_id.get()
+    if not session or (uid is not None and session.get("user_id") != uid):
+        raise HTTPException(404, "session not found")
+    return session
 
 
 def _safe_name(name: str) -> str:
@@ -452,7 +526,11 @@ def list_jobs(limit: int = 100, x_instance_id: str | None = Header(default=None)
     return {
         "jobs": [
             _public_job(j)
-            for j in db.list_jobs(limit=max(1, min(limit, 500)), instance_id=inst)
+            for j in db.list_jobs(
+                limit=max(1, min(limit, 500)),
+                instance_id=inst,
+                user_id=auth.current_user_id.get(),
+            )
         ]
     }
 
@@ -469,12 +547,16 @@ async def stream_jobs(x_instance_id: str | None = Header(default=None)):
         "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-")
         or None
     )
+    uid = auth.current_user_id.get()
 
     async def events():
         last_sig = None
         while True:
             try:
-                rows = [_public_job(j) for j in db.list_jobs(200, instance_id=inst)]
+                rows = [
+                    _public_job(j)
+                    for j in db.list_jobs(200, instance_id=inst, user_id=uid)
+                ]
                 payload = json.dumps(rows, separators=(",", ":"), sort_keys=True)
                 sig = hashlib.sha256(payload.encode("utf-8")).hexdigest()
                 if sig != last_sig:
@@ -494,18 +576,13 @@ async def stream_jobs(x_instance_id: str | None = Header(default=None)):
 
 @app.get("/api/jobs/{job_id}")
 def get_job(job_id: str):
-    job = db.get_job(job_id)
-    if not job:
-        raise HTTPException(404, "job not found")
-    return _public_job(job)
+    return _public_job(_visible_job(job_id))
 
 
 @app.post("/api/jobs/{job_id}/cancel")
 def cancel_job(job_id: str, x_api_key: str | None = Header(default=None)):
     _check_key(x_api_key)
-    job = db.get_job(job_id)
-    if not job:
-        raise HTTPException(404, "job not found")
+    job = _visible_job(job_id)
     if job["status"] == "queued":
         db.update_job(job_id, status="cancelled", stage="Cancelled", progress=0)
     elif job["status"] == "running":
@@ -517,9 +594,7 @@ def cancel_job(job_id: str, x_api_key: str | None = Header(default=None)):
 @app.post("/api/jobs/{job_id}/retry", status_code=201)
 def retry_job(job_id: str, x_api_key: str | None = Header(default=None)):
     _check_key(x_api_key)
-    old = db.get_job(job_id)
-    if not old:
-        raise HTTPException(404, "job not found")
+    old = _visible_job(job_id)
     # Copy uploads into the new job dir so the retry is self-contained.
     new = db.create_job(
         mode=old["mode"],
@@ -531,6 +606,7 @@ def retry_job(job_id: str, x_api_key: str | None = Header(default=None)):
         num_inference_steps=old["num_inference_steps"],
         seed=old["seed"],
         settings=old.get("settings") or {},
+        user_id=old.get("user_id"),
     )
     dest_dir = db.job_dir(new["id"])
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -559,9 +635,7 @@ def retry_job(job_id: str, x_api_key: str | None = Header(default=None)):
 @app.delete("/api/jobs/{job_id}", status_code=204)
 def delete_job(job_id: str, x_api_key: str | None = Header(default=None)):
     _check_key(x_api_key)
-    if not db.get_job(job_id):
-        raise HTTPException(404, "job not found")
-    if db.get_job(job_id)["status"] == "running":
+    if _visible_job(job_id)["status"] == "running":
         raise HTTPException(409, "cancel the job first")
     shutil.rmtree(db.job_dir(job_id), ignore_errors=True)
     shutil.rmtree(db.job_output_dir(job_id), ignore_errors=True)
@@ -576,6 +650,7 @@ def serve_file(job_id: str, filename: str):
     # resolve the base dirs onto DATA_DIR itself (credentials.json lives there).
     if not re.fullmatch(r"[A-Za-z0-9_-]+", job_id):
         raise HTTPException(404, "file not found")
+    _visible_job(job_id)
     name = Path(filename).name  # strips any ../ traversal
     for base in (db.job_output_dir(job_id), db.job_dir(job_id)):
         candidate = (base / name).resolve()
@@ -611,7 +686,7 @@ def _zip_response(
 def download_gallery_all():
     """Download every job output in the gallery as one ZIP (job-prefixed arcnames)."""
     entries = []
-    for job in db.list_jobs(1000):
+    for job in db.list_jobs(1000, user_id=auth.current_user_id.get()):
         for raw in job.get("outputs") or []:
             fp = Path(raw)
             if fp.is_file():
@@ -644,6 +719,9 @@ def download_gallery_selected(payload: dict = Body(...)):
         job = db.get_job(job_id)
         if not job:
             continue
+        uid = auth.current_user_id.get()
+        if uid is not None and job.get("user_id") != uid:
+            continue
         outputs = {Path(raw).name: Path(raw) for raw in (job.get("outputs") or [])}
         fp = outputs.get(name)
         if fp is not None and fp.is_file():
@@ -660,9 +738,7 @@ def download_all(job_id: str):
     """Download every output file of a job as one ZIP."""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", job_id):  # same guard as serve_file
         raise HTTPException(404, "job not found")
-    job = db.get_job(job_id)
-    if not job:
-        raise HTTPException(404, "job not found")
+    _visible_job(job_id)
     out_dir = db.job_output_dir(job_id)
     files = (
         [p for p in sorted(out_dir.iterdir()) if p.is_file()]
@@ -709,7 +785,7 @@ def agent_templates():
 @app.get("/api/oris/sessions")
 @app.get("/api/agent/sessions")
 def agent_list_sessions():
-    return {"sessions": agent.list_sessions()}
+    return {"sessions": agent.list_sessions(user_id=auth.current_user_id.get())}
 
 
 @app.post("/api/antwan/sessions", status_code=201)
@@ -719,17 +795,17 @@ def agent_create_session(
     payload: dict | None = None, x_api_key: str | None = Header(default=None)
 ):
     _check_key(x_api_key)
-    return agent.create_session(title=(payload or {}).get("title", ""))
+    return agent.create_session(
+        title=(payload or {}).get("title", ""),
+        user_id=auth.current_user_id.get(),
+    )
 
 
 @app.get("/api/antwan/sessions/{session_id}")
 @app.get("/api/oris/sessions/{session_id}")
 @app.get("/api/agent/sessions/{session_id}")
 def agent_get_session(session_id: str):
-    session = agent.get_session(session_id)
-    if not session:
-        raise HTTPException(404, "session not found")
-    return session
+    return _visible_session(session_id)
 
 
 @app.delete("/api/antwan/sessions/{session_id}", status_code=204)
@@ -737,8 +813,7 @@ def agent_get_session(session_id: str):
 @app.delete("/api/agent/sessions/{session_id}", status_code=204)
 def agent_delete_session(session_id: str, x_api_key: str | None = Header(default=None)):
     _check_key(x_api_key)
-    if not agent.get_session(session_id):
-        raise HTTPException(404, "session not found")
+    _visible_session(session_id)
     agent.delete_session(session_id)
     return Response(status_code=204)  # a 204 must have no body
 
@@ -769,8 +844,7 @@ async def agent_send_message(
     x_api_key: str | None = Header(default=None),
 ):
     _check_key(x_api_key)
-    if not agent.get_session(session_id):
-        raise HTTPException(404, "session not found")
+    _visible_session(session_id)
     if not message.strip() and not files:
         raise HTTPException(422, "message is empty")
     if len(message) > 20_000:
@@ -809,8 +883,7 @@ async def agent_send_message_stream(
     {"type": "thought"|"tool"|"final"|"done"|"error", ...}. The blocking chat
     runs in a thread; its events bridge back via call_soon_threadsafe."""
     _check_key(x_api_key)
-    if not agent.get_session(session_id):
-        raise HTTPException(404, "session not found")
+    _visible_session(session_id)
     if not message.strip() and not files:
         raise HTTPException(422, "message is empty")
     if len(message) > 20_000:
@@ -1072,8 +1145,7 @@ def oris_script_run(
 ):
     """Run an Oris Script in a chat session. Syntax/scope errors return 422 before anything is queued."""
     _check_key(x_api_key)
-    if not agent.get_session(session_id):
-        raise HTTPException(404, "session not found")
+    _visible_session(session_id)
     context = payload.get("context") or {}
     if not isinstance(context, dict):
         raise HTTPException(422, "context must be a JSON object")
@@ -1113,8 +1185,7 @@ async def agent_generate_series(
     user; when given, they replace the generic beats and shot_count is ignored.
     """
     _check_key(x_api_key)
-    if not agent.get_session(session_id):
-        raise HTTPException(404, "session not found")
+    _visible_session(session_id)
     if not topic.strip():
         raise HTTPException(422, "topic is required")
     explicit_shots: list[str] = []

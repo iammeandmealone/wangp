@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { App as AntApp, Badge, Modal, Typography } from "antd";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bot, CircleHelp, LayoutGrid, ListVideo, Plus, Settings, Workflow } from "lucide-react";
+import { Bot, CircleHelp, LayoutGrid, ListVideo, LogOut, Plus, Settings, Workflow } from "lucide-react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import { useAntwanCore } from "./store/useAntwanCore";
-import type { Job } from "./types";
-import { API_ERROR_EVENT, AUTH_REQUIRED_EVENT, ApiError, friendlyError } from "./api";
+import type { Job, User } from "./types";
+import { API_ERROR_EVENT, AUTH_REQUIRED_EVENT, ApiError, api, friendlyError, getToken, setToken } from "./api";
 import { ThemeToggle } from "./theme";
 import CreateView from "./components/CreateView";
 import JobsView from "./components/JobsView";
@@ -13,6 +13,7 @@ import GalleryView from "./components/GalleryView";
 import OrisView from "./components/OrisView";
 import SetupView from "./components/SetupView";
 import NodesView from "./components/NodesView";
+import LoginView from "./components/LoginView";
 
 /** A job (or a prompt from Oris) loaded into Create; _nonce re-fires the prefill. */
 type ReuseJob = Partial<Job> & { _nonce?: number };
@@ -54,6 +55,10 @@ export default function App() {
   // and any other failure shows once (keyed, so a repeat updates the same toast).
   useEffect(() => {
     const onAuth = () => {
+      if (saasRequiredRef.current) {
+        setCurrentUser(null);
+        return;
+      }
       message.warning({ key: "auth", content: "This studio needs an access key. Add it in Setup.", duration: 5 });
       if (!pathname.startsWith("/setup")) navigate("/setup");
     };
@@ -75,6 +80,39 @@ export default function App() {
   const [reuseJob, setReuseJob] = useState<ReuseJob | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const core = useAntwanCore(message);
+
+  // SaaS gate: active only when the backend requires user accounts
+  // (ANTWAN_REQUIRE_AUTH=1, reported by /api/health). Default installs
+  // never set saasRequired, so the shell below is unchanged for them.
+  const [saasRequired, setSaasRequired] = useState(false);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const saasRequiredRef = useRef(false);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const health = await api.health();
+        if (!alive || !health.user_auth_required) return;
+        saasRequiredRef.current = true;
+        setSaasRequired(true);
+        if (getToken()) {
+          try {
+            const me = await api.me();
+            if (alive) setCurrentUser(me.user);
+          } catch {
+            if (alive) { setToken(null); setCurrentUser(null); }
+          }
+        }
+      } catch { /* health failures surface via the core store; auth off by default */ }
+    })();
+    return () => { alive = false; };
+  }, []);
+
+  const signOut = async () => {
+    try { await api.logout(); } catch { /* stateless token: discard regardless */ }
+    setToken(null);
+    setCurrentUser(null);
+  };
 
   // Reuse-a-job prefill is one-shot: a monotonic nonce (not the clock, which
   // can repeat within a millisecond) re-fires it, Create clears it once
@@ -115,6 +153,10 @@ export default function App() {
     const ok = await core.submitJob(formData);
     if (ok) navigate("/jobs");
   };
+
+  if (saasRequired && !currentUser) {
+    return <LoginView onSuccess={setCurrentUser} />;
+  }
 
   return (
     <div className="studio-shell">
@@ -181,6 +223,15 @@ export default function App() {
                 : "WanGP · AI"}
             </span>
           </button>
+          {currentUser && (
+            <div className="studio-user-line">
+              <span className="studio-user-email" title={currentUser.email}>{currentUser.email}</span>
+              <button type="button" className="studio-user-signout" onClick={() => void signOut()}>
+                <LogOut size={13} />
+                <span>Sign out</span>
+              </button>
+            </div>
+          )}
           <div className="studio-console-line">
             ~/antwan@{core.instanceId}$ {core.runningCount}r · {core.queuedCount}q
             {((core.health?.queue?.workers_alive ?? 0) > 1)
