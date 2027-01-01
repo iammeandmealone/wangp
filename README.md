@@ -204,7 +204,8 @@ still win. Beyond that, Oris has
 saves a fact/preference (`remember_memory`, kind-tagged, deduped on repeat),
 “what do you remember?” lists them with ids (`recall_memory`), and “forget …”
 removes one (`forget_memory`); remembered facts ride into both the local and
-LLM planners' context — via `GET`/`DELETE /api/oris/memories` too. Explicit
+LLM planners' context. Memory lives in the chat flow: taught, used, listed,
+and forgotten in conversation — no separate panel or API. Explicit
 instructions in the current message always win over memory. Default templates map mode→model
 (`text_to_video→ltx2_25_22B_distilled` (8 steps), `image_to_video→i2v_2_2`,
 `video_recreate→bernini`) — video only, no image-generation mode; the manual form's
@@ -215,7 +216,6 @@ Recreate without an attached video returns `needs_input` instead of guessing.
 |---|---|
 | `GET /api/oris/tools` | Model identity + workflow, tool defs, named templates, active planner |
 | `GET/POST /api/oris/sessions`, `GET/DELETE /api/oris/sessions/{id}` | Saved sessions (persisted in SQLite; former `antwan_*` tables auto-migrate) |
-| `GET/DELETE /api/oris/memories[/{id}]` | Studio-wide Oris memory (all chats; memory panel under the chat list in the Oris view) |
 | `POST /api/oris/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}` |
 | `POST /api/oris/sessions/{id}/series` (multipart) | Simple Series UI: `topic`, `shot_count`, `mode`, … → one queued job per shot (`series_id`, `shot_index`) |
 
@@ -275,7 +275,7 @@ Colab notebook, which starts Ollama itself.
 No key (and no explicit `ORIS_LLM_MODEL`) → the built-in local rule planner runs, no API call at all (understands *make/animate/
 recreate/plan/check…*, “5 seconds”, “vertical”, shot counts). Any LLM/network/
 parse failure falls back to it automatically. `/api/health` reports `oris.planner` (`agent` key is an alias).
-Not yet (deliberate v1 scope): Python sandbox, web search, scheduler, memory,
+Not yet (deliberate v1 scope): Python sandbox, web search, scheduler,
 image inspection/vision, audio/3D/world tools, external MCP agents.
 
 ---

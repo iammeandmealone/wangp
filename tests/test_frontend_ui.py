@@ -333,14 +333,6 @@ def test_oris_chat_view_follows_stream_and_uses_authed_attach():
     assert "sessionsLoading: sessionsQ.isPending" in core
 
 
-def test_memories_panel_loads_are_sequenced_and_forget_single_flight():
-    panel = _read("components/MemoriesPanel.tsx")
-    # out-of-order load replies can't show results for the wrong search
-    assert "loadSeqRef" in panel and "mountedRef" in panel
-    # a double-fired forget confirm can't 404-toast after the first delete
-    assert "if (deletingRef.current) return;" in panel
-
-
 def test_setup_credentials_fields_match_backend_surface():
     setup = _read("components/SetupView.tsx")
     types = _read("types.ts")

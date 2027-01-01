@@ -574,23 +574,20 @@ def test_oris_memory_across_sessions_and_forgetting():
         assert step2["status"] == "done" and tag in step2["summary"], step2
         assert any(m["text"] == text for m in step2["memories"])
 
-        # the REST list agrees, and the old-names aliases work too
-        listed = client.get("/api/oris/memories", params={"query": tag}).json()[
-            "memories"
-        ]
+        # the store agrees (memory is chat-flow only; no REST surface)
+        from app import oris
+
+        listed = oris.list_memories(tag)
         assert len(listed) == 1 and listed[0]["id"] == step["memory_id"], listed
         assert (
-            client.get("/api/antwan/memories", params={"query": tag}).status_code == 200
+            client.get("/api/oris/memories", params={"query": tag}).status_code == 404
         )
 
         # forgetting from the other chat removes it everywhere
         out3 = send(client, s2, f"Forget the {tag} thing")
         step3 = [s for s in out3["steps"] if s["tool"] == "forget_memory"][0]
         assert step3["status"] == "done" and tag in step3["summary"], step3
-        assert (
-            client.get("/api/oris/memories", params={"query": tag}).json()["memories"]
-            == []
-        )
+        assert oris.list_memories(tag) == []
         # forgetting again is a clean error, not a crash
         out4 = send(client, s2, f"Forget the {tag} thing")
         assert [s for s in out4["steps"] if s["tool"] == "forget_memory"][0][
@@ -598,9 +595,9 @@ def test_oris_memory_across_sessions_and_forgetting():
         ] == "error"
 
 
-def test_oris_memory_store_and_api_delete():
-    """Store-level: dedup on repeat, kind sanitisation, id-prefix forget;
-    API: DELETE /api/oris/memories/{id} is 204 once, then 404."""
+def test_oris_memory_store_and_forget():
+    """Store-level: dedup on repeat, kind sanitisation, id-prefix forget.
+    Memory is chat-flow only: the old REST endpoints are gone (404)."""
     import uuid
     from app import oris
 
@@ -609,15 +606,21 @@ def test_oris_memory_store_and_api_delete():
     rec2 = oris.remember_fact(f"  project codename {tag} ships friday  ", "fact")
     assert rec1["created"] and not rec2["created"] and rec1["id"] == rec2["id"]
     assert rec1["kind"] == "note"  # unknown kinds degrade to note
-    assert tag in oris._memory_context()  # injected into planner prompts
+    assert tag in oris._memory_context()  # baked into planner prompts
+    # forget by id prefix (the chat forget_memory path), then it's gone
+    gone = oris.forget_fact(memory_id=rec1["id"][:8])
+    assert gone and gone["id"] == rec1["id"]
+    assert oris.forget_fact(memory_id=rec1["id"]) is None  # second forget: clean miss
+    assert oris.list_memories(tag) == []
     with TestClient(app) as client:
-        assert client.delete(f"/api/oris/memories/{rec1['id'][:8]}").status_code == 204
         assert (
-            client.get("/api/oris/memories", params={"query": tag}).json()["memories"]
-            == []
+            client.get("/api/oris/memories", params={"query": tag}).status_code == 404
         )
-        assert client.delete(f"/api/oris/memories/{rec1['id']}").status_code == 404
-    assert oris.forget_fact(text=f"codename {tag}") is None  # already gone
+        # DELETE hits the SPA catch-all mount (405), GET a real 404: routes gone
+        assert client.delete(f"/api/oris/memories/{rec1['id']}").status_code in (
+            404,
+            405,
+        )
 
 
 def test_oris_memory_planner_edges():
@@ -638,21 +641,20 @@ def test_oris_memory_planner_edges():
     assert "recall_memory" not in oris.MUTATING_TOOLS
 
 
-def test_oris_memory_frontend_panel_wired():
-    """The Oris view ships a memory panel backed by the memories API."""
+def test_oris_memory_is_chat_flow_only():
+    """Memory is baked into chat/planner context, never shown as a surface:
+    no panel component, no panel wiring in the Oris view, no memories REST
+    calls in the client, no OrisMemory type."""
     root = Path(__file__).resolve().parents[1]
     api_ts = (root / "frontend/src/api.ts").read_text(encoding="utf-8")
-    panel = root / "frontend/src/components/MemoriesPanel.tsx"
     oris_view = (root / "frontend/src/components/OrisView.tsx").read_text(
         encoding="utf-8"
     )
     types_ts = (root / "frontend/src/types.ts").read_text(encoding="utf-8")
-    assert "/api/oris/memories" in api_ts and "deleteMemory" in api_ts
-    assert panel.exists()
-    panel_ts = panel.read_text(encoding="utf-8")
-    assert "api.memories" in panel_ts and "api.deleteMemory" in panel_ts
-    assert "MemoriesPanel" in oris_view
-    assert "interface OrisMemory" in types_ts
+    assert not (root / "frontend/src/components/MemoriesPanel.tsx").exists()
+    assert "MemoriesPanel" not in oris_view
+    assert "/api/oris/memories" not in api_ts and "deleteMemory" not in api_ts
+    assert "interface OrisMemory" not in types_ts
 
 
 def _isolated_oris(tmp_path, monkeypatch):

@@ -732,24 +732,6 @@ def agent_get_session(session_id: str):
     return session
 
 
-@app.get("/api/antwan/memories")
-@app.get("/api/oris/memories")
-@app.get("/api/agent/memories")
-def agent_list_memories(query: str = "", limit: int = 50):
-    """Studio-wide Oris memory (cross-chat facts/preferences), newest first."""
-    return {"memories": oris.list_memories(query, limit)}
-
-
-@app.delete("/api/antwan/memories/{memory_id}", status_code=204)
-@app.delete("/api/oris/memories/{memory_id}", status_code=204)
-@app.delete("/api/agent/memories/{memory_id}", status_code=204)
-def agent_delete_memory(memory_id: str, x_api_key: str | None = Header(default=None)):
-    _check_key(x_api_key)
-    if not oris.forget_fact(memory_id=memory_id):
-        raise HTTPException(404, "memory not found")
-    return Response(status_code=204)  # a 204 must have no body
-
-
 @app.delete("/api/antwan/sessions/{session_id}", status_code=204)
 @app.delete("/api/oris/sessions/{session_id}", status_code=204)
 @app.delete("/api/agent/sessions/{session_id}", status_code=204)
