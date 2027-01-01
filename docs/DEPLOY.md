@@ -90,8 +90,27 @@ history.
 
 **Backups.** All state lives in the `antwan-data` volume (`DATA_DIR`, `/app/data` in the
 image): `wangp.db` (SQLite, WAL mode), `uploads/` (source media) and `outputs/`
-(rendered files). Stop the container first, then copy the volume
-— a copy taken while the WAL is being written can be inconsistent:
+(rendered files).
+
+`cp data/wangp.db backup.db` is **not** a backup — WAL keeps committed data in a
+side file, so a plain copy can restore torn or miss the last minutes of history.
+Take a consistent one while the studio keeps running:
+
+```sh
+# database only (small, seconds): safe during jobs
+python tools/backup.py --data-dir data --out backups/antwan-$(date +%F).tar.gz
+
+# database + uploads + renders (the full restore, the big one)
+python tools/backup.py --data-dir data --out backups/full-$(date +%F).tar.gz --with-media
+```
+
+It uses SQLite's online backup API, so the snapshot is consistent even with
+renderers writing, and it writes to `*.partial` first — an interrupted run never
+leaves an archive that looks restorable. In Docker:
+`docker compose exec studio python tools/backup.py --data-dir /app/data --out /app/data/backup.tar.gz`
+then copy the file out.
+
+If you prefer a volume copy, stop the container first:
 
 ```sh
 docker compose stop studio
@@ -100,9 +119,9 @@ docker run --rm -v antwan-data:/data -v "$PWD":/backup alpine \
 docker compose start studio
 ```
 
-Restore is the same copy in reverse, with the container stopped. A DB-only
-restore is fine too, but the outputs it references must exist or those job cards
-disappear (`output_names` lists only files that are still on disk).
+Restore is the archive unpacked into `DATA_DIR` with the studio stopped. A
+DB-only restore is fine too, but the outputs it references must exist or those
+job cards disappear (`output_names` lists only files that are still on disk).
 
 **Disk.** Nothing is pruned on a timer: every job keeps its inputs and outputs
 until you delete it, so the volume only grows. When free space drops below
