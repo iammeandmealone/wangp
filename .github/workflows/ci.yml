@@ -65,7 +65,12 @@ jobs:
           pip install -r backend/requirements-dev.txt
       - name: Tests
         # --timeout: one stuck test fails with its name instead of hanging the job.
-        run: python -m pytest tests/ -q --timeout=300
+        # -v: the last test printed is where a hang happened. If the run is still
+        # going after 15 minutes, SIGABRT makes faulthandler dump every thread's
+        # stack into this log before the job's 25-minute limit kills it.
+        env:
+          PYTHONFAULTHANDLER: "1"
+        run: timeout -s ABRT 900 python -m pytest tests/ -v --timeout=300
       - name: Surface failure summary (annotations)
         if: failure()
         continue-on-error: true
