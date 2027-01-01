@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from . import config
@@ -35,13 +37,38 @@ OPENAI_HOST = "api.openai.com"
 # Self-hosted endpoints (Ollama, LM Studio) are slower on the first call (model load),
 # so they get a longer default timeout unless ORIS_LLM_TIMEOUT_SECONDS is set.
 SELF_HOSTED_TIMEOUT_SECONDS = 120
-_last_error = (
-    ""  # detail of the most recent failed chat() (no secrets; for Setup/diagnosis)
-)
+# Detail of the most recent failed chat() (no secrets; for Setup/diagnosis).
+# Guarded: /api/health, Setup's Test LLM and chat requests all run on different
+# threads, and an unlocked module global is read torn mid-write under load.
+_last_error = ""
+_last_error_at = 0.0
+_last_error_lock = threading.Lock()
+# A "last error" from days ago is history, not diagnosis — it stops answering.
+_LAST_ERROR_TTL_SECONDS = 900
+
+
+def _set_last_error(detail: str) -> None:
+    global _last_error, _last_error_at
+    with _last_error_lock:
+        _last_error = detail or ""
+        _last_error_at = time.monotonic() if detail else 0.0
 
 
 def _is_openai() -> bool:
-    return OPENAI_HOST in (config.ORIS_LLM_BASE_URL or "")
+    """True only when the base URL's HOST is OpenAI's API.
+
+    Substring matching called any base URL that merely mentioned the host
+    "OpenAI" — a proxy path, a query string, or a LAN box named
+    api.openai.com.internal — which then selected OpenAI-only defaults (short
+    timeouts, the gpt-4o-mini fallback that a self-hosted server 404s on).
+    """
+    try:
+        host = (
+            urllib.parse.urlsplit(config.ORIS_LLM_BASE_URL or "").hostname or ""
+        ).lower()
+    except ValueError:  # malformed URL: not OpenAI, so the safe defaults apply
+        return False
+    return host == OPENAI_HOST
 
 
 def _fallback_model() -> str:
@@ -88,7 +115,11 @@ def model_chain() -> list[str]:
 
 
 def last_error() -> str:
-    return _last_error
+    """Most recent failure detail, '' when it succeeded or the note expired."""
+    with _last_error_lock:
+        if _last_error and time.monotonic() - _last_error_at <= _LAST_ERROR_TTL_SECONDS:
+            return _last_error
+        return ""
 
 
 def configured() -> dict:
@@ -101,7 +132,7 @@ def configured() -> dict:
         "model_chain": chain,
         "base_url": config.ORIS_LLM_BASE_URL,
         "timeout_seconds": _timeout(),
-        "last_error": _last_error,
+        "last_error": last_error(),
     }
 
 
@@ -145,13 +176,12 @@ def chat(messages: list, *, temperature: float = 0.3) -> tuple[dict | None, str 
     detail is kept for last_error(), so Setup (and Oris's reply) can say why
     the model didn't answer.
     """
-    global _last_error
     timeout = _timeout()
     retries = max(0, _config_int("ORIS_LLM_MAX_RETRIES", 2))
     backoff = _config_float("ORIS_LLM_RETRY_BACKOFF_SECONDS", 0.5)
     chain = model_chain()
     if not chain:
-        _last_error = ""
+        _set_last_error("")
         return None, None
     # Overall budget for STARTING new attempts, so a slow self-hosted
     # endpoint (120s timeout x 3 attempts x 2 models) can't keep a chat
@@ -168,7 +198,7 @@ def chat(messages: list, *, temperature: float = 0.3) -> tuple[dict | None, str 
             data, retryable, detail = _attempt(model, messages, temperature, timeout)
             detail_model = model
             if data is not None:
-                _last_error = ""
+                _set_last_error("")
                 return data, model
             if not retryable or attempt >= retries:
                 break
@@ -176,7 +206,7 @@ def chat(messages: list, *, temperature: float = 0.3) -> tuple[dict | None, str 
                 time.sleep(min(backoff * (2**attempt), 5.0))
         if stop:
             break
-    _last_error = f"{detail_model}: {detail}" if detail_model else "no response"
+    _set_last_error(f"{detail_model}: {detail}" if detail_model else "no response")
     return None, None
 
 
@@ -188,11 +218,10 @@ def ping() -> dict:
     one overall budget so a dead endpoint can't hang the check for minutes.
     Used by Setup's 'Test LLM'. Never returns the API key.
     """
-    global _last_error
     chain = model_chain()
     base = config.ORIS_LLM_BASE_URL
     if not chain:
-        _last_error = ""
+        _set_last_error("")
         return {
             "ok": False,
             "model": None,
@@ -214,7 +243,7 @@ def ping() -> dict:
             break
         data, _retryable, detail = _attempt(model, messages, 0.0, timeout)
         if data is not None:
-            _last_error = ""
+            _set_last_error("")
             return {
                 "ok": True,
                 "model": model,
@@ -223,7 +252,7 @@ def ping() -> dict:
                 "error": "",
             }
     elapsed_ms = int((time.monotonic() - started) * 1000)
-    _last_error = f"{last_model}: {detail}" if detail else "no response"
+    _set_last_error(f"{last_model}: {detail}" if detail else "no response")
     return {
         "ok": False,
         "model": last_model,

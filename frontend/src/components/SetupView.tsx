@@ -5,6 +5,7 @@ import {
 import { ApiOutlined, SendOutlined } from "@ant-design/icons";
 import { CopyButton } from "./ui";
 import { api } from "../api";
+import { COLAB_NOTEBOOK_URL } from "../constants";
 import type { BridgeResult, LlmResult } from "../store/useAntwanCore";
 import type { Credentials, PipelineBundleStatus } from "../types";
 
@@ -43,8 +44,7 @@ interface SetupViewProps {
   testResult: BridgeResult | null;
 }
 
-const COLAB_URL =
-  "https://colab.research.google.com/github/iammeandmealone/wangp/blob/arena/133b792d-wangp/colab/WanGP_Colab.ipynb";
+const COLAB_URL = COLAB_NOTEBOOK_URL;
 
 export default function SetupView({
   credStatus,

@@ -1,0 +1,21 @@
+# Repo-wide tool configuration. There is no Python package to build (the app is
+# backend/app, run via `python -m uvicorn`), so this file exists only to pin the
+# dev tools — previously ruff ran with no config at all, so rules, line length
+# and target version were whatever the version in use happened to default to.
+
+[tool.ruff]
+target-version = "py310"  # run.sh and the README promise Python 3.10+
+line-length = 88
+# Jupyter percent-format source and the generated notebook are not plain Python
+# modules: ruff cannot parse notebook_src.py, and linting/formatting the cells
+# would rewrite generated content and break tests/test_notebook_source.py
+# (which is the real drift gate for those two files).
+extend-exclude = ["colab/notebook_src.py", "colab/WanGP_Colab.ipynb"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]  # ruff's defaults, stated explicitly
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# A stray data/ checkout or a huggingface cache must never be collected.
+norecursedirs = [".git", "node_modules", "data", ".venv", "frontend", "e2e"]

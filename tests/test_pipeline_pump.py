@@ -97,3 +97,35 @@ def test_pump_progress_callback_failure_still_reaps():
     with pytest.raises(RuntimeError, match="db exploded"):
         _pump_process(proc, label="test", progress_cb=boom, is_cancelled=lambda: False)
     assert proc.poll() is not None  # finally terminated + reaped the renderer
+
+
+def test_pump_survives_a_stdout_flood_with_bounded_memory():
+    """A chatty renderer must not grow the buffer as fast as it prints.
+
+    The reader thread used to push into an unbounded queue: a tqdm refresh per
+    token (or a self-repeating traceback) could exhaust memory before the
+    consuming loop drained anything. The buffer keeps the newest lines, so the
+    error tail is still the real tail.
+    """
+    from app import pipeline as _pipeline
+
+    flood = 200 * _pipeline._MAX_PENDING_LINES
+    proc = _spawn(
+        "import sys\n"
+        f"for i in range({flood}):\n"
+        "    sys.stdout.write('spam %d\\n' % i)\n"
+        "sys.stdout.write('[81/81] finished\\n')\n"
+        "sys.stdout.flush()\n"
+    )
+    seen = []
+    code, tail = _pump_process(
+        proc,
+        label="flood",
+        progress_cb=lambda p, s: seen.append((p, s)),
+        is_cancelled=lambda: False,
+    )
+    assert code == 0 and proc.poll() is not None
+    # The last progress line still arrives, and the tail is the real tail.
+    assert any(p == 97 for p, _ in seen)
+    assert tail.rstrip().endswith("[81/81] finished")
+    assert _pipeline._MAX_PENDING_LINES <= 4000  # the cap is a small constant

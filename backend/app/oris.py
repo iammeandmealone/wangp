@@ -530,10 +530,16 @@ def forget_fact(memory_id: str = "", text: str = "") -> dict | None:
             row = conn.execute(
                 "SELECT * FROM oris_memory WHERE id=?", (memory_id,)
             ).fetchone()
-            if row is None and len(memory_id) >= 8:
+            # Ids are uuid4 hex; a prefix lookup only makes sense for hex.
+            # Anything else ("%", "_", "1%") would act as a LIKE wildcard and
+            # could delete a memory the caller never named, so it only ever
+            # falls through to the exact-text path below.
+            prefix = memory_id.lower()
+            if row is None and len(prefix) >= 8 and re.fullmatch(r"[0-9a-f]+", prefix):
                 row = conn.execute(
-                    "SELECT * FROM oris_memory WHERE id LIKE ? ORDER BY updated_at DESC LIMIT 1",
-                    (memory_id + "%",),
+                    "SELECT * FROM oris_memory WHERE id LIKE ? "
+                    "ORDER BY updated_at DESC LIMIT 1",
+                    (prefix + "%",),
                 ).fetchone()
         if row is None and needle:
             filler = {

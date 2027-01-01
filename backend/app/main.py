@@ -170,6 +170,60 @@ def _validated_extra_settings(
     return extra
 
 
+# Typo guards for the numeric knobs. WanGP accepts whatever it is given, so a
+# bad value (resolution "832×480", 0 steps, video_length 81_000) used to become
+# a failed GPU job discovered minutes later instead of a 422 now. Oris's
+# preflight already applies these lower bounds; this is the API's copy so the
+# form, the dry-run validate endpoint and the queue agree.
+MAX_RESOLUTION_SIDE = 8192
+MAX_VIDEO_LENGTH = 4096
+MAX_INFERENCE_STEPS = 500
+MAX_SEED = 2**32 - 1
+_RESOLUTION_RE = re.compile(r"^(\d{1,4})x(\d{1,4})$")
+
+
+def _validated_job_params(
+    *, resolution: str, video_length: int, num_inference_steps: int, seed: int
+) -> dict:
+    """Validate + normalise a job's numeric parameters (HTTP 422 on bad input)."""
+    text = str(resolution or "").strip().lower().replace(" ", "")
+    match = _RESOLUTION_RE.match(text)
+    if not match:
+        raise HTTPException(
+            422, f"resolution must look like '832x480' (got {resolution!r})"
+        )
+    width, height = int(match.group(1)), int(match.group(2))
+    if not (
+        16 <= width <= MAX_RESOLUTION_SIDE and 16 <= height <= MAX_RESOLUTION_SIDE
+    ):
+        raise HTTPException(
+            422,
+            f"resolution sides must be between 16 and {MAX_RESOLUTION_SIDE} "
+            f"(got {resolution!r})",
+        )
+    if not 1 <= video_length <= MAX_VIDEO_LENGTH:
+        raise HTTPException(
+            422,
+            f"video_length must be 1-{MAX_VIDEO_LENGTH} frames (got {video_length})",
+        )
+    if not 1 <= num_inference_steps <= MAX_INFERENCE_STEPS:
+        raise HTTPException(
+            422,
+            f"num_inference_steps must be 1-{MAX_INFERENCE_STEPS} "
+            f"(got {num_inference_steps})",
+        )
+    if not -1 <= seed <= MAX_SEED:
+        raise HTTPException(
+            422, f"seed must be -1 (random) or 0-{MAX_SEED} (got {seed})"
+        )
+    return {
+        "resolution": f"{width}x{height}",
+        "video_length": int(video_length),
+        "num_inference_steps": int(num_inference_steps),
+        "seed": int(seed),
+    }
+
+
 async def _stream_save_uploads(
     files, dest_dir: Path, *, max_files: int | None, total_cap_bytes: int, dedupe: bool
 ) -> list[Path]:
@@ -350,11 +404,13 @@ async def wangp_validate(
             "prompt": prompt,
             "negative_prompt": negative_prompt,
             "model_type": model_type,
-            "resolution": resolution,
-            "video_length": video_length,
-            "num_inference_steps": num_inference_steps,
-            "seed": seed,
             "settings": extra,
+            **_validated_job_params(
+                resolution=resolution,
+                video_length=video_length,
+                num_inference_steps=num_inference_steps,
+                seed=seed,
+            ),
         }
         try:
             return await asyncio.to_thread(validate_settings_with_wangp, job, saved)
@@ -487,11 +543,13 @@ async def create_job(
             prompt=prompt,
             negative_prompt=negative_prompt,
             model_type=model_type,
-            resolution=resolution,
-            video_length=video_length,
-            num_inference_steps=num_inference_steps,
-            seed=seed,
             settings=extra,
+            **_validated_job_params(
+                resolution=resolution,
+                video_length=video_length,
+                num_inference_steps=num_inference_steps,
+                seed=seed,
+            ),
         )
         dest_dir = db.job_dir(job["id"])
         try:
@@ -582,12 +640,21 @@ def cancel_job(job_id: str, x_api_key: str | None = Header(default=None)):
         raise HTTPException(404, "job not found")
     if job["status"] == "queued" and db.cancel_queued_job(job_id):
         pass  # cancelled before any worker claimed it
-    elif db.get_job(job_id)["status"] == "running":
-        # Running now: either it was already running, or a worker claimed it
-        # between our read and the conditional cancel above.
-        request_cancel(job_id)
-        db.update_job(job_id, stage="Cancelling...")
-    return _public_job(db.get_job(job_id))
+    else:
+        # Re-read once: a worker may have claimed it between our read and the
+        # conditional cancel, and the row may have been deleted since (deleting
+        # a job you just cancelled is a normal thing for a client to do) — that
+        # used to be an IndexError/TypeError 500.
+        fresh = db.get_job(job_id)
+        if fresh is None:
+            raise HTTPException(404, "job not found")
+        if fresh["status"] == "running":
+            request_cancel(job_id)
+            db.update_job(job_id, stage="Cancelling...")
+    final = db.get_job(job_id)
+    if final is None:
+        raise HTTPException(404, "job not found")
+    return _public_job(final)
 
 
 @app.post("/api/jobs/{job_id}/retry", status_code=201)
@@ -637,9 +704,10 @@ def retry_job(job_id: str, x_api_key: str | None = Header(default=None)):
 
 @app.delete("/api/jobs/{job_id}", status_code=204)
 def delete_job(job_id: str, x_api_key: str | None = Header(default=None)):
-    if not db.get_job(job_id):
+    job = db.get_job(job_id)
+    if not job:
         raise HTTPException(404, "job not found")
-    if db.get_job(job_id)["status"] == "running":
+    if job["status"] == "running":
         raise HTTPException(409, "cancel the job first")
     shutil.rmtree(db.job_dir(job_id), ignore_errors=True)
     shutil.rmtree(db.job_output_dir(job_id), ignore_errors=True)

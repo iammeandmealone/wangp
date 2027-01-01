@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import json
 import os
-import queue
 import re
 import signal
 import shutil
@@ -329,6 +328,10 @@ def _terminate_proc(proc: subprocess.Popen, grace: float = 5.0) -> None:
         pass
 
 
+_MAX_PENDING_LINES = 4000  # unread stdout lines kept for _pump_process
+_NO_LINE = object()  # "nothing yet" (distinct from EOF's None)
+
+
 def _pump_process(proc: subprocess.Popen, *, label: str, progress_cb, is_cancelled):
     """Drive a renderer subprocess to completion (shared by cli + tela).
 
@@ -341,14 +344,39 @@ def _pump_process(proc: subprocess.Popen, *, label: str, progress_cb, is_cancell
     tail_text is the last output (for error reports)."""
     started = time.monotonic()
     assert proc.stdout is not None
-    line_q: queue.Queue = queue.Queue()
+    # A renderer that floods stdout (a tqdm refresh per token, a traceback
+    # loop) would grow an unbounded queue as fast as the consumer drains it.
+    # The buffer keeps at most _MAX_PENDING_LINES unread lines and drops the
+    # OLDEST ones, so memory is bounded, order is preserved and the newest
+    # progress lines — the ones the UI and the error tail care about — survive.
+    pending: deque[str] = deque(maxlen=_MAX_PENDING_LINES)
+    pending_lock = threading.Lock()
+    eof = threading.Event()
 
     def _reader() -> None:
         try:
             for _line in proc.stdout:
-                line_q.put(_line)
+                with pending_lock:
+                    pending.append(_line)
         finally:
-            line_q.put(None)  # EOF sentinel
+            eof.set()  # EOF sentinel
+
+    def _next_line(wait: float = 0.2) -> str | object:
+        """Pop the oldest buffered line, waiting up to ``wait`` seconds.
+        Returns ``_NO_LINE`` on timeout and ``None`` at EOF with an empty
+        buffer."""
+        deadline = time.monotonic() + wait
+        while True:
+            with pending_lock:
+                if pending:
+                    return pending.popleft()
+            if eof.is_set():
+                with pending_lock:
+                    if not pending:
+                        return None
+            if time.monotonic() >= deadline:
+                return _NO_LINE
+            time.sleep(0.02)
 
     threading.Thread(target=_reader, daemon=True, name=f"{label}-reader").start()
     tail: deque[str] = deque(maxlen=30)
@@ -368,9 +396,8 @@ def _pump_process(proc: subprocess.Popen, *, label: str, progress_cb, is_cancell
                 raise PipelineError(
                     f"{label} timed out after {config.WANGP_TIMEOUT_SECONDS}s{detail}"
                 )
-            try:
-                line = line_q.get(timeout=0.2)
-            except queue.Empty:
+            line = _next_line(0.2)
+            if line is _NO_LINE:
                 continue
             if line is None:
                 break

@@ -24,7 +24,8 @@ from app.pipeline import VIDEO_EXTS, Cancelled, PipelineError, _ffmpeg_exe
 def _even_size(resolution: str, cap: int = 1280) -> tuple[int, int]:
     m = re.match(r"\s*(\d+)x(\d+)\s*$", resolution or "")
     w, h = (int(m.group(1)), int(m.group(2))) if m else (832, 480)
-    w = max(64, min(w, cap)); h = max(64, min(h, cap))
+    w = max(64, min(w, cap))
+    h = max(64, min(h, cap))
     return w - (w % 2), h - (h % 2)
 
 

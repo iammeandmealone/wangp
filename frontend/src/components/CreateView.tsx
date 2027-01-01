@@ -7,6 +7,7 @@ import {
   CloudUploadOutlined, DeleteOutlined, ExperimentOutlined, FolderOpenOutlined,
   ReloadOutlined, SaveOutlined, SendOutlined,
 } from "@ant-design/icons";
+import { COLAB_NOTEBOOK_URL } from "../constants";
 import { usePromptLibrary } from "../store/usePromptLibrary";
 import type { WangpResult } from "../store/useAntwanCore";
 import type { Credentials, Health, Job, ModelInfo, Preset } from "../types";
@@ -22,8 +23,8 @@ export const MODE_HELP: Record<string, string> = {
   video_recreate: "Keep the motion and camera from a reference video, restyle the look.",
 };
 
-const COLAB_URL =
-  "https://colab.research.google.com/github/iammeandmealone/wangp/blob/arena/133b792d-wangp/colab/WanGP_Colab.ipynb";
+// One definition for the whole UI (frontend/src/constants.ts).
+const COLAB_URL = COLAB_NOTEBOOK_URL;
 
 interface MediaDropSlotProps {
   file: File | null;

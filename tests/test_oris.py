@@ -1159,3 +1159,17 @@ def test_model_prompts_understand_pidgin(monkeypatch):
     oris.run_agent_loop(sid, "I wan copy dis video", [Path("/tmp/x.mp4")], [], {})
     assert "Nigerian Pidgin" in captured[-1][0]["content"]
     assert "plain English" in captured[-1][0]["content"]
+
+
+def test_forget_memory_prefix_cannot_act_as_a_like_wildcard():
+    """Ids are uuid4 hex; "%" must not match (and delete) somebody else's memory."""
+    from app import oris
+
+    keep = oris.remember_fact("keep me: vertical videos please", "preference")
+    assert oris.forget_fact(memory_id="%") is None
+    assert oris.forget_fact(memory_id="_%") is None
+    assert oris.forget_fact(memory_id=(keep["id"][:4] + "%")) is None
+    # Still remembered; and the honest 8-char prefix does work.
+    assert any(r["id"] == keep["id"] for r in oris.list_memories(limit=50))
+    gone = oris.forget_fact(memory_id=keep["id"][:8])
+    assert gone and gone["id"] == keep["id"]

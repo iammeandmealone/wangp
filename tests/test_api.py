@@ -15,6 +15,7 @@ os.environ.setdefault(
     "DATA_DIR", str(Path(__file__).resolve().parents[1] / "data" / "test")
 )
 
+import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -648,7 +649,6 @@ def test_oris_message_runs_off_the_event_loop(monkeypatch):
     # the whole chat. It must run in a worker thread (like the stream twin).
     import threading
 
-    import app.main as main_mod
     import app.oris as oris_mod
 
     idents: dict = {}
@@ -682,7 +682,6 @@ def test_series_generation_runs_off_the_event_loop(monkeypatch):
     # Same class of bug: series planning ran synchronously in the handler.
     import threading
 
-    import app.main as main_mod
     import app.oris as oris_mod
 
     idents: dict = {}
@@ -816,3 +815,45 @@ def test_gallery_zip_refuses_a_selection_over_the_byte_cap(monkeypatch, tmp_path
         r = client.get("/api/gallery/download-all")
         assert r.status_code == 413
         assert "zip limit" in r.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("resolution", "832×480"),  # a Unicode multiplication sign, not an x
+        ("resolution", "big"),
+        ("resolution", "8x8"),  # below the floor
+        ("resolution", "9000x480"),  # above the ceiling
+        ("video_length", "0"),
+        ("video_length", "100000"),
+        ("num_inference_steps", "0"),
+        ("num_inference_steps", "10000"),
+        ("seed", "-5"),
+        ("seed", str(2**32)),
+    ],
+)
+def test_job_form_rejects_impossible_numbers(field, value):
+    """A typo must be a 422 now, not a failed GPU job minutes later."""
+    with TestClient(app) as client:
+        data = {"mode": "text_to_video", "prompt": "numbers", field: value}
+        r = client.post("/api/jobs", data=data)
+        assert r.status_code == 422, r.text
+        assert field in r.json()["detail"]
+        # The dry-run validate endpoint shares the same checks.
+        assert client.post("/api/wangp/validate", data=data).status_code == 422
+
+
+def test_job_form_normalises_a_valid_resolution():
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs",
+            data={
+                "mode": "text_to_video",
+                "prompt": "normalise",
+                "resolution": " 640X360 ",
+            },
+        )
+        assert r.status_code == 201, r.text
+        job = r.json()
+        assert job["resolution"] == "640x360"
+        wait_for(client, job["id"])

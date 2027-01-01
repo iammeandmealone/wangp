@@ -360,3 +360,41 @@ def test_bogus_numeric_config_falls_back_to_defaults():
     config.ORIS_LLM_RETRY_BACKOFF_SECONDS = "bogus"
     assert llm._config_int("ORIS_LLM_MAX_RETRIES", 2) == 2
     assert llm._config_float("ORIS_LLM_RETRY_BACKOFF_SECONDS", 0.5) == 0.5
+
+
+# --- host detection and the "last error" note ------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "base,expected",
+    [
+        ("https://api.openai.com/v1", True),
+        ("http://api.openai.com/v1", True),
+        # A host that merely CONTAINS the string is not OpenAI. Substring
+        # matching used to pick OpenAI-only defaults (20 s timeout, the
+        # gpt-4o-mini fallback) for all of these.
+        ("https://api.openai.com.evil.example/v1", False),
+        ("https://proxy.example/api.openai.com/v1", False),
+        ("http://api.openai.com.internal:8000/v1", False),
+        ("http://localhost:11434/v1", False),
+        ("", False),
+    ],
+)
+def test_is_openai_matches_the_host_not_a_substring(base, expected, monkeypatch):
+    monkeypatch.setattr(config, "ORIS_LLM_BASE_URL", base)
+    assert llm._is_openai() is expected
+
+
+def test_last_error_expires_instead_of_haunting_health(monkeypatch):
+    llm._set_last_error("gpt-4o: 401 bad key")
+    assert llm.last_error() == "gpt-4o: 401 bad key"
+    assert llm.configured()["last_error"] == "gpt-4o: 401 bad key"
+
+    # Fifteen minutes later the note is history, not diagnosis.
+    now = llm.time.monotonic()
+    monkeypatch.setattr(llm.time, "monotonic", lambda: now + 901)
+    assert llm.last_error() == ""
+    assert llm.configured()["last_error"] == ""
+
+    llm._set_last_error("")  # a success clears it
+    assert llm.last_error() == ""

@@ -14,6 +14,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    # Cheap and first: ruff ran only through optional pre-commit hooks before,
+    # so unformatted/unused-import code could merge. pyproject.toml pins the
+    # version's config (target-version, line length, notebook exclusions).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install ruff
+        run: pip install "ruff==0.6.9"  # the rev .pre-commit-config.yaml pins
+      - name: ruff check
+        run: python -m ruff check .
+
   frontend:
     runs-on: ubuntu-latest
     steps:
