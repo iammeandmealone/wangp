@@ -41,6 +41,8 @@ jobs:
   backend:
     needs: frontend
     runs-on: ubuntu-latest
+    # A hung test must fail the job quickly, not hold a runner for hours.
+    timeout-minutes: 25
     # run.sh and the README promise Python 3.10+; test both ends of that range.
     strategy:
       fail-fast: false
@@ -62,7 +64,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements-dev.txt
       - name: Tests
-        run: python -m pytest tests/ -q
+        # --timeout: one stuck test fails with its name instead of hanging the job.
+        run: python -m pytest tests/ -q --timeout=300
       - name: Surface failure summary (annotations)
         if: failure()
         continue-on-error: true

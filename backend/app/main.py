@@ -486,7 +486,7 @@ def list_jobs(limit: int = 100, x_instance_id: str | None = Header(default=None)
 
 
 @app.get("/api/jobs/stream")
-async def stream_jobs(x_instance_id: str | None = Header(default=None)):
+async def stream_jobs(request: Request, x_instance_id: str | None = Header(default=None)):
     """Live job feed (Server-Sent Events): the same public rows as
     GET /api/jobs, pushed whenever anything changes (1 Hz DB poll).
 
@@ -501,6 +501,10 @@ async def stream_jobs(x_instance_id: str | None = Header(default=None)):
     async def events():
         last_sig = None
         while True:
+            # Stop once the browser has gone. Without this the loop polls the
+            # DB every second for every closed tab, forever.
+            if await request.is_disconnected():
+                return
             try:
                 rows = [_public_job(j) for j in db.list_jobs(200, instance_id=inst)]
                 payload = json.dumps(rows, separators=(",", ":"), sort_keys=True)

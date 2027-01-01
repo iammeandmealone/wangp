@@ -648,7 +648,6 @@ def test_oris_message_runs_off_the_event_loop(monkeypatch):
     # the whole chat. It must run in a worker thread (like the stream twin).
     import threading
 
-    import app.main as main_mod
     import app.oris as oris_mod
 
     idents: dict = {}
@@ -682,7 +681,6 @@ def test_series_generation_runs_off_the_event_loop(monkeypatch):
     # Same class of bug: series planning ran synchronously in the handler.
     import threading
 
-    import app.main as main_mod
     import app.oris as oris_mod
 
     idents: dict = {}
@@ -704,3 +702,30 @@ def test_series_generation_runs_off_the_event_loop(monkeypatch):
         r = client.post(f"/api/oris/sessions/{sid}/series", data={"topic": "a cat"})
         assert r.status_code == 422
     assert idents["series"] != idents["handler"]
+
+
+def test_jobs_stream_ends_when_client_disconnects():
+    """The SSE generator must stop once the browser is gone; otherwise every
+    closed tab leaves a loop polling the DB forever (and can stall shutdown)."""
+    import asyncio
+
+    import app.main as main_mod
+
+    class _Req:
+        def __init__(self):
+            self.checks = 0
+
+        async def is_disconnected(self):
+            self.checks += 1
+            return self.checks > 2
+
+    async def drain():
+        resp = await main_mod.stream_jobs(_Req(), None)
+        chunks = []
+        async for chunk in resp.body_iterator:
+            chunks.append(chunk)
+        return chunks
+
+    chunks = asyncio.run(asyncio.wait_for(drain(), 20))
+    first = chunks[0].decode() if isinstance(chunks[0], bytes) else chunks[0]
+    assert chunks and first.startswith("data:")
