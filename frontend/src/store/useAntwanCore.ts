@@ -43,9 +43,10 @@ export interface ComposerDraft {
   files: File[];
 }
 
-// Mirrors the backend's per-message attachment cap (MAX_AGENT_UPLOAD_FILES):
-// attaching more than this could never be sent successfully.
-const MAX_DRAFT_FILES = 10;
+// Fallback for the backend's per-message attachment cap: the live value
+// arrives in health.limits (config.MAX_AGENT_UPLOAD_FILES) so a server that
+// raises the cap does not need a frontend release.
+const DEFAULT_MAX_DRAFT_FILES = 10;
 const PENDING_DRAFT_KEY = "__new__";  // draft typed before any session exists
 const EMPTY_DRAFT: ComposerDraft = { input: "", profile: "general", files: [] };
 
@@ -98,6 +99,22 @@ export function useAntwanCore(message: MessageInstance) {
 
   // Returning visitors: refresh the media cookie (it expires) on load.
   useEffect(() => { void openMediaSession(); }, []);
+
+  // The media cookie lives 12 h server-side, and nothing in a <video src> can
+  // report a 401 back to React. Re-issue it well inside that window, and again
+  // whenever the tab comes back to the foreground, so a studio left open
+  // overnight does not start "losing" renders.
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden) void openMediaSession(); };
+    const timer = setInterval(refresh, 4 * 60 * 60 * 1000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
 
   // Abort an in-flight chat stream on unmount so the server stops
   // generating a reply nobody is reading.
@@ -152,6 +169,11 @@ export function useAntwanCore(message: MessageInstance) {
   const templates: OrisTemplate[] = templatesQ.data ?? [];
   const sessions: OrisSession[] = sessionsQ.data ?? NO_SESSIONS;
   const messages: OrisMessage[] = (sessionId && sessionQ.data?.messages) || NO_MESSAGES;
+  const maxDraftFiles =
+    Number(health?.limits?.max_agent_files) > 0
+      ? Number(health?.limits?.max_agent_files)
+      : DEFAULT_MAX_DRAFT_FILES;
+  const maxUploadMb = Number(health?.limits?.max_upload_mb) || 512;
 
   /** Move a pre-session draft into its real session bucket, once. */
   const claimPendingDraft = useCallback((id: string) => {
@@ -179,22 +201,28 @@ export function useAntwanCore(message: MessageInstance) {
     const seen = new Set(activeDraft.files.map(keyOf));
     const accepted: File[] = [];
     for (const f of incoming) {
+      // Reject before the upload: the server would 413 the whole message.
+      if (f.size > maxUploadMb * 1024 * 1024) {
+        const sizeMb = Math.round((f.size / 1024 / 1024) * 10) / 10;
+        message.warning(`${f.name} is ${sizeMb} MB — the studio accepts up to ${maxUploadMb} MB per file.`);
+        continue;
+      }
       const k = keyOf(f);
       if (seen.has(k)) continue;
       seen.add(k);
       accepted.push(f);
     }
-    const room = Math.max(0, MAX_DRAFT_FILES - activeDraft.files.length);
+    const room = Math.max(0, maxDraftFiles - activeDraft.files.length);
     const added = accepted.slice(0, room);
     if (added.length < incoming.length) {
       message.warning(accepted.length === 0
         ? "That file is already attached"
-        : `Chat attachments are limited to ${MAX_DRAFT_FILES} files`);
+        : `Chat attachments are limited to ${maxDraftFiles} files`);
     }
     if (added.length) {
       setDrafts((prev) => {
         const cur = prev[draftKey] ?? EMPTY_DRAFT;
-        const roomNow = Math.max(0, MAX_DRAFT_FILES - cur.files.length);
+        const roomNow = Math.max(0, maxDraftFiles - cur.files.length);
         const filesNow = added.slice(0, roomNow);
         if (!filesNow.length) return prev;
         return { ...prev, [draftKey]: { ...cur, files: [...cur.files, ...filesNow] } };
@@ -609,7 +637,7 @@ export function useAntwanCore(message: MessageInstance) {
     llmTesting: llmM.isPending, llmResult, testLlm,
     saveCredentials, testBridge,
     sessions, sessionsLoading: sessionsQ.isPending, sessionId, setSessionId, messages, agentSending, agentError,
-    newSession, deleteSession, sendToOris, stopOris,
+    newSession, deleteSession, sendToOris, stopOris, maxDraftFiles,
     draftInput: activeDraft.input, draftProfile: activeDraft.profile, draftFiles: activeDraft.files,
     setDraftInput, setDraftProfile, addDraftFiles, removeDraftFile, clearDraft,
     ...derived,

@@ -41,6 +41,7 @@ from pathlib import Path
 
 from . import config, db, llm, oscript
 from .models_catalog import (
+    DEFAULT_MODELS,
     NAMED_TEMPLATES,
     find_model,
     find_template,
@@ -853,8 +854,12 @@ class OrisModel:
             + ", ".join(t["name"] for t in NAMED_TEMPLATES)
             + ". "
             + (memory_ctx + " " if memory_ctx else "")
-            + "Model ids available: bernini, vace_14B, minimax_h3_control_pruned, t2v_2_2, i2v_2_2, "
-            "ltx2_25_22B_distilled. Keep steps valid; never invent job ids."
+            # Generated from the catalog, never hand-listed: a model added to
+            # models_catalog.DEFAULT_MODELS is advertised to the planner in the
+            # same commit, and ids that do not exist can never be suggested.
+            + "Model ids available: "
+            + ", ".join(m["model_type"] for m in DEFAULT_MODELS)
+            + ". Keep steps valid; never invent job ids."
         )
         convo = [{"role": "system", "content": system}]
         convo.extend(_llm_history(history))
@@ -2499,11 +2504,14 @@ def handle_message(
     # iterative loop (think -> tool -> observe), with the wrapper's
     # single-shot plan as its own fallback and honest setup/unreachable
     # replies when no model answers. No keyword rules anywhere.
-    profile = (
-        ctx.get("agent_profile")
-        if ctx.get("agent_profile") in AGENT_PROFILES
-        else "general"
-    )
+    # The studio UI posts {"profile": ...}; scripts and older clients use
+    # "agent_profile". Accept both. An unrecognised name fails CLOSED to the
+    # read-only profile: a typo or a stale client must never silently hand the
+    # chat the general agent's full mutating tool set.
+    requested_profile = str(
+        ctx.get("agent_profile") or ctx.get("profile") or "general"
+    ).strip()
+    profile = requested_profile if requested_profile in AGENT_PROFILES else "media"
     reply, results, planner = MODEL.loop(
         session_id,
         message,

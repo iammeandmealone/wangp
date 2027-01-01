@@ -114,6 +114,36 @@ export default function CreateView({
   const { message } = AntApp.useApp();
   const { prompts, save, remove, clear } = usePromptLibrary(message);
 
+  // Upload caps come from the server (health.limits, i.e.
+  // WANGP_MAX_UPLOAD_MB) so the client cannot drift from what the backend
+  // will accept. Falling back to the documented default keeps the form usable
+  // before the first health reply lands.
+  const maxUploadMb = Number(health?.limits?.max_upload_mb) || 512;
+  const mediaProblem = (file: File, kind: "image" | "video"): string => {
+    const extOk =
+      kind === "image"
+        ? /\.(png|jpe?g|webp)$/i.test(file.name)
+        : /\.(mp4|mov|webm|mkv|avi|gif)$/i.test(file.name);
+    if (!extOk) {
+      return kind === "image"
+        ? `${file.name} is not an image this pipeline accepts (PNG, JPG or WEBP).`
+        : `${file.name} is not a video this pipeline accepts (MP4, MOV, WEBM, MKV, AVI or GIF).`;
+    }
+    if (file.size > maxUploadMb * 1024 * 1024) {
+      const sizeMb = Math.round((file.size / 1024 / 1024) * 10) / 10;
+      return `${file.name} is ${sizeMb} MB — the studio accepts up to ${maxUploadMb} MB per file.`;
+    }
+    return "";
+  };
+  /** Reject a bad pick immediately instead of after a long upload. */
+  const pickMedia =
+    (setFile: (f: File | null) => void, kind: "image" | "video") => (file: File | null) => {
+      if (!file) { setFile(null); return; }
+      const problem = mediaProblem(file, kind);
+      if (problem) { message.warning(problem); return; }
+      setFile(file);
+    };
+
   useEffect(() => {
     if (!reuseJob) return;
     if (reuseJob.mode) setMode(reuseJob.mode);
@@ -332,15 +362,15 @@ export default function CreateView({
           <div className="wv-media-row">
             {mode === "image_to_video" && (
               <>
-                <MediaDropSlot file={startImage} onChange={setStartImage} label="Start image" accept="image/*" />
-                <MediaDropSlot file={endImage} onChange={setEndImage} label="End image (optional)" accept="image/*" />
+                <MediaDropSlot file={startImage} onChange={pickMedia(setStartImage, "image")} label="Start image" accept="image/*" />
+                <MediaDropSlot file={endImage} onChange={pickMedia(setEndImage, "image")} label="End image (optional)" accept="image/*" />
               </>
             )}
             {mode === "video_recreate" && (
-              <MediaDropSlot file={refVideo} onChange={setRefVideo} label="Reference video" accept="video/*" />
+              <MediaDropSlot file={refVideo} onChange={pickMedia(setRefVideo, "video")} label="Reference video" accept="video/*" />
             )}
             {mode === "text_to_video" && (
-              <MediaDropSlot file={startImage} onChange={setStartImage} label="Reference image (optional)" accept="image/*" />
+              <MediaDropSlot file={startImage} onChange={pickMedia(setStartImage, "image")} label="Reference image (optional)" accept="image/*" />
             )}
           </div>
 

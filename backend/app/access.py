@@ -54,6 +54,20 @@ def _cookie_ok(request: Request) -> bool:
     return bool(cookie) and hmac.compare_digest(cookie, session_token())
 
 
+# Set by ApiKeyGate on the request scope: True when this request carried the
+# key (or a valid media-session cookie), or when the studio has no key at all.
+AUTH_STATE_KEY = "wangp_authenticated"
+
+
+def _record(scope: Scope, ok: bool) -> None:
+    scope.setdefault("state", {})[AUTH_STATE_KEY] = bool(ok)
+
+
+def request_authenticated(request: Request, default: bool = True) -> bool:
+    """Whether ApiKeyGate authorized this request (``default`` when unset)."""
+    return bool(getattr(request.state, AUTH_STATE_KEY, default))
+
+
 def authorized(request: Request) -> bool:
     if not config.API_KEY:
         return True
@@ -73,21 +87,37 @@ def set_session_cookie(response: Response, request: Request) -> None:
 
 
 class ApiKeyGate:
-    """Pure ASGI middleware: 401 for /api/* without a valid key."""
+    """Pure ASGI middleware: 401 for /api/* without a valid key.
+
+    It also records the outcome on the request scope
+    (``scope["state"][AUTH_STATE_KEY]``) so a route can serve a reduced body
+    to anonymous callers instead of guessing — ``/api/health`` uses it to stay
+    a public liveness probe while keeping its diagnostics behind the key.
+    """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not config.API_KEY:
+        if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "")
-        if not path.startswith("/api/") or path in OPEN_PATHS:
+        if not config.API_KEY:
+            # Open studio (no key configured): every caller is authorized.
+            _record(scope, True)
             await self.app(scope, receive, send)
             return
-        request = Request(scope)
-        if authorized(request):
+        if not path.startswith("/api/"):
+            # The SPA itself is public; its routes answer 401 on their own.
+            _record(scope, True)
+            await self.app(scope, receive, send)
+            return
+        ok = authorized(Request(scope))
+        _record(scope, ok)
+        if ok or path in OPEN_PATHS:
+            # Open paths still run for anonymous callers, but the route can
+            # see that they are anonymous and answer without diagnostics.
             await self.app(scope, receive, send)
             return
         response = JSONResponse({"detail": _DENIED}, status_code=401)

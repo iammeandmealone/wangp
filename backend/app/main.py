@@ -231,11 +231,29 @@ def _require_mode_files(mode: str, saved: list[Path]) -> None:
 
 
 @app.get("/api/health")
-def health(x_instance_id: str | None = Header(default="default")):
+def health(
+    request: Request, x_instance_id: str | None = Header(default="default")
+):
+    """Liveness probe + studio diagnostics.
+
+    Public: ``ok``/``auth_required``/``instance_id`` — enough for a monitor, a
+    load balancer or the UI's "do I need a key?" check. Everything else (server
+    paths, the LLM base URL and its last error, queue counts, limits) is served
+    only to a caller the access gate accepted, so an anonymous probe cannot map
+    the deployment.
+    """
     clean_instance = (
         "".join(ch for ch in (x_instance_id or "default") if ch.isalnum() or ch in "_-")
         or "default"
     )
+    public = {
+        "ok": True,
+        "auth_required": bool(config.API_KEY),
+        "instance_id": clean_instance,
+        "app": {"name": "Antwan", "model": "Oris"},
+    }
+    if not access.request_authenticated(request):
+        return public
     oris_info = {
         "name": oris.AGENT_NAME,
         "reference": "Antwan's own model — native implementation (backend/app/oris.py)",
@@ -245,8 +263,7 @@ def health(x_instance_id: str | None = Header(default="default")):
         "tools": [t["name"] for t in oris.TOOL_DEFS],
     }
     return {
-        "ok": True,
-        "instance_id": clean_instance,
+        **public,
         "mode": config.WANGP_MODE,
         "wangp_root": str(config.WANGP_ROOT),
         "wangp_found": (config.WANGP_ROOT / "wgp.py").exists(),
@@ -259,7 +276,15 @@ def health(x_instance_id: str | None = Header(default="default")):
             "counts": db.status_counts(),
         },
         "scheduler_alive": scheduler_alive(),
-        "app": {"name": "Antwan", "model": "Oris"},
+        # The client validates uploads and message lengths with these instead
+        # of hardcoding its own copies (they are env-overridable server-side).
+        "limits": {
+            "max_upload_mb": config.MAX_UPLOAD_MB,
+            "max_job_files": config.MAX_JOB_UPLOAD_FILES,
+            "max_agent_files": config.MAX_AGENT_UPLOAD_FILES,
+            "max_message_chars": config.MAX_MESSAGE_CHARS,
+            "max_context_chars": config.MAX_CONTEXT_CHARS,
+        },
         "model": oris_info,
         "oris": oris_info,
         "antwan": oris_info,  # alias (app name; the agent was briefly called Antwan)
@@ -797,10 +822,14 @@ async def agent_send_message(
         raise HTTPException(404, "session not found")
     if not message.strip() and not files:
         raise HTTPException(422, "message is empty")
-    if len(message) > 20_000:
-        raise HTTPException(422, "message is too long (max 20000 characters)")
-    if len(context or "") > 100_000:
-        raise HTTPException(413, "context is too large (max 100000 characters)")
+    if len(message) > config.MAX_MESSAGE_CHARS:
+        raise HTTPException(
+            422, f"message is too long (max {config.MAX_MESSAGE_CHARS} characters)"
+        )
+    if len(context or "") > config.MAX_CONTEXT_CHARS:
+        raise HTTPException(
+            413, f"context is too large (max {config.MAX_CONTEXT_CHARS} characters)"
+        )
     try:
         ctx = json.loads(context or "{}")
         if not isinstance(ctx, dict):
@@ -836,10 +865,14 @@ async def agent_send_message_stream(
         raise HTTPException(404, "session not found")
     if not message.strip() and not files:
         raise HTTPException(422, "message is empty")
-    if len(message) > 20_000:
-        raise HTTPException(422, "message is too long (max 20000 characters)")
-    if len(context or "") > 100_000:
-        raise HTTPException(413, "context is too large (max 100000 characters)")
+    if len(message) > config.MAX_MESSAGE_CHARS:
+        raise HTTPException(
+            422, f"message is too long (max {config.MAX_MESSAGE_CHARS} characters)"
+        )
+    if len(context or "") > config.MAX_CONTEXT_CHARS:
+        raise HTTPException(
+            413, f"context is too large (max {config.MAX_CONTEXT_CHARS} characters)"
+        )
     try:
         ctx = json.loads(context or "{}")
         if not isinstance(ctx, dict):

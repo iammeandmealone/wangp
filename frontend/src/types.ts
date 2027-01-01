@@ -134,8 +134,18 @@ export interface Credentials {
   [key: string]: unknown;
 }
 
+/** Server-side caps, published by GET /api/health (env-overridable). */
+export interface Limits {
+  max_upload_mb?: number;
+  max_job_files?: number;
+  max_agent_files?: number;
+  max_message_chars?: number;
+  max_context_chars?: number;
+}
+
 export interface Health {
   ok?: boolean;
+  limits?: Limits;
   queue?: {
     worker_alive?: boolean;
     workers?: number;

@@ -180,6 +180,8 @@ API_KEY = os.environ.get(
 MAX_UPLOAD_MB = _env_int("WANGP_MAX_UPLOAD_MB", 512)
 MAX_AGENT_UPLOAD_FILES = 10  # per chat message (see main._save_agent_uploads)
 MAX_JOB_UPLOAD_FILES = 10  # per job form submission (see main._save_form_uploads)
+MAX_MESSAGE_CHARS = _env_int("WANGP_MAX_MESSAGE_CHARS", 20000)  # one chat message
+MAX_CONTEXT_CHARS = _env_int("WANGP_MAX_CONTEXT_CHARS", 100000)  # chat context JSON
 ALLOWED_EXTENSIONS = {
     ".mp4",
     ".mov",

@@ -135,7 +135,9 @@ Everything the site handles for you: file-type/size validation, per-job upload
 & output folders, a GPU job queue with a worker pool (`WANGP_WORKERS`, default 1 = serial because WanGP cannot run 2 generations on one
 GPU at once; raise to 2–8 only with multi-GPU/ample-VRAM/api hardware — the Colab bridge still serializes on its side), live progress (parsed from CLI `[step/total]` lines or API
 callbacks), cancel, retry (re-copies inputs), delete, streaming downloads,
-optional `X-API-Key` auth (one middleware guards every `/api/*` route except `/api/health`), and a health banner showing which pipeline is live.
+optional `X-API-Key` auth (one middleware guards every `/api/*` route except `/api/health`,
+which stays a public liveness probe and only returns its diagnostics to a caller
+that presents the key), and a health banner showing which pipeline is live.
 Pipeline hardening: CLI stdout is read on a thread, so cancel/timeout fire even
 if WanGP goes silent, and CLI failures carry WanGP's last output in the job
 error; Colab polling tolerates transient tunnel blips (6 retries) before
@@ -148,7 +150,7 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/health` | `{mode, wangp_root, wangp_found, auth_required, oris:{planner,tools}}` |
+| `GET /api/health` | Public: `{ok, auth_required, instance_id}`. With the key (or the media-session cookie): the full diagnostics — `{mode, wangp_root, wangp_found, queue, limits, oris:{planner,tools}}` |
 | `GET /api/models` | Suggested `model_type` ids (free text in UI) |
 | `GET /api/presets` | Custom video model presets (optional `?mode=` filter) |
 | `POST /api/jobs` (multipart) | `mode` (`text_to_video`\|`image_to_video`\|`video_recreate`), `prompt`, `negative_prompt`, `model_type`, `resolution`, `video_length`, `num_inference_steps`, `seed`, `settings` (JSON passthrough), `files[]` |
