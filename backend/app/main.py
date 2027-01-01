@@ -613,7 +613,9 @@ def list_jobs(limit: int = 100, x_instance_id: str | None = Header(default=None)
 
 
 @app.get("/api/jobs/stream")
-async def stream_jobs(x_instance_id: str | None = Header(default=None)):
+async def stream_jobs(
+    request: Request, x_instance_id: str | None = Header(default=None)
+):
     """Live job feed (Server-Sent Events): the same public rows as
     GET /api/jobs, pushed whenever anything changes (1 Hz DB poll).
 
@@ -625,6 +627,12 @@ async def stream_jobs(x_instance_id: str | None = Header(default=None)):
     async def events():
         last_sig = None
         while True:
+            # End the generator when the browser goes away. Cancelling the task
+            # is up to the server, and not every server (or test client) does
+            # it: an orphaned generator keeps polling sqlite for a client that
+            # is gone, and a stranded one holds the event loop open at shutdown.
+            if await request.is_disconnected():
+                return
             try:
                 # db is synchronous sqlite: run it on a thread, or every
                 # connected client stalls /api/health, uploads and chat once a

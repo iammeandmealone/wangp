@@ -362,41 +362,114 @@ def test_gallery_download_selected_zip():
         )
 
 
+def _sse_events(instance=None, max_events=1):
+    """Drive the SSE endpoint directly and stop after ``max_events`` chunks.
+
+    Deliberately NOT through TestClient: an infinite stream kept open by
+    ``client.stream(...)`` makes the client's portal shutdown wait on the event
+    loop, and on 3.10 (anyio + asyncio) that wait never returns — the 3.10 CI
+    leg hung exactly here, in testclient.__exit__ -> start_blocking_portal ->
+    join. Pulling from the response's own iterator and closing it exercises the
+    same generator without owning a server loop.
+    """
+    import asyncio
+
+    from starlette.requests import Request
+
+    from app.main import stream_jobs
+
+    async def receive():
+        await asyncio.sleep(3600)  # a client that never disconnects
+
+    async def collect():
+        request = Request({"type": "http", "method": "GET", "headers": []}, receive)
+        resp = await stream_jobs(request, instance)
+        chunks = []
+        async for chunk in resp.body_iterator:
+            chunks.append(chunk)
+            if len(chunks) >= max_events:
+                break
+        await resp.body_iterator.aclose()
+        return resp, chunks
+
+    return asyncio.run(collect())
+
+
 def test_jobs_stream_pushes_public_rows():
     """SSE feed: immediate snapshot of the public job rows (basenames only)."""
     import json as _json
+
     from app import db as _db
 
-    with TestClient(app) as client:
-        _db.create_job(prompt="stream-snapshot-job")
-        with client.stream("GET", "/api/jobs/stream") as resp:
-            assert resp.status_code == 200
-            assert resp.headers["content-type"].startswith("text/event-stream")
-            for line in resp.iter_lines():
-                if line.startswith("data:"):
-                    rows = _json.loads(line[len("data:") :].strip())
-                    assert isinstance(rows, list)
-                    assert any(j["prompt"] == "stream-snapshot-job" for j in rows)
-                    break
-            else:  # pragma: no cover - a stream with no data is a bug
-                raise AssertionError("no snapshot emitted")
+    _db.create_job(prompt="stream-snapshot-job")
+    resp, chunks = _sse_events()
+    assert resp.media_type == "text/event-stream"
+    line = chunks[0].splitlines()[0]
+    assert line.startswith("data:")
+    rows = _json.loads(line[len("data:") :].strip())
+    assert isinstance(rows, list)
+    assert any(j["prompt"] == "stream-snapshot-job" for j in rows)
 
 
 def test_jobs_stream_scoped_to_instance():
     import json as _json
+
     from app import db as _db
 
-    with TestClient(app) as client:
-        _db.create_job(prompt="scoped-stream-job", instance_id="studio-b")
-        with client.stream(
-            "GET", "/api/jobs/stream", headers={"X-Instance-Id": "studio-a"}
-        ) as resp:
-            for line in resp.iter_lines():
-                if line.startswith("data:"):
-                    rows = _json.loads(line[len("data:") :].strip())
-                    assert not any(j["prompt"] == "scoped-stream-job" for j in rows)
-                    assert all(j.get("instance_id") == "studio-a" for j in rows)
-                    break
+    _db.create_job(prompt="scoped-stream-job", instance_id="studio-b")
+    _db.create_job(prompt="studio-a-job", instance_id="studio-a")
+    _, chunks = _sse_events(instance="studio-a")
+    rows = _json.loads(chunks[0].splitlines()[0][len("data:") :].strip())
+    assert not any(j["prompt"] == "scoped-stream-job" for j in rows)
+    assert any(j["prompt"] == "studio-a-job" for j in rows)
+    assert all(j.get("instance_id") == "studio-a" for j in rows)
+
+
+def test_stream_stops_polling_once_the_client_disconnects():
+    """An orphaned feed would poll sqlite for a browser that is gone.
+
+    Cancelling the generator is the server's job and not every server does it,
+    so the generator checks for a disconnect itself and returns.
+    """
+    import asyncio
+
+    from starlette.requests import Request
+
+    from app import db as _db
+    from app.main import stream_jobs
+
+    calls = {"n": 0}
+    real = _db.list_jobs
+
+    def counting(*args, **kwargs):
+        calls["n"] += 1
+        return real(*args, **kwargs)
+
+    seen = {"n": 0}
+
+    async def receive():
+        # connected for the first look, gone on the next one: the generator has
+        # to notice by itself, not lean on the server cancelling it
+        seen["n"] += 1
+        if seen["n"] == 1:
+            return {"type": "http.request", "body": b"", "more_body": False}
+        return {"type": "http.disconnect"}
+
+    async def first_chunk():
+        request = Request({"type": "http", "method": "GET", "headers": []}, receive)
+        resp = await stream_jobs(request, "default")
+        chunks = []
+        async for chunk in resp.body_iterator:  # the generator must end by itself
+            chunks.append(chunk)
+        return chunks
+
+    _db.list_jobs = counting
+    try:
+        chunks = asyncio.run(first_chunk())
+        assert chunks, "the first snapshot must still be delivered"
+        assert calls["n"] == 1, f"kept polling after the disconnect: {calls['n']} reads"
+    finally:
+        _db.list_jobs = real
 
 
 def test_public_job_lists_only_outputs_that_still_exist(tmp_path):
