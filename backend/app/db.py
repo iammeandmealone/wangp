@@ -43,9 +43,17 @@ CREATE TABLE IF NOT EXISTS jobs (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+"""
+
+# Indexes live apart from SCHEMA: on a pre-series database the ALTER
+# migration in _connect_and_migrate must add series_id/instance_id BEFORE
+# any index referencing them is created — executescript(SCHEMA) would
+# otherwise abort with "no such column" on the legacy table.
+_JOBS_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at);
 CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_jobs_series ON jobs(series_id);
+CREATE INDEX IF NOT EXISTS idx_jobs_instance_created ON jobs(instance_id, created_at);
 """
 
 
@@ -109,9 +117,7 @@ def _connect_and_migrate(conn: sqlite3.Connection) -> None:
     }.items():
         if col not in cols:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {ddl}")
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_jobs_instance_created ON jobs(instance_id, created_at)"
-    )
+    conn.executescript(_JOBS_INDEXES)
     return conn
 
 

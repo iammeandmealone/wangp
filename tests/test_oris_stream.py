@@ -2,9 +2,10 @@
 
 SSE `data:` frames (thought/tool/final/done) delivered live while Oris
 works; the persisted messages are identical to the one-shot endpoint.
-LLM transport is scripted (real tool execution downstream); the local
-planner path streams its steps too.
+LLM transport is scripted (real tool execution downstream); with no
+model configured the stream carries just the setup-help reply.
 """
+
 import copy
 import json
 import os
@@ -13,7 +14,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 os.environ.setdefault("WANGP_MODE", "live")
-os.environ.setdefault("DATA_DIR", str(Path(__file__).resolve().parents[1] / "data" / "test"))
+os.environ.setdefault(
+    "DATA_DIR", str(Path(__file__).resolve().parents[1] / "data" / "test")
+)
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -29,7 +32,9 @@ class ScriptedChat:
 
     def __call__(self, messages, temperature=0.3):
         self.calls.append(copy.deepcopy(messages))
-        return {"choices": [{"message": {"content": self.turns.pop(0)}}]}, "scripted-model"
+        return {
+            "choices": [{"message": {"content": self.turns.pop(0)}}]
+        }, "scripted-model"
 
 
 @pytest.fixture
@@ -60,16 +65,28 @@ def _final(text):
 
 def test_stream_llm_loop_events_in_order_and_persisted(client, monkeypatch):
     monkeypatch.setattr(oris.config, "ORIS_LLM_MODEL", "scripted-model")
-    monkeypatch.setattr(oris.llm, "chat", ScriptedChat(
-        _tool("list_templates"), _final("Here are the templates.")))
+    monkeypatch.setattr(
+        oris.llm,
+        "chat",
+        ScriptedChat(_tool("list_templates"), _final("Here are the templates.")),
+    )
     sid = _session_id(client)
-    with client.stream("POST", f"/api/oris/sessions/{sid}/messages/stream",
-                       data={"message": "What templates do you have?"}) as r:
+    with client.stream(
+        "POST",
+        f"/api/oris/sessions/{sid}/messages/stream",
+        data={"message": "What templates do you have?"},
+    ) as r:
         assert r.status_code == 200
         assert r.headers["content-type"].startswith("text/event-stream")
         body = b"".join(r.iter_bytes())
     events = _frames(body)
-    assert [e["type"] for e in events] == ["thought", "tool", "thought", "final", "done"]
+    assert [e["type"] for e in events] == [
+        "thought",
+        "tool",
+        "thought",
+        "final",
+        "done",
+    ]
     assert events[0]["text"] == "calling list_templates"
     assert events[1]["step"]["tool"] == "list_templates"
     assert events[2]["text"] == "done thinking"
@@ -83,17 +100,22 @@ def test_stream_llm_loop_events_in_order_and_persisted(client, monkeypatch):
     assert saved["messages"][-1]["steps"][0]["tool"] == "list_templates"
 
 
-def test_stream_local_planner_path(client, monkeypatch):
+def test_stream_without_a_model_explains_setup(client, monkeypatch):
     monkeypatch.setattr(oris.config, "ORIS_LLM_MODEL", "")
     sid = _session_id(client)
-    with client.stream("POST", f"/api/oris/sessions/{sid}/messages/stream",
-                       data={"message": "What templates do you have?"}) as r:
+    with client.stream(
+        "POST",
+        f"/api/oris/sessions/{sid}/messages/stream",
+        data={"message": "What templates do you have?"},
+    ) as r:
         assert r.status_code == 200
         body = b"".join(r.iter_bytes())
     events = _frames(body)
-    assert [e["type"] for e in events] == ["tool", "final", "done"]
-    assert events[0]["step"]["tool"] == "list_templates"
-    assert events[2]["planner"] == "local"
+    # no model -> no tools run; just the setup-help final + done
+    assert [e["type"] for e in events] == ["final", "done"]
+    assert "Setup" in events[0]["text"]
+    assert events[1]["planner"] == "model-unconfigured"
+    assert events[1]["assistant_message"]["steps"] == []
 
 
 def test_stream_unknown_session_is_404(client):

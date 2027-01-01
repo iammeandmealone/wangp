@@ -1,8 +1,10 @@
 """LLM infrastructure tests against a local OpenAI-compatible stub server.
 
-Covers the chain in app/llm.py: good primary -> cheap fallback -> local
-planner, retries with backoff on transient failures, no retries on hard
-failures, robust JSON extraction, and zero network calls when unconfigured.
+Covers the chain in app/llm.py: good primary -> cheap fallback ->
+OrisModel's honest replies (setup help when unconfigured, "couldn't reach
+the model" when the chain is exhausted), retries with backoff on transient
+failures, no retries on hard failures, robust JSON extraction, and zero
+network calls when unconfigured.
 No real API is contacted (the stub is a throwaway localhost HTTP server).
 
 Run: python -m pytest tests/test_llm.py -q
@@ -149,23 +151,26 @@ def test_transient_failure_is_retried_on_same_model():
     assert _Stub.counts == {"flaky-model": 2}
 
 
-def test_chain_exhausted_falls_back_to_local_planner():
+def test_chain_exhausted_gives_unavailable_reply():
     _set_chain("down-model", "down2-model")
     _Stub.behaviors = {
         "down-model": [(500, '{"error":"boom"}')],
         "down2-model": [(500, '{"error":"boom"}')],
     }
-    _plan, planner = oris.make_plan("make a video of a cat", [])
-    assert planner == "local"
+    plan, planner = oris.make_plan("make a video of a cat", [])
+    assert planner == "model-unavailable"
+    # nothing is planned locally: an honest reply, no steps
+    assert plan["steps"] == [] and "reach the language model" in plan["reply"]
     # 1 initial + 2 retries per model, then the chain gives up
     assert _Stub.counts == {"down-model": 3, "down2-model": 3}
 
 
-def test_no_model_configured_means_local_planner_and_no_network():
+def test_no_model_configured_means_setup_reply_and_no_network():
     _set_chain("", "gpt-4o-mini")
     assert llm.model_chain() == []
-    _plan, planner = oris.make_plan("make a video of a cat", [])
-    assert planner == "local"
+    plan, planner = oris.make_plan("make a video of a cat", [])
+    assert planner == "model-unconfigured"
+    assert plan["steps"] == [] and "Setup" in plan["reply"]
     assert _Stub.counts == {}
 
 
@@ -215,7 +220,7 @@ def test_failure_detail_is_kept_for_setup_and_has_no_secret():
         "missing-model": [(404, '{"error":"model \\"missing-model\\" not found"}')]
     }
     _plan, planner = oris.make_plan("make a video of a cat", [])
-    assert planner == "local"
+    assert planner == "model-unavailable"
     err = llm.last_error()
     assert "missing-model" in err and "404" in err and "not found" in err
     assert "sk-test" not in err

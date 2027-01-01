@@ -1,7 +1,7 @@
 // Typed API client for the Antwan FastAPI backend.
 import type {
   Credentials, Health, Job, ModelInfo, NodeBlock, NodeCheck, NodeGraph, NodeRun,
-  NodeKinds, OrisMemory, OrisSession, OrisTemplate, PipelineBundleStatus, Preset,
+  NodeKinds, OrisSession, OrisTemplate, PipelineBundleStatus, Preset,
 } from "./types";
 
 const INSTANCE_STORAGE = "antwan.instanceId";
@@ -243,11 +243,4 @@ export const api = {
       body: JSON.stringify({ title }),
     }),
   deleteSession: (id: string) => apiJson<unknown>(`/api/oris/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  memories: (query = "") => {
-    const qs = new URLSearchParams({ limit: "50" });
-    if (query.trim()) qs.set("query", query.trim());
-    return apiJson<OrisMemory[] | { memories?: OrisMemory[] }>(`/api/oris/memories?${qs}`)
-      .then((d) => (Array.isArray(d) ? d : d?.memories || []));
-  },
-  deleteMemory: (id: string) => apiJson<unknown>(`/api/oris/memories/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };

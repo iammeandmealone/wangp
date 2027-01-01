@@ -139,10 +139,12 @@ def test_loop_max_steps_synthesizes_from_observations(scripted):
     assert "Recent jobs" in reply  # synthesized from the last observation
 
 
-def test_loop_falls_back_without_a_model(monkeypatch):
+def test_loop_without_a_model_replies_with_setup_help(monkeypatch):
     monkeypatch.setattr(oris.config, "ORIS_LLM_MODEL", "")
     sid = _session()
-    assert oris.run_agent_loop(sid, "hi", [], [], {}) is None
+    reply, steps, planner = oris.run_agent_loop(sid, "hi", [], [], {})
+    assert planner == "model-unconfigured"
+    assert steps == [] and "Setup" in reply  # no model, no local rules: honest help
 
 
 def test_handle_message_uses_loop_and_persists_steps(scripted):

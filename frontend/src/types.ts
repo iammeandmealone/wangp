@@ -49,17 +49,6 @@ export interface OrisSession {
   [key: string]: unknown;
 }
 
-/** One studio-wide Oris memory (cross-chat fact/preference). */
-export interface OrisMemory {
-  id: string;
-  text: string;
-  kind: "preference" | "fact" | "note" | string;
-  session_id?: string;
-  created_at?: string;
-  updated_at?: string;
-  [key: string]: unknown;
-}
-
 export interface NodeBlock {
   id: string;
   kind: string;

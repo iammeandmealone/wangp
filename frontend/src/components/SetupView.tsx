@@ -284,7 +284,7 @@ export default function SetupView({
             {credStatus?.llm_key_set && !llmKey.trim() && (
               <Popconfirm
                 title="Remove the saved Oris API key?"
-                description="Oris will fall back to local planning until a new key is saved."
+                description="Oris thinks through this model — until one is configured, chat replies with setup help and runs nothing."
                 okText="Remove"
                 okButtonProps={{ danger: true }}
                 cancelText="Keep"

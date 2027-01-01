@@ -303,6 +303,30 @@ if settings.get("sleep"):
 print("[1/1] done", flush=True)
 """
 
+SPAWN_WGP = """
+import json, subprocess, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+settings = json.loads(Path(args[args.index("--process") + 1]).read_text())
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+Path(settings["child_pid_file"]).write_text(str(child.pid))
+print("[1/2] spawned child, working", flush=True)
+time.sleep(120)
+"""
+
+EXIT_WGP = """
+import json, subprocess, sys
+from pathlib import Path
+args = sys.argv[1:]
+settings = json.loads(Path(args[args.index("--process") + 1]).read_text())
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+Path(settings["child_pid_file"]).write_text(str(child.pid))
+out = Path(args[args.index("--output-dir") + 1])
+out.mkdir(parents=True, exist_ok=True)
+(out / "generated_stub.mp4").write_bytes(b"done")
+print("[1/1] done", flush=True)
+"""
+
 _BRIDGE_HDR = {"X-Bridge-Token": "t"}
 
 
@@ -340,6 +364,122 @@ def test_bridge_rejects_oversize_upload_and_cleans_up(tmp_path):
     r = _submit(client, files=[("files", ("a.png", b"x" * 3000, "image/png"))])
     assert r.status_code == 413, r.text
     assert _job_dirs(data) == []  # rejected submission leaves nothing behind
+
+
+def _pid_alive(pid: int) -> bool:
+    """True if pid exists and is not a zombie (an orphaned zombie is dead
+    for our purposes: it holds no GPU, no pipes, nothing)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        return stat.rsplit(") ", 1)[-1][0] != "Z"
+    except Exception:
+        return True
+
+
+def _wait_child_dead(pid: int, timeout=10) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not _pid_alive(pid):
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"child {pid} survived bridge process-group stop")
+
+
+def _wait_status(client, job_id, want, timeout=20):
+    deadline = time.time() + timeout
+    st = {}
+    while time.time() < deadline:
+        st = client.get(f"/bridge/jobs/{job_id}", headers=_BRIDGE_HDR).json()
+        if st["status"] in want:
+            return st
+        time.sleep(0.1)
+    raise AssertionError(f"job {job_id} never reached {want}: {st}")
+
+
+def test_bridge_cancel_kills_wan_child_processes(tmp_path):
+    """Cancel must kill WanGP's whole process group, not just wgp.py:
+    a surviving child keeps the GPU (and the stdout pipe) hostage."""
+    client, _data = _bridge_client(tmp_path, wgp_text=SPAWN_WGP)
+    pid_file = tmp_path / "child.pid"
+    r = _submit(client, settings={"child_pid_file": str(pid_file)})
+    assert r.status_code == 201, r.text
+    job_id = r.json()["job_id"]
+    deadline = time.time() + 15
+    while time.time() < deadline and not pid_file.exists():
+        time.sleep(0.1)
+    child_pid = int(pid_file.read_text().strip())
+    assert _pid_alive(child_pid)  # the grandchild is running alongside WanGP
+
+    r = client.post(f"/bridge/jobs/{job_id}/cancel", headers=_BRIDGE_HDR)
+    assert r.status_code == 200, r.text
+    _wait_status(client, job_id, {"cancelled", "failed"})
+    _wait_child_dead(child_pid)
+
+
+def test_bridge_leader_exit_with_lingering_child_still_finishes(tmp_path):
+    """wgp.py exits 0 while its child (inheriting stdout) lives on: the
+    reader never sees EOF, so the bridge must finish from the leader's
+    exit — and sweep the child — instead of hanging until timeout."""
+    client, _data = _bridge_client(tmp_path, wgp_text=EXIT_WGP)
+    pid_file = tmp_path / "child.pid"
+    r = _submit(client, settings={"child_pid_file": str(pid_file)})
+    assert r.status_code == 201, r.text
+    job_id = r.json()["job_id"]
+    st = _wait_status(client, job_id, {"succeeded"}, timeout=20)
+    assert st["outputs"], st
+    child_pid = int(pid_file.read_text().strip())
+    _wait_child_dead(child_pid)
+
+
+def test_bridge_rejects_oversize_body_before_parsing(tmp_path):
+    # The pre-parse gate: a Content-Length beyond upload+settings budgets
+    # is refused before Starlette spools the multipart body to disk (the
+    # handler streaming cap alone would only fire after the spool landed).
+    client, data = _bridge_client(
+        tmp_path, max_upload_mb=0.001, max_settings_chars=100
+    )  # limit ~1 MiB of framing slack over ~1 KiB of payload budget
+    r = _submit(
+        client,
+        files=[("files", ("a.png", b"x" * (2 * 1024 * 1024), "image/png"))],
+    )
+    assert r.status_code == 413, r.text
+    assert "too large" in r.json()["detail"]
+    assert _job_dirs(data) == []
+
+
+def test_bridge_rejects_chunked_submit_without_content_length(tmp_path):
+    # No Content-Length -> no pre-parse bound -> refused. The website
+    # adapter always sends one (urllib bytes body); so does curl -F.
+    client, data = _bridge_client(tmp_path)
+
+    def gen():
+        yield b'--b\r\nContent-Disposition: form-data; name="settings"\r\n\r\n{}\r\n--b--\r\n'
+
+    r = client.post(
+        "/bridge/jobs",
+        content=gen(),
+        headers={**_BRIDGE_HDR, "Content-Type": "multipart/form-data; boundary=b"},
+    )
+    assert r.status_code == 413, r.text
+    assert _job_dirs(data) == []
+
+
+def test_bridge_submit_within_body_limit_still_works(tmp_path):
+    # Settings near their own cap + a small file stay well under the
+    # pre-parse limit (upload + settings budgets + framing slack).
+    client, _data = _bridge_client(tmp_path, max_upload_mb=0.01)
+    r = _submit(
+        client,
+        settings={"prompt": "x" * 50_000},
+        files=[("files", ("a.png", b"tiny", "image/png"))],
+    )
+    assert r.status_code == 201, r.text
 
 
 def test_bridge_rejects_too_many_files_and_bad_type(tmp_path):

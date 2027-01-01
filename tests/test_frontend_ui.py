@@ -333,14 +333,6 @@ def test_oris_chat_view_follows_stream_and_uses_authed_attach():
     assert "sessionsLoading: sessionsQ.isPending" in core
 
 
-def test_memories_panel_loads_are_sequenced_and_forget_single_flight():
-    panel = _read("components/MemoriesPanel.tsx")
-    # out-of-order load replies can't show results for the wrong search
-    assert "loadSeqRef" in panel and "mountedRef" in panel
-    # a double-fired forget confirm can't 404-toast after the first delete
-    assert "if (deletingRef.current) return;" in panel
-
-
 def test_setup_credentials_fields_match_backend_surface():
     setup = _read("components/SetupView.tsx")
     types = _read("types.ts")
@@ -492,3 +484,38 @@ def test_store_invalidates_session_when_chat_aborts_or_errors():
     # completion-alert bookkeeping resets on BOTH scope switches, so a key
     # change can't re-alert transitions from the previous scope's snapshot
     assert src.count("knownStatusRef.current = {}") >= 2
+
+
+def test_studio_theme_dark_mode_wiring():
+    """Light/dark is one system: the provider persists the choice and
+    mirrors it to <html data-theme>, AntD tokens follow the mode, the
+    CSS-variable layer switches with the same attribute, and the topbar
+    toggle is reachable. Both palettes mirror each other (CSS vars in
+    index.css <-> studioTokens in main.tsx)."""
+    main = _read("main.tsx")
+    theme = _read("theme.tsx")
+    app = _read("App.tsx")
+    css = _read("index.css")
+    # AntD follows the mode; both token palettes live in main.tsx
+    assert "darkAlgorithm" in main and "defaultAlgorithm" in main
+    assert "studioTokens" in main and "<ThemedRoot" in main
+    assert "<ThemeProvider>" in main
+    # provider: persisted (antwan-theme), OS-defaulted, mirrored to <html>
+    assert "antwan-theme" in theme and "prefers-color-scheme" in theme
+    assert "dataset.theme" in theme and "localStorage" in theme
+    assert "export function ThemeToggle" in theme
+    # toggle reachable from the App topbar
+    assert "<ThemeToggle" in app
+    # CSS layer: variables for both palettes, switched by the attribute
+    assert '[data-theme="dark"]' in css and "--text-primary:" in css
+    assert "var(--surface)" in css and "var(--fill-primary)" in css
+    # the accent system: vivid rose tokens + sharp semantic colors behind
+    # the one signature gradient (brand mark, actions, active pill)
+    assert "#ff2e63" in main and "#ff6b8a" in main
+    assert "colorSuccess" in main and "#00b578" in main
+    assert "--shadow-card:" in css and "var(--shadow-card)" in css
+    assert (
+        ".wv-prompt-card::before" in css and "var(--shadow-lift)" in css
+    )  # card system
+    assert "--accent-gradient:" in css and "var(--accent-gradient)" in css
+    assert "linear-gradient(45deg" in css  # the single signature gradient

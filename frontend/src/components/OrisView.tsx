@@ -8,7 +8,6 @@ import {
 
 import { api, authHeaders } from "../api";
 import type { Job, OrisMessage, OrisSession } from "../types";
-import MemoriesPanel from "./MemoriesPanel";
 
 const { Text } = Typography;
 
@@ -195,7 +194,6 @@ export default function OrisView({
               ))
             )}
           </div>
-          <MemoriesPanel refreshKey={messages.length} />
         </Col>
         )}
 

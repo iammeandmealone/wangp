@@ -1,30 +1,30 @@
 """Oris — the model inside Antwan (our own agent for the Antwan app).
 
 Antwan is the app (this website); Oris is its model: an independent agent
-implementation in this repo (MIT), built with official Deepy as reference,
-that works on WanGP's models the way Deepy does — same everyday loop from
-docs/DEEPY.md: select a template per generation tool -> supply/select source
+implementation in this repo (MIT),
+that works on WanGP's models through an everyday loop:
+select a template per generation tool -> supply/select source
 media -> describe the result -> review the media and refine in the same
 conversation:
 
     message (+ optional attachments / media references like
              "the previous video" or "the frame at 2 seconds")
-      -> plan steps with whitelisted tools   (LLM if configured, else local rules)
+      -> think with the configured LLM; call whitelisted tools step by step
       -> preflight (inputs/model/template checks) before queueing
       -> execute tools (queue a WanGP job / inspect media / regenerate a take)
       -> report what happened, with the full tool trace, in a saved session
 
-Reference mechanisms copied from Deepy (behaviour, not code): per-tool named
-templates with defaults, explicit model/template requests win, a configured
-default template remembered per chat, media references resolved to recent
-results, and inspect-then-regenerate refinement. Prime-only extras (Python
-sandbox, web search, scheduler, plugins/MCP) are deliberately NOT copied.
+Core mechanisms: per-tool named templates with defaults, explicit
+model/template requests win, a configured default template remembered per
+chat, media references resolved to recent results, and
+inspect-then-regenerate refinement. Deliberately out of scope: code
+execution, web search, scheduler, plugins/MCP.
 
 Former agent names kept working as aliases: Antwan (app.antwan, /api/antwan/*)
 — the agent was briefly called Antwan before the Oris=model / Antwan=app
-split — plus Studio Agent (app.agent) and Deepy (app.deepy).
+split — plus Studio Agent (app.agent).
 
-Safety: the LLM (if any) can only choose from TOOLS below and fill their
+Safety: the LLM can only choose from TOOLS below and fill their
 parameters. It can never run shell/Python, read arbitrary files, or call
 anything else. Generation always goes through the normal serial job queue.
 """
@@ -42,7 +42,6 @@ from pathlib import Path
 from . import config, db, llm, oscript
 from .models_catalog import (
     NAMED_TEMPLATES,
-    detect_model_alias,
     find_model,
     find_template,
     models_for_mode,
@@ -52,10 +51,10 @@ from .models_catalog import (
 from .pipeline import build_settings
 
 # --------------------------------------------------------------------------
-# Session store (saved sessions, like official Deepy)
+# Session store (saved chat sessions)
 # --------------------------------------------------------------------------
 AGENT_NAME = "Oris"
-# Deepy-style everyday loop Oris follows (see module docstring).
+# The everyday loop Oris follows (see module docstring).
 WORKFLOW = [
     "discover a model/template",
     "validate (preflight)",
@@ -200,7 +199,7 @@ TOOL_DEFS = [
     },
     {
         "name": "inspect_media",
-        "description": "Inspect a job's output media: dimensions, fps, duration, size (like Deepy's media info).",
+        "description": "Inspect a job's output media: dimensions, fps, duration, size.",
         "params": ["job_id"],
     },
     {
@@ -247,7 +246,7 @@ TOOL_DEFS = [
     },
     {
         "name": "set_default_template",
-        "description": "Remember a template as this chat's default (like Deepy's configured template); explicit requests still win.",
+        "description": "Remember a template as this chat's default ; explicit requests still win.",
         "params": ["template"],
     },
     {
@@ -337,7 +336,7 @@ def tool_schema_text(profile: str = "general") -> str:
     return "\n".join(lines)
 
 
-# Default templates (our equivalent of Deepy tool templates): model + steps per mode.
+# Default templates: model + steps per mode.
 TEMPLATES = {
     "text_to_video": {"model_type": "ltx2_25_22B_distilled", "num_inference_steps": 8},
     "image_to_video": {"model_type": "i2v_2_2", "num_inference_steps": 30},
@@ -359,8 +358,6 @@ _ORIS_SCHEMA_OBJECTS = {
     "idx_oris_memory_updated",
 }
 _ORIS_LEGACY_TABLES = {
-    "deepy_sessions",
-    "deepy_messages",
     "antwan_sessions",
     "antwan_messages",
     "antwan_preferences",
@@ -375,12 +372,10 @@ def _conn():
     # skip it (this runs on every Oris DB op).
     if _ORIS_SCHEMA_OBJECTS <= existing and not (_ORIS_LEGACY_TABLES & existing):
         return conn
-    # One-time migrations from the former names (deepy_* and the brief
-    # antwan_* era both -> canonical oris_*): saved chats and remembered
-    # default templates must survive every rename.
+    # One-time migration from the former name (the brief antwan_* era
+    # -> canonical oris_*): saved chats and remembered default templates
+    # must survive the rename.
     for old_name, new_name in (
-        ("deepy_sessions", "oris_sessions"),
-        ("deepy_messages", "oris_messages"),
         ("antwan_sessions", "oris_sessions"),
         ("antwan_messages", "oris_messages"),
         ("antwan_preferences", "oris_preferences"),
@@ -425,7 +420,7 @@ def oris_upload_dir(session_id: str) -> Path:
     return p
 
 
-# former names kept for compat (app.antwan/app.agent/app.deepy shims)
+# former names kept for compat (app.antwan/app.agent shims)
 antwan_upload_dir = oris_upload_dir
 agent_upload_dir = oris_upload_dir
 
@@ -457,7 +452,7 @@ def _clear_preference(session_id: str, key: str) -> None:
 
 
 def _default_template(session_id: str) -> str | None:
-    """This chat's configured default template (Deepy's per-tool template)."""
+    """This chat's configured default template (per-tool template)."""
     return _get_preference(session_id, "default_template")
 
 
@@ -645,9 +640,6 @@ def delete_session(session_id: str) -> bool:
     shutil.rmtree(
         config.DATA_DIR / "antwan_uploads" / safe, ignore_errors=True
     )  # Antwan-era uploads
-    shutil.rmtree(
-        config.DATA_DIR / "deepy_uploads" / safe, ignore_errors=True
-    )  # pre-Oris uploads
     return cur.rowcount > 0
 
 
@@ -683,38 +675,9 @@ def _add_message(session_id, role, content, steps=None, attachments=None) -> dic
 
 
 # --------------------------------------------------------------------------
-# Local (rule-based) planner — Deepy-Zero-like: fast, focused, offline.
+# Local (rule-based) planner: fast, focused, offline.
 # --------------------------------------------------------------------------
 _AUDIO_OUT_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}  # songs/soundtracks
-
-
-def _clean_prompt(message: str) -> str:
-    p = re.sub(
-        r"^(please\s+)?(make|create|generate|animate|recreate|remake|edit|restyle|transform|plan)\b",
-        "",
-        message.strip(),
-        flags=re.I,
-    )
-    p = re.sub(
-        r"^(\d+[- ]shots?( storyboard)?|storyboard|script|shot list)\s+for\s+(an?|the)\s+",
-        "",
-        p.strip(),
-        flags=re.I,
-    )
-    p = re.sub(
-        r"^(a\s+)?(series|sequence)\s+of\s+(\d+\s+)?(videos?|clips?|shots?|parts?|episodes?)?\s*(about|of|showing)?\s*",
-        "",
-        p.strip(),
-        flags=re.I,
-    )
-    p = re.sub(
-        r"^(a|an|the)\s+(video|clip|film|movie|animation|image|picture|photo)\s+(of|about|showing)?\s*",
-        "",
-        p.strip(),
-        flags=re.I,
-    )
-    p = re.sub(r"\s+(video|clip|film|movie|animation)\s*$", "", p.strip(), flags=re.I)
-    return p.strip(" .") or message.strip()
 
 
 def _has(msg: str, *words: str) -> bool:
@@ -742,469 +705,15 @@ def _shots_for(topic: str, shot_count: int, style_prompt: str = "") -> list[dict
     ]
 
 
-def local_plan(
-    message: str, attachments: list[Path], context: dict | None = None
-) -> dict:
-    context = context or {}
-    msg = message.lower().strip()
-    kinds = {p.suffix.lower() for p in attachments}
-    has_video = bool(kinds & {".mp4", ".mov", ".webm", ".mkv", ".avi", ".gif"})
-    has_image = bool(kinds & {".png", ".jpg", ".jpeg", ".webp"})
-    has_audio = bool(kinds & _AUDIO_OUT_EXTS)
-    prompt = _clean_prompt(message)
-
-    gen = {
-        "resolution": context.get("resolution") or "832x480",
-        "video_length": int(context.get("video_length") or 81),
-        "seed": int(context.get("seed") if context.get("seed") is not None else -1),
-        "negative_prompt": "",
-    }
-    m = re.search(r"(\d+)\s*(shots?|scenes?|videos?|parts?|episodes?)", msg)
-    shot_count = (
-        int(m.group(1))
-        if m
-        else (
-            3
-            if _has(msg, "storyboard", "script", " ad ", "film", "story", "series")
-            else 1
-        )
-    )
-    is_series = (
-        _has(msg, "series", "sequence of", "episodes")
-        or bool(m and shot_count > 1 and m.group(2) not in {"s"})
-        and _has(msg, "series", "shots", "scenes", "videos", "parts", "episodes")
-    )
-    wants_plan = (
-        _has(msg, "plan", "storyboard", "script", "shots", "shot list")
-        or shot_count > 1
-    )
-    wants_gen = _has(
-        msg,
-        "make",
-        "create",
-        "generate",
-        "animate",
-        "recreate",
-        "remake",
-        "restyle",
-        "edit",
-        "transform",
-        "turn ",
-    )
-
-    # greetings / help
-    if msg in {"hi", "hello", "hey"} or _has(msg, "what can you do", "help me"):
-        return {
-            "reply": "Hi! I'm Oris — the model inside Antwan (our own agent, built with official Deepy as the reference). I discover a model/template, validate it, generate, then inspect and refine right here in this chat. Tell me what to make — e.g. "
-            "'make a video of a cat on the moon', 'recreate the previous video as a neon night scene', "
-            "'use the frame at 2 seconds from the last video and animate it', or 'what templates do you have?'. "
-            "Say 'always use VACE Edit for recreates' and I'll remember that default for this chat. "
-            "Say 'remember that I prefer vertical reels' and I'll keep it across chats ('what do you remember?' lists them, 'forget ...' removes one).",
-            "steps": [],
-        }
-
-    jm_early = re.search(r"[a-f0-9]{32}", msg)
-    # template preferences (Deepy's configured template per tool, per chat)
-    if _has(msg, "forget", "clear", "remove") and _has(msg, "default"):
-        return {
-            "reply": "Forgetting this chat's default template — back to each mode's standard template.",
-            "steps": [{"tool": "clear_default_template", "params": {}}],
-        }
-    _alias_tpl = template_by_alias(message) or template_for(detect_model_alias(message))
-    if (
-        _alias_tpl
-        and (_has(msg, "always") or _has(msg, "default"))
-        and _has(msg, "use", "using", "prefer", "template", "model")
-    ):
-        return {
-            "reply": f"Got it — I'll use the '{_alias_tpl['name']}' template by default in this chat (naming another model/template in a request still wins).",
-            "steps": [
-                {
-                    "tool": "set_default_template",
-                    "params": {"template": _alias_tpl["name"]},
-                }
-            ],
-        }
-    if (
-        _has(msg, "template", "templates")
-        and _has(msg, "what", "which", "list", "show", "available", "your")
-        and not _has(msg, "always", "default")
-    ):
-        return {
-            "reply": "Here are the named templates I work with:",
-            "steps": [{"tool": "list_templates", "params": {}}],
-        }
-    # studio-wide memory (all chats; per-chat defaults above keep priority)
-    if _has(
-        msg,
-        "what do you remember",
-        "show memories",
-        "list memories",
-        "your memory",
-        "recall",
-    ) or ("remember" in msg and _has(msg, "what", "list", "show")):
-        return {
-            "reply": "Here's what I have remembered so far:",
-            "steps": [{"tool": "recall_memory", "params": {}}],
-        }
-    _fm = re.search(r"\bforget (?:that |about )?(?P<what>.+)", message.strip(), re.I)
-    if _fm and "default" not in msg and "template" not in msg:
-        _what = _fm.group("what").strip().rstrip(".! ")
-        if _what:
-            return {
-                "reply": f"Forgetting: {_what[:120]} — checking my memory for a match.",
-                "steps": [{"tool": "forget_memory", "params": {"text": _what}}],
-            }
-    _rm = re.search(r"\bremember (?:that |to )?(?P<what>.+)", message.strip(), re.I)
-    if _rm:
-        _what = _rm.group("what").strip().rstrip(".! ")
-        if _what:
-            _kind = (
-                "preference"
-                if _has(_what.lower(), "prefer", "always", "like", "never", "default")
-                else "note"
-            )
-            return {
-                "reply": f"Got it — remembering: {_what[:200]}",
-                "steps": [
-                    {
-                        "tool": "remember_memory",
-                        "params": {"text": _what, "kind": _kind},
-                    }
-                ],
-            }
-
-    # regenerate a take (Deepy's refine-in-conversation loop)
-    if _has(msg, "regenerate", "redo", "another take", "new seed", "try again") and (
-        _has(msg, "job", "take", "seed", "again", "it", "last", "latest") or jm_early
-    ):
-        return {
-            "reply": "Making a new take of that job with a fresh seed — compare them in Jobs.",
-            "steps": [
-                {
-                    "tool": "regenerate_job",
-                    "params": {"job_id": jm_early.group(0) if jm_early else "latest"},
-                }
-            ],
-        }
-    # inspect a result's media details
-    if _has(
-        msg,
-        "inspect",
-        "dimensions",
-        "duration",
-        "how long is",
-        "resolution of",
-        "details of",
-    ) and _has(msg, "result", "video", "job", "media", "output", "latest", "last"):
-        return {
-            "reply": "Inspecting that result for you.",
-            "steps": [
-                {
-                    "tool": "inspect_media",
-                    "params": {"job_id": jm_early.group(0) if jm_early else "latest"},
-                }
-            ],
-        }
-    # preflight validation
-    if _has(
-        msg,
-        "validate",
-        "preflight",
-        "check settings",
-        "will this work",
-        "is this valid",
-    ):
-        v_mode = (
-            "video_recreate"
-            if _has(msg, "recreate", "edit", "restyle")
-            else "image_to_video"
-            if _has(msg, "animate", "image")
-            else "text_to_video"
-        )
-        return {
-            "reply": "Running a preflight check on those settings (nothing will generate):",
-            "steps": [
-                {
-                    "tool": "validate_settings",
-                    "params": {
-                        "mode": v_mode,
-                        "prompt": prompt,
-                        "model_type": context.get("model_type")
-                        or detect_model_alias(message)
-                        or "",
-                    },
-                }
-            ],
-        }
-
-    # cancel/delete a job (same safety rules as the Jobs UI buttons)
-    if (
-        re.search(r"\b(cancel|abort)\b", msg)
-        and (jm_early or "job" in msg)
-        or re.search(r"\bstop (the |this |that )?(latest |running )?job\b", msg)
-    ):
-        return {
-            "reply": "Cancelling that job for you.",
-            "steps": [
-                {
-                    "tool": "cancel_job",
-                    "params": {"job_id": jm_early.group(0) if jm_early else "latest"},
-                }
-            ],
-        }
-    if re.search(r"\bdelete (the |this |that )?(latest )?job\b", msg) or (
-        re.search(r"\bdelete\b", msg) and jm_early
-    ):
-        return {
-            "reply": "Deleting that job and its files.",
-            "steps": [
-                {
-                    "tool": "delete_job",
-                    "params": {"job_id": jm_early.group(0) if jm_early else "latest"},
-                }
-            ],
-        }
-
-    # plural job listings ("what jobs failed?", "jobs with status succeeded?")
-    # take list_jobs with a status filter; singular "the job" stays check_job.
-    if (
-        not re.search(r"[a-f0-9]{32}", msg)
-        and re.search(r"\bjobs\b", msg)
-        and _has(
-            msg, "what", "which", "list", "show", "all", "my", "recent", "how many"
-        )
-        and not re.search(r"\b(make|create|generate|animate)\b", msg)
-    ):
-        sm = re.search(
-            r"\b(succeeded|completed|failed|cancelled|canceled|running|queued)\b", msg
-        )
-        lparams = (
-            {
-                "status": {"canceled": "cancelled", "completed": "succeeded"}.get(
-                    sm.group(1), sm.group(1)
-                )
-            }
-            if sm
-            else {}
-        )
-        return {
-            "reply": (
-                f"Jobs with status {lparams['status']}:"
-                if sm
-                else "Here are your recent jobs."
-            ),
-            "steps": [{"tool": "list_jobs", "params": lparams}],
-        }
-
-    # status checks
-    jm = re.search(r"[a-f0-9]{32}", msg)
-    if _has(msg, "status", "check", "result", "finished", "done?") and (
-        _has(msg, "job") or jm
-    ):
-        return {
-            "reply": "Checking that job for you.",
-            "steps": [
-                {
-                    "tool": "check_job",
-                    "params": {"job_id": jm.group(0) if jm else "latest"},
-                }
-            ],
-        }
-    if msg.strip() in {"status", "check latest job"} or _has(
-        msg, "list jobs", "my jobs"
-    ):
-        return {
-            "reply": "Here are your recent jobs.",
-            "steps": [{"tool": "list_jobs", "params": {}}],
-        }
-
-    # model questions: discover / inspect models before generating (like Deepy)
-    alias_id = detect_model_alias(message)
-    asks_about_models = _has(
-        msg,
-        "which model",
-        "what model",
-        "list models",
-        "available models",
-        "models can",
-        "models for",
-        "recommend a model",
-    )
-    if asks_about_models and not re.search(
-        r"\b(make|create|generate)\b", msg
-    ):  # \b: "recreate" must not count as "create"
-        mode_guess = (
-            "video_recreate"
-            if _has(msg, "recreate", "edit", "restyle", "remake")
-            else "image_to_video"
-            if _has(msg, "animate", "image")
-            else "text_to_video"
-        )
-        return {
-            "reply": "Here are the WanGP models I can work with for that:",
-            "steps": [{"tool": "list_models", "params": {"mode": mode_guess}}],
-        }
-    if (
-        alias_id
-        and _has(msg, "model info", "info about", "tell me about", "what is", "details")
-        and _has(msg, "model", "vace", "bernini", "ltx", "wan", "h3", "krea")
-    ):
-        return {
-            "reply": f"Here's what I know about `{alias_id}`:",
-            "steps": [{"tool": "model_info", "params": {"model_type": alias_id}}],
-        }
-
-    steps: list[dict] = []
-    if wants_plan and not (is_series and wants_gen):
-        steps.append(
-            {
-                "tool": "plan_shots",
-                "params": {"topic": prompt, "shot_count": max(shot_count, 1)},
-            }
-        )
-    if not wants_gen and not wants_plan:
-        # Plain description -> treat as a video request anyway (Deepy is action-first).
-        wants_gen = True
-
-    mode, model = (
-        "text_to_video",
-        context.get("model_type") or TEMPLATES["text_to_video"]["model_type"],
-    )
-    if _has(msg, "recreate", "restyle", "remake", "edit this", "transform") or (
-        has_video and _has(msg, "same", "keep")
-    ):
-        mode, model = (
-            "video_recreate",
-            context.get("model_type") or TEMPLATES["video_recreate"]["model_type"],
-        )
-    elif has_image and _has(
-        msg, "animate", "image", "picture", "move", "motion", "frame"
-    ):
-        mode, model = (
-            "image_to_video",
-            context.get("model_type") or TEMPLATES["image_to_video"]["model_type"],
-        )
-    elif has_video and not has_image:
-        mode, model = (
-            "video_recreate",
-            context.get("model_type") or TEMPLATES["video_recreate"]["model_type"],
-        )
-
-    # Spoken model names steer the job ("use VACE...", "with LTX..."), like
-    # picking a template. An explicit form/context model still wins.
-    template_name = (template_for(model, mode) or {}).get("name", "")
-    if not context.get("model_type") and alias_id:
-        entry = find_model(alias_id)
-        explicit_mode_words = _has(
-            msg,
-            "recreate",
-            "restyle",
-            "remake",
-            "edit",
-            "animate",
-            "image",
-            "photo",
-            "picture",
-        )
-        if (
-            entry
-            and not explicit_mode_words
-            and entry.get("mode") not in (None, "text_to_video")
-        ):
-            mode = entry[
-                "mode"
-            ]  # e.g. bare "use Bernini" -> recreate needs a reference video
-        model = alias_id
-        template_name = (template_for(model, mode) or {}).get(
-            "name", ""
-        ) or template_name
-
-    # This chat's configured default template applies when the request names
-    # no model/template itself (Deepy: configured template first, explicit
-    # requests win). Only same-mode defaults steer, like a per-tool setting.
-    pref_tpl = (
-        find_template(context.get("template")) if context.get("template") else None
-    )
-    if (
-        pref_tpl
-        and not alias_id
-        and not context.get("model_type")
-        and pref_tpl["mode"] == mode
-    ):
-        model, template_name = pref_tpl["model_type"], pref_tpl["name"]
-
-    seconds = re.search(r"(\d+)\s*(?:s\b|sec|seconds)", msg)
-    if seconds:
-        gen["video_length"] = max(1, int(seconds.group(1)) * 24 + 1)  # ~24fps
-    if _has(msg, "vertical", "9:16", "portrait", "reel", "shorts"):
-        gen["resolution"] = "720x1280"
-    elif _has(msg, "720p", "1280x720", "wide", "16:9"):
-        gen["resolution"] = "1280x720"
-
-    if wants_gen and is_series:
-        steps.append(
-            {
-                "tool": "generate_series",
-                "params": {
-                    "topic": prompt,
-                    "shot_count": max(shot_count, 2),
-                    "mode": mode,
-                    "model_type": model,
-                    "template": template_name,
-                    "style_prompt": str(context.get("style_prompt") or ""),
-                    **gen,
-                    "num_inference_steps": int(
-                        context.get("num_inference_steps")
-                        or TEMPLATES[mode]["num_inference_steps"]
-                    ),
-                },
-            }
-        )
-    elif wants_gen:
-        steps.append(
-            {
-                "tool": "generate_video",
-                "params": {
-                    "mode": mode,
-                    "model_type": model,
-                    "template": template_name,
-                    "prompt": prompt,
-                    **gen,
-                    "num_inference_steps": int(
-                        context.get("num_inference_steps")
-                        or TEMPLATES[mode]["num_inference_steps"]
-                    ),
-                },
-            }
-        )
-    reply = (
-        "Here's my plan:"
-        if wants_plan and not wants_gen
-        else "On it — generating now:"
-        if wants_gen
-        else "Here's my plan:"
-    )
-    if mode == "video_recreate" and not has_video:
-        reply = "I can recreate that video for you — attach the reference video to your next message and I'll start. "
-    elif is_series and wants_gen:
-        reply = f"🎞️ Series time — planned {max(shot_count, 2)} shots and queued them all in order (see Jobs)."
-    elif wants_plan and wants_gen:
-        reply += " I've planned the shots and queued shot 1; check it in Jobs, then tell me 'continue' for the next shot."
-    if has_audio and wants_gen:
-        names = ", ".join(
-            p.name for p in attachments if p.suffix.lower() in _AUDIO_OUT_EXTS
-        )
-        reply += (
-            f" Your audio ({names}) is attached to the job — after rendering I'll mix it onto"
-            " the finished video (same filename; padded with silence if the song is shorter"
-            " than the video)."
-        )
-    return {"reply": reply, "steps": steps}
-
-
 # --------------------------------------------------------------------------
-# Optional LLM planner (OpenAI-compatible: OpenAI, Ollama, LM Studio, ...)
+# OrisModel: the single doorway between Oris chat and the language model
+# (OpenAI-compatible: OpenAI, Ollama, LM Studio, ...). Everything the user
+# says goes to the model — there is no rule-based planner. This wrapper owns
+# prompting, history/memory bounding, JSON extraction and whitelist
+# validation for both the single-shot plan and the iterative agent loop;
+# transport (model chain, retries, timeouts) lives in app.llm. The wrapper
+# never raises into chat: an unconfigured or unreachable model produces a
+# clear reply with no steps, never a guessed plan.
 # --------------------------------------------------------------------------
 _LLM_HISTORY_MAX_MSGS = 6
 _LLM_HISTORY_MAX_CHARS = 1500
@@ -1239,61 +748,332 @@ def llm_configured() -> dict:
     return llm.configured()
 
 
-def _llm_plan(message, attachments, history, context) -> dict | None:
-    if not config.ORIS_LLM_MODEL:
-        return None
-    kinds = [p.suffix.lower().lstrip(".") for p in attachments]
-    memory_ctx = _memory_context()
-    system = (
-        "You are Oris, our own video-creation agent (built with official Deepy as reference) working on WanGP models. Reply with ONLY JSON: "
-        '{"reply": str, "steps": [{"tool": ..., "params": {...}}]}. '
-        "Tools (name(params): purpose):\n" + tool_schema_text("general") + " "
-        "Modes (video only): text_to_video, image_to_video, video_recreate. "
-        f"Attachments in this message (extensions): {kinds or 'none'}. "
-        "video_recreate requires an attached video; image_to_video requires an attached image. "
-        "Audio attachments (.mp3/.wav/.flac/.ogg/.m4a/.aac) are soundtracks: they ride along "
-        "as job inputs and are mixed onto the finished video afterwards (same filename) — "
-        "never plan recreate/i2v from audio alone. "
-        "When unsure which model fits, use list_models first; use model_info to inspect a model_type. "
-        "Prefer validate_settings before risky generation, inspect_media after a job to report details, "
-        "regenerate_job for a new take, and list_templates/set_default_template for template questions and this chat's remembered default. You may set params.template to one of: "
-        + ", ".join(t["name"] for t in NAMED_TEMPLATES)
-        + ". "
-        + (memory_ctx + " " if memory_ctx else "")
-        + "Model ids available: bernini, vace_14B, minimax_h3_control_pruned, t2v_2_2, i2v_2_2, "
-        "ltx2_25_22B_distilled. Keep steps valid; never invent job ids."
+class OrisModel:
+    """All of Oris's thinking, behind one wrapper around the LLM.
+
+    Two ways in, both model-only:
+      plan() — single-shot: one model turn -> {reply, steps}
+      loop() — iterative: think -> one tool -> observe -> ... -> final
+    Both validate every tool/mode the model names against the whitelist
+    before anything executes, and both degrade to an honest reply (setup
+    help when unconfigured, the transport error when unreachable) instead
+    of ever inventing a plan locally.
+    """
+
+    SETUP_REPLY = (
+        "I'm not connected to a language model yet, and I don't plan "
+        "without one — there's nothing to fall back on. Open Setup and add "
+        "your LLM (model, base URL, API key — OpenAI, Ollama, LM Studio…), "
+        "or set ORIS_LLM_MODEL / ORIS_LLM_API_KEY / ORIS_LLM_BASE_URL in "
+        "your .env, then send that again. Setup's Test LLM button checks "
+        "the connection."
     )
-    convo = [{"role": "system", "content": system}]
-    convo.extend(_llm_history(history))
-    convo.append({"role": "user", "content": _llm_message(message)})
-    # Transport lives in app.llm (model chain + retries); we only prompt,
-    # parse, and whitelist-filter the resulting plan here.
-    data, model_used = llm.chat(convo, temperature=0.3)
-    if data is None:
-        return None  # chain exhausted -> local planner (handled by make_plan)
-    try:
-        content = data["choices"][0]["message"]["content"]
-    except Exception:
-        return None
-    plan = llm.extract_json_object(content)
-    if plan is None:
-        return None
-    steps = []
-    for st in plan.get("steps") or []:
-        if isinstance(st, dict) and st.get("tool") in TOOL_NAMES:
-            params = st.get("params") if isinstance(st.get("params"), dict) else {}
-            if params.get("mode", "text_to_video") not in MODES and "mode" in params:
+
+    def _unavailable_reply(self) -> str:
+        detail = llm.last_error()
+        where = f" ({detail})" if detail else ""
+        return (
+            f"I couldn't reach the language model{where} — nothing was "
+            "planned or run. Check the model name, base URL and key in "
+            "Setup (its Test LLM button shows the exact error), then send "
+            "that again."
+        )
+
+    @property
+    def configured(self) -> bool:
+        return bool(llm.model_chain())
+
+    def status(self) -> dict:
+        """Secret-free model status for /api/health and /api/oris/tools."""
+        return llm.configured()
+
+    def planner_label(self) -> str:
+        chain = llm.model_chain()
+        return f"llm:{chain[0]}" if chain else "model-unconfigured"
+
+    def chat_json(self, messages, *, temperature: float = 0.3):
+        """One model turn -> (parsed JSON object | None, model_used | None).
+
+        Transport errors, malformed responses and unparseable content all
+        collapse to None — callers decide what that means (usually: stop
+        and let the wrapper reply honestly). Never raises.
+        """
+        try:
+            data, model_used = llm.chat(messages, temperature=temperature)
+        except Exception:
+            return None, None
+        if data is None:
+            return None, None
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except Exception:
+            return None, model_used
+        return llm.extract_json_object(content), model_used
+
+    @staticmethod
+    def _validate_steps(raw) -> list[dict]:
+        """Whitelist-filter model-chosen steps: known tools only, dict
+        params only, and an unknown mode is coerced to text_to_video."""
+        steps = []
+        for st in raw or []:
+            if isinstance(st, dict) and st.get("tool") in TOOL_NAMES:
+                params = st.get("params") if isinstance(st.get("params"), dict) else {}
+                if "mode" in params and params.get("mode") not in MODES:
+                    params["mode"] = "text_to_video"
+                steps.append({"tool": st["tool"], "params": params})
+        return steps
+
+    def plan(
+        self, message, attachments, history=None, context=None
+    ) -> tuple[dict, str]:
+        """Single-shot planning: one model turn -> ({reply, steps}, label)."""
+        if not self.configured:
+            return {"reply": self.SETUP_REPLY, "steps": []}, "model-unconfigured"
+        kinds = [p.suffix.lower().lstrip(".") for p in attachments]
+        memory_ctx = _memory_context()
+        system = (
+            "You are Oris, our own video-creation agent working on WanGP models. Reply with ONLY JSON: "
+            '{"reply": str, "steps": [{"tool": ..., "params": {...}}]}. '
+            "Tools (name(params): purpose):\n" + tool_schema_text("general") + " "
+            "Modes (video only): text_to_video, image_to_video, video_recreate. "
+            "Users may write in Nigerian Pidgin or casual shorthand ('I wan make video', "
+            "'video don ready?', 'abeg help me'); interpret the intent correctly, keep "
+            "replies in clear simple English, and write generation prompts in plain English. "
+            f"Attachments in this message (extensions): {kinds or 'none'}. "
+            "video_recreate requires an attached video; image_to_video requires an attached image. "
+            "Audio attachments (.mp3/.wav/.flac/.ogg/.m4a/.aac) are soundtracks: they ride along "
+            "as job inputs and are mixed onto the finished video afterwards (same filename) — "
+            "never plan recreate/i2v from audio alone. "
+            "When unsure which model fits, use list_models first; use model_info to inspect a model_type. "
+            "Prefer validate_settings before risky generation, inspect_media after a job to report details, "
+            "regenerate_job for a new take, and list_templates/set_default_template for template questions and this chat's remembered default. You may set params.template to one of: "
+            + ", ".join(t["name"] for t in NAMED_TEMPLATES)
+            + ". "
+            + (memory_ctx + " " if memory_ctx else "")
+            + "Model ids available: bernini, vace_14B, minimax_h3_control_pruned, t2v_2_2, i2v_2_2, "
+            "ltx2_25_22B_distilled. Keep steps valid; never invent job ids."
+        )
+        convo = [{"role": "system", "content": system}]
+        convo.extend(_llm_history(history))
+        convo.append({"role": "user", "content": _llm_message(message)})
+        decision, model_used = self.chat_json(convo)
+        if decision is None:
+            return {
+                "reply": self._unavailable_reply(),
+                "steps": [],
+            }, "model-unavailable"
+        return {
+            "reply": str(decision.get("reply") or "On it."),
+            "steps": self._validate_steps(decision.get("steps")),
+        }, f"llm:{model_used or 'model'}"
+
+    def loop(
+        self,
+        session_id: str,
+        message: str,
+        attachments: list[Path],
+        history,
+        context: dict | None,
+        profile: str = "general",
+        max_steps: int = 6,
+        on_event=None,
+        cancel_event=None,
+    ) -> tuple[str, list, str]:
+        """Claude-style iterative tool-use loop: think -> tool -> observe -> ...
+
+        The model chooses ONE tool call, sees the real result, then chooses
+        the next call or finishes — instead of the single-shot planner,
+        which must commit to a whole plan (and a reply) blind, before any
+        tool has run. Tools come from the profile's registry slice
+        (OpenCode-style agent composition); results are truncated into the
+        transcript; needs_input short-circuits into a question; repeated
+        tool errors stop the loop with a synthesis of what did happen.
+        Always returns (reply, steps, planner_label): with no model
+        configured that's the setup help with no steps, and if the model
+        never engages (dead endpoint, unreadable replies) the loop retries
+        once single-shot through plan() and executes that plan here (so
+        streaming still shows the tool steps live).
+        """
+        if not self.configured:
+            return self.SETUP_REPLY, [], "model-unconfigured"
+        if profile not in AGENT_PROFILES:
+            profile = "general"
+
+        def _emit(ev):
+            if on_event is not None:
+                try:
+                    on_event(ev)
+                except Exception:
+                    pass
+
+        allowed = AGENT_PROFILES[profile]["tools"]
+        kinds = [p.suffix.lower().lstrip(".") for p in attachments]
+        memory_ctx = _memory_context()
+        system = (
+            "You are Oris, our own video-creation agent working on WanGP models. "
+            "You work in a loop: on each turn reply with ONLY one JSON object, either "
+            '{"thought": "...", "tool": "<tool name>", "params": {...}} to call ONE tool, or '
+            '{"thought": "...", "final": "your answer to the user"} to finish. '
+            "After each tool call you will see its real result; use it to decide the next step. "
+            f"Attachments in this message (extensions): {kinds or 'none'}. "
+            "Modes (video only): text_to_video, image_to_video, video_recreate. "
+            "Users may write in Nigerian Pidgin or casual shorthand ('I wan make video', "
+            "'video don ready?', 'abeg help me'); interpret the intent correctly, keep "
+            "replies in clear simple English, and write generation prompts in plain English. "
+            "video_recreate requires an attached video; image_to_video requires an attached image. "
+            "Audio attachments (.mp3/.wav/.flac/.ogg/.m4a/.aac) are soundtracks: they ride along "
+            "as job inputs and are mixed onto the finished video afterwards (same filename) — "
+            "never plan recreate/i2v from audio alone. "
+            "Never invent job ids or model ids - discover them with list_jobs/list_models/check_job first "
+            "when unsure, and reuse ids that appear in tool results. "
+            "Only call tools that create or change things (generate_*, regenerate_job, cancel_job, delete_job, "
+            "set/clear_default_template, remember_memory, forget_memory) when the user actually asked to create or change something; "
+            "read-only tools are always safe. "
+            "Prefer validate_settings before risky generation and inspect_media to report on a finished job. "
+            "Template names you may pass as params.template: "
+            + ", ".join(t["name"] for t in NAMED_TEMPLATES)
+            + ". "
+            + AGENT_PROFILES[profile]["prompt"]
+            + (memory_ctx + "\n" if memory_ctx else "")
+            + "\nTools available to you:\n"
+            + tool_schema_text(profile)
+        )
+        convo = [{"role": "system", "content": system}]
+        convo.extend(_llm_history(history))
+        convo.append({"role": "user", "content": _llm_message(message)})
+        steps: list[dict] = []
+        final_text = ""
+        model_used = None
+        tool_calls = 0
+        consecutive_errors = 0
+        for _ in range(max_steps + 2):  # extra turns: the final answer after tool calls
+            if cancel_event is not None and cancel_event.is_set():
+                break  # user pressed stop: synthesize from observations so far
+            decision, used = self.chat_json(convo)
+            if decision is None:
+                break
+            model_used = used or model_used
+            if decision.get("thought"):
+                _emit({"type": "thought", "text": str(decision["thought"])[:300]})
+            final = str(decision.get("final") or "").strip()
+            if final:
+                final_text = final
+                break
+            tool = str(decision.get("tool") or "")
+            params = (
+                decision.get("params")
+                if isinstance(decision.get("params"), dict)
+                else {}
+            )
+            if "mode" in params and params.get("mode") not in MODES:
                 params["mode"] = "text_to_video"
-            steps.append({"tool": st["tool"], "params": params})
-    return {"reply": str(plan.get("reply") or "On it."), "steps": steps}, model_used
+            if tool_calls >= max_steps:
+                break  # step budget spent: synthesize from observations below
+            if tool not in allowed:
+                result = {
+                    "tool": tool or "(none)",
+                    "status": "error",
+                    "summary": f"Tool '{tool}' is not available to the {profile} agent. "
+                    f"Available: {', '.join(sorted(allowed))}.",
+                }
+                if decision.get("thought"):
+                    result["thought"] = str(decision["thought"])[:300]
+                steps.append(result)
+                _emit({"type": "tool", "step": result})
+                consecutive_errors += 1
+                convo.append(
+                    {
+                        "role": "user",
+                        "content": f"Tool result for {tool} (status error): {result['summary']}\n"
+                        "Pick a valid tool or finish.",
+                    }
+                )
+                if consecutive_errors >= 2:
+                    break
+                continue
+            tool_calls += 1
+            result = call_tool(session_id, tool, params, attachments, context or {})
+            if decision.get("thought"):
+                result["thought"] = str(decision["thought"])[:300]
+            steps.append(result)
+            _emit({"type": "tool", "step": result})
+            if result.get("status") == "needs_input":
+                final_text = (
+                    result.get("summary") or "I need one more input to continue."
+                )
+                break
+            consecutive_errors = (
+                consecutive_errors + 1 if result.get("status") == "error" else 0
+            )
+            convo.append(
+                {
+                    "role": "user",
+                    "content": f"Tool result for {tool} (status {result.get('status')}): "
+                    f"{json.dumps(result, default=str)[:1500]}\n"
+                    'Decide the next step: another {"tool": ...} call or {"final": ...}.',
+                }
+            )
+            if consecutive_errors >= 2:
+                break
+        if not steps and not final_text:
+            # Model never engaged: one single-shot attempt through the same
+            # wrapper, executed here so streamed chats still show the steps.
+            planned, label = self.plan(message, attachments, history, context)
+            results = execute_steps(
+                session_id, planned.get("steps") or [], attachments, context or {}
+            )
+            if on_event is not None:
+                for _r in results:
+                    try:
+                        on_event({"type": "tool", "step": _r})
+                    except Exception:
+                        pass
+            return planned.get("reply") or "On it.", results, label
+        if not final_text:
+            summaries = [
+                str(st.get("summary") or "").strip()
+                for st in steps
+                if st.get("summary")
+            ]
+            final_text = (
+                summaries[-1]
+                if summaries
+                else "Here's where things stand - check the Jobs panel."
+            )
+        return final_text, steps, f"llm-loop:{model_used or 'model'}"
+
+
+MODEL = OrisModel()
 
 
 def make_plan(message, attachments, history=None, context=None) -> tuple[dict, str]:
-    planned = _llm_plan(message, attachments, history or [], context or {})
-    if planned is not None:
-        plan, model_used = planned
-        return plan, f"llm:{model_used}"
-    return local_plan(message, attachments, context or {}), "local"
+    """Single-shot model plan — compat name for MODEL.plan (see OrisModel)."""
+    return MODEL.plan(message, attachments, history, context)
+
+
+def run_agent_loop(
+    session_id: str,
+    message: str,
+    attachments: list[Path],
+    history,
+    context: dict | None,
+    profile: str = "general",
+    max_steps: int = 6,
+    on_event=None,
+    cancel_event=None,
+):
+    """Iterative model loop — compat name for MODEL.loop (see OrisModel)."""
+    return MODEL.loop(
+        session_id,
+        message,
+        attachments,
+        history,
+        context,
+        profile,
+        max_steps,
+        on_event=on_event,
+        cancel_event=cancel_event,
+    )
 
 
 # --------------------------------------------------------------------------
@@ -1554,7 +1334,7 @@ def _model_info(params: dict) -> dict:
 
 
 def _resolve_template(params: dict, context: dict | None = None):
-    """Template resolution like official Deepy: explicit template/model in the
+    """Template resolution: explicit template/model in the
     request wins, otherwise the mode's default template."""
     context = context or {}
     tpl = find_template(params.get("template") or context.get("template"))
@@ -1571,7 +1351,7 @@ def _resolve_template(params: dict, context: dict | None = None):
 def _effective_params(params: dict, context: dict | None = None) -> dict:
     """Merge template defaults -> form context -> explicit params.
 
-    Precedence mirrors Deepy's "template defaults first" for the model's own
+    Precedence: "template defaults first" for the model's own
     generation defaults (esp. steps for distilled models), while anything
     the user actually asked for in this request (explicit params, values the
     planner derived from the message) always wins.
@@ -1599,7 +1379,7 @@ def _effective_params(params: dict, context: dict | None = None) -> dict:
 
 
 def _preflight(mode: str, params: dict, attachments: list[Path]) -> dict:
-    """Validate a generation request before queueing (Deepy-style preflight)."""
+    """Validate a generation request before queueing (preflight check)."""
     errors: list[str] = []
     warnings: list[str] = []
     need = _needs_input(mode, attachments)
@@ -2527,7 +2307,7 @@ def _find_job(wanted: str) -> dict | None:
 
 
 def _latest_output(kind: str, job_id: str | None = None) -> tuple[dict, Path] | None:
-    """Deepy media references: resolve 'the previous video/image' or a job id
+    """Media references: resolve 'the previous video/image' or a job id
     to that job's finished output file."""
     exts = _VIDEO_OUT_EXTS if kind == "video" else _IMAGE_OUT_EXTS
     jobs = [_find_job(job_id)] if job_id else db.list_jobs(200)
@@ -2570,7 +2350,7 @@ def _extract_frame(src: Path, dest: Path, seconds: float) -> bool:
 def _resolve_reference(
     session_id: str, message: str, attachments: list[Path]
 ) -> tuple[list[Path], list[str]]:
-    """Resolve Deepy-style media references in this message to real files:
+    """Resolve media references in this message to real files:
     'the previous/last video/image', a named job's result, or 'the frame at
     2 seconds' of a video. Explicit attachments always win. Returns the
     (possibly extended) attachments plus human notes for the reply."""
@@ -2684,163 +2464,6 @@ def _resolve_reference(
     return list(attachments), notes
 
 
-def run_agent_loop(
-    session_id: str,
-    message: str,
-    attachments: list[Path],
-    history,
-    context: dict | None,
-    profile: str = "general",
-    max_steps: int = 6,
-    on_event=None,
-    cancel_event=None,
-):
-    """Claude-style iterative tool-use loop: think -> tool -> observe -> ...
-
-    The model chooses ONE tool call, sees the real result, then chooses the
-    next call or finishes - instead of the single-shot planners, which must
-    commit to a whole plan (and a reply) blind, before any tool has run.
-    Tools come from the profile's registry slice (OpenCode-style agent
-    composition); results are truncated into the transcript; needs_input
-    short-circuits into a question; repeated tool errors stop the loop with
-    a synthesis of what did happen. Returns (reply, steps, planner_label),
-    or None to fall back to make_plan (no LLM model, or model never engaged).
-    """
-    if not config.ORIS_LLM_MODEL:
-        return None
-    if profile not in AGENT_PROFILES:
-        profile = "general"
-
-    def _emit(ev):
-        if on_event is not None:
-            try:
-                on_event(ev)
-            except Exception:
-                pass
-
-    allowed = AGENT_PROFILES[profile]["tools"]
-    kinds = [p.suffix.lower().lstrip(".") for p in attachments]
-    memory_ctx = _memory_context()
-    system = (
-        "You are Oris, our own video-creation agent (built with official Deepy as reference) working on WanGP models. "
-        "You work in a loop: on each turn reply with ONLY one JSON object, either "
-        '{"thought": "...", "tool": "<tool name>", "params": {...}} to call ONE tool, or '
-        '{"thought": "...", "final": "your answer to the user"} to finish. '
-        "After each tool call you will see its real result; use it to decide the next step. "
-        f"Attachments in this message (extensions): {kinds or 'none'}. "
-        "Modes (video only): text_to_video, image_to_video, video_recreate. "
-        "video_recreate requires an attached video; image_to_video requires an attached image. "
-        "Audio attachments (.mp3/.wav/.flac/.ogg/.m4a/.aac) are soundtracks: they ride along "
-        "as job inputs and are mixed onto the finished video afterwards (same filename) — "
-        "never plan recreate/i2v from audio alone. "
-        "Never invent job ids or model ids - discover them with list_jobs/list_models/check_job first "
-        "when unsure, and reuse ids that appear in tool results. "
-        "Only call tools that create or change things (generate_*, regenerate_job, cancel_job, delete_job, "
-        "set/clear_default_template, remember_memory, forget_memory) when the user actually asked to create or change something; "
-        "read-only tools are always safe. "
-        "Prefer validate_settings before risky generation and inspect_media to report on a finished job. "
-        "Template names you may pass as params.template: "
-        + ", ".join(t["name"] for t in NAMED_TEMPLATES)
-        + ". "
-        + AGENT_PROFILES[profile]["prompt"]
-        + (memory_ctx + "\n" if memory_ctx else "")
-        + "\nTools available to you:\n"
-        + tool_schema_text(profile)
-    )
-    convo = [{"role": "system", "content": system}]
-    convo.extend(_llm_history(history))
-    convo.append({"role": "user", "content": _llm_message(message)})
-    steps: list[dict] = []
-    final_text = ""
-    model_used = None
-    tool_calls = 0
-    consecutive_errors = 0
-    for _ in range(max_steps + 2):  # extra turns: the final answer after tool calls
-        if cancel_event is not None and cancel_event.is_set():
-            break  # user pressed stop: synthesize from observations so far
-        data, used = llm.chat(convo, temperature=0.3)
-        if data is None:
-            break
-        model_used = used or model_used
-        try:
-            content = data["choices"][0]["message"]["content"]
-        except Exception:
-            break
-        decision = llm.extract_json_object(content)
-        if decision is None:
-            break
-        if decision.get("thought"):
-            _emit({"type": "thought", "text": str(decision["thought"])[:300]})
-        final = str(decision.get("final") or "").strip()
-        if final:
-            final_text = final
-            break
-        tool = str(decision.get("tool") or "")
-        params = (
-            decision.get("params") if isinstance(decision.get("params"), dict) else {}
-        )
-        if "mode" in params and params.get("mode") not in MODES:
-            params["mode"] = "text_to_video"
-        if tool_calls >= max_steps:
-            break  # step budget spent: synthesize from observations below
-        if tool not in allowed:
-            result = {
-                "tool": tool or "(none)",
-                "status": "error",
-                "summary": f"Tool '{tool}' is not available to the {profile} agent. "
-                f"Available: {', '.join(sorted(allowed))}.",
-            }
-            if decision.get("thought"):
-                result["thought"] = str(decision["thought"])[:300]
-            steps.append(result)
-            _emit({"type": "tool", "step": result})
-            consecutive_errors += 1
-            convo.append(
-                {
-                    "role": "user",
-                    "content": f"Tool result for {tool} (status error): {result['summary']}\n"
-                    "Pick a valid tool or finish.",
-                }
-            )
-            if consecutive_errors >= 2:
-                break
-            continue
-        tool_calls += 1
-        result = call_tool(session_id, tool, params, attachments, context or {})
-        if decision.get("thought"):
-            result["thought"] = str(decision["thought"])[:300]
-        steps.append(result)
-        _emit({"type": "tool", "step": result})
-        if result.get("status") == "needs_input":
-            final_text = result.get("summary") or "I need one more input to continue."
-            break
-        consecutive_errors = (
-            consecutive_errors + 1 if result.get("status") == "error" else 0
-        )
-        convo.append(
-            {
-                "role": "user",
-                "content": f"Tool result for {tool} (status {result.get('status')}): "
-                f"{json.dumps(result, default=str)[:1500]}\n"
-                'Decide the next step: another {"tool": ...} call or {"final": ...}.',
-            }
-        )
-        if consecutive_errors >= 2:
-            break
-    if not steps and not final_text:
-        return None  # model never engaged -> single-shot/local planner
-    if not final_text:
-        summaries = [
-            str(st.get("summary") or "").strip() for st in steps if st.get("summary")
-        ]
-        final_text = (
-            summaries[-1]
-            if summaries
-            else "Here's where things stand - check the Jobs panel."
-        )
-    return final_text, steps, f"llm-loop:{model_used or 'model'}"
-
-
 def handle_message(
     session_id: str,
     message: str,
@@ -2869,14 +2492,16 @@ def handle_message(
     if pref and not ctx.get("template"):
         ctx["template"] = pref
     attachments, ref_notes = _resolve_reference(session_id, message, attachments)
-    # Claude way first: iterative tool-use loop (think -> tool -> observe)
-    # when an LLM is configured; single-shot planners remain the fallback.
+    # Everything goes to the model through the OrisModel wrapper: the
+    # iterative loop (think -> tool -> observe), with the wrapper's
+    # single-shot plan as its own fallback and honest setup/unreachable
+    # replies when no model answers. No keyword rules anywhere.
     profile = (
         ctx.get("agent_profile")
         if ctx.get("agent_profile") in AGENT_PROFILES
         else "general"
     )
-    looped = run_agent_loop(
+    reply, results, planner = MODEL.loop(
         session_id,
         message,
         attachments,
@@ -2886,18 +2511,6 @@ def handle_message(
         on_event=on_event,
         cancel_event=cancel_event,
     )
-    if looped is not None:
-        reply, results, planner = looped
-    else:
-        plan, planner = make_plan(message, attachments, history, ctx)
-        results = execute_steps(session_id, plan.get("steps") or [], attachments, ctx)
-        if on_event is not None:
-            for _r in results:
-                try:
-                    on_event({"type": "tool", "step": _r})
-                except Exception:
-                    pass
-        reply = plan.get("reply") or "On it."
     if ref_notes:
         reply = " ".join(ref_notes) + " " + reply
     job_ids = [r["job_id"] for r in results if r.get("job_id")]

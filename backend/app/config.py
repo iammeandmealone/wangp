@@ -130,16 +130,17 @@ PIPELINE_BUNDLE_URL = os.environ.get("PIPELINE_BUNDLE_URL", "").strip()
 
 # Oris LLM infrastructure (backend/app/llm.py) — Oris is Antwan's model:
 # ONE OpenAI-compatible API shape, a two-model chain (a good primary,
-# gpt-4o, with a cheap fast fallback, gpt-4o-mini), then Oris's built-in
-# local planner. Just set a key and the chain activates everywhere
+# gpt-4o, with a cheap fast fallback, gpt-4o-mini). The model is Oris's
+# only planner: just set a key and the chain activates everywhere
 # (planner, /api/health, the website Credentials panel);
 # ORIS_LLM_MODEL / _FALLBACK_MODEL / _BASE_URL exist only as overrides for
 # self-hosted OpenAI-compatible endpoints (Ollama/LM Studio). ANTWAN_LLM_*
 # env vars remain as fallbacks from the agent's brief Antwan name (the older
-# AGENT_/DEEPY_ ones stay dropped). No key and no explicit model ->
-# ORIS_LLM_MODEL stays "" and Oris uses its built-in offline local planner
-# (no API call at all); transient LLM failures are retried with backoff,
-# then the chain falls back model-to-model, and finally to the local planner.
+# AGENT_ ones stay dropped). No key and no explicit model ->
+# ORIS_LLM_MODEL stays "" and Oris chat replies with setup help (nothing is
+# planned or run); transient LLM failures are retried with backoff, then
+# the chain falls back model-to-model, and finally Oris reports that the
+# model is unreachable.
 ORIS_LLM_MODEL_DEFAULT = "gpt-4o"  # good primary model
 ORIS_LLM_FALLBACK_MODEL_DEFAULT = "gpt-4o-mini"  # cheap, fast fallback
 ORIS_LLM_API_KEY = (
