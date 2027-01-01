@@ -1488,10 +1488,10 @@ def _probe_media(path: Path) -> str:
         try:
             import subprocess as _sp
 
-            from .pipeline import _ffmpeg_exe
+            from .pipeline import _ffmpeg_exe, _ffmpeg_input
 
             r = _sp.run(
-                [_ffmpeg_exe(), "-i", str(path)],
+                [_ffmpeg_exe(), *_ffmpeg_input(path)],
                 capture_output=True,
                 text=True,
                 timeout=20,
@@ -1504,10 +1504,13 @@ def _probe_media(path: Path) -> str:
         return f"audio{dur_s} · {size_s}"
     try:
         import subprocess as _sp
-        from .pipeline import _ffmpeg_exe
+        from .pipeline import _ffmpeg_exe, _ffmpeg_input
 
         r = _sp.run(
-            [_ffmpeg_exe(), "-i", str(path)], capture_output=True, text=True, timeout=20
+            [_ffmpeg_exe(), *_ffmpeg_input(path)],
+            capture_output=True,
+            text=True,
+            timeout=20,
         )
         err = r.stderr or ""
         dur_m = (
@@ -2338,16 +2341,13 @@ def _latest_output(kind: str, job_id: str | None = None) -> tuple[dict, Path] | 
 def _extract_frame(src: Path, dest: Path, seconds: float) -> bool:
     try:
         import subprocess as _sp
-        from .pipeline import _ffmpeg_exe
+        from .pipeline import _ffmpeg_exe, _ffmpeg_input
 
         _sp.run(
             [
                 _ffmpeg_exe(),
                 "-y",
-                "-ss",
-                f"{seconds:.3f}",
-                "-i",
-                str(src),
+                *_ffmpeg_input(src, fast_seek=seconds),
                 "-frames:v",
                 "1",
                 str(dest),

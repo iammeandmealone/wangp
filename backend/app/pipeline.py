@@ -702,6 +702,54 @@ def _ffmpeg_exe() -> str:
 _AUDIO_INPUT_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}
 _MUXABLE_VIDEO_EXTS = {".mp4", ".mov", ".mkv"}
 
+# ffmpeg demuxers do not care what a file is CALLED: an upload named clip.mp4
+# that is really an HLS playlist (or a concat script) makes *probing* ffmpeg
+# follow it — fetching URLs from the studio's network position, or opening local
+# paths, and retrying for a minute when the fetch fails. A protocol whitelist
+# alone is not enough: the HLS demuxer still tries the segment URLs. So a media
+# input is opened as an explicit container — the demuxer never probes, an
+# .mp4 that is not an mp4 is simply invalid data — and, belt and braces, the
+# only protocols it may use are local ones. `-nostdin` keeps ffmpeg off the
+# server process's stdin.
+_FFMPEG_INPUT_PROTOCOLS = "file,pipe,crypto,data"
+
+# extension -> demuxer. Exactly the containers the studio accepts as uploads
+# plus the ones its own renderers write (config.ALLOWED_EXTENSIONS and friends).
+_FFMPEG_DEMUXERS = {
+    ".mp4": "mov",
+    ".mov": "mov",
+    ".m4a": "mov",
+    ".mkv": "matroska,webm",
+    ".webm": "matroska,webm",
+    ".avi": "avi",
+    ".png": "image2",
+    ".jpg": "image2",
+    ".jpeg": "image2",
+    ".webp": "webp_pipe",
+    ".wav": "wav",
+    ".mp3": "mp3",
+    ".flac": "flac",
+    ".ogg": "ogg",
+    ".aac": "aac",
+}
+
+
+def _ffmpeg_input(path, *, fast_seek: float | None = None) -> list[str]:
+    """Argument list that opens ``path`` as a local media file, safely.
+
+    Use before ``-i`` for anything a user uploaded or Oris produced:
+    ``[*_ffmpeg_input(p), "-frames:v", "1", str(dest)]``. Raises PipelineError
+    for a suffix the studio does not know, rather than letting ffmpeg guess.
+    """
+    suffix = Path(str(path)).suffix.lower()
+    demuxer = _FFMPEG_DEMUXERS.get(suffix)
+    if not demuxer:
+        raise PipelineError(f"cannot read {suffix or 'this file'}: unsupported container")
+    args = ["-nostdin", "-protocol_whitelist", _FFMPEG_INPUT_PROTOCOLS, "-f", demuxer]
+    if fast_seek is not None:
+        args += ["-ss", f"{fast_seek:.3f}"]
+    return [*args, "-i", str(path)]
+
 
 def mix_soundtrack(input_paths, outputs, progress_cb=None, notes=None) -> list[Path]:
     """Mix the job's first audio input onto its first video output, in place.
@@ -750,10 +798,8 @@ def mix_soundtrack(input_paths, outputs, progress_cb=None, notes=None) -> list[P
         cmd = [
             _ffmpeg_exe(),
             "-y",
-            "-i",
-            str(video),
-            "-i",
-            str(audio),
+            *_ffmpeg_input(video),
+            *_ffmpeg_input(audio),
             "-map",
             "0:v:0",
             "-map",
