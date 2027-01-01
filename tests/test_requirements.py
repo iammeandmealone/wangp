@@ -83,3 +83,6 @@ def test_ci_bounds_the_test_step_and_can_name_a_hang():
     # the annotation step reads the real output instead of re-running the suite
     assert "tee pytest.log" in ci
     assert "Fatal Python error" in ci
+    # the dump must be printed in order from its first line (the crashed
+    # thread's stack explains the hang; a filtered grep loses that ordering)
+    assert "sed -n '/Fatal Python error/,$p'" in ci
