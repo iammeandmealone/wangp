@@ -5,6 +5,8 @@ These are source-level guards (like the frontend contract tests): the
 workflows can't be executed from here, but their structure — job graph,
 artifact hand-off, triggers — is the contract that keeps automation real.
 """
+
+import re
 from pathlib import Path
 
 import pytest
@@ -65,7 +67,9 @@ def test_ci_e2e_starts_the_studio_and_runs_the_smoke(ci):
     assert "uvicorn backend.app.main:app" in runs
     assert "node smoke.mjs" in runs
     assert "/api/health" in runs  # waits for readiness before probing pages
-    assert "apt-get install" in runs  # Chromium shared libs (libnss3 & friends) on clean runners
+    assert (
+        "apt-get install" in runs
+    )  # Chromium shared libs (libnss3 & friends) on clean runners
 
 
 def test_dependabot_covers_all_ecosystems(dependabot):
@@ -109,10 +113,20 @@ def test_precommit_config_covers_ruff_and_fast_tests():
     yaml = pytest.importorskip("yaml")
     cfg = yaml.safe_load(_read(".pre-commit-config.yaml"))
     hook_ids = {h["id"] for repo in cfg["repos"] for h in repo.get("hooks", [])}
-    assert {"trailing-whitespace", "check-yaml", "ruff", "ruff-format",
-            "backend-fast-tests"} <= hook_ids
-    local = next(h for repo in cfg["repos"] if repo.get("repo") == "local"
-                 for h in repo["hooks"] if h["id"] == "backend-fast-tests")
+    assert {
+        "trailing-whitespace",
+        "check-yaml",
+        "ruff",
+        "ruff-format",
+        "backend-fast-tests",
+    } <= hook_ids
+    local = next(
+        h
+        for repo in cfg["repos"]
+        if repo.get("repo") == "local"
+        for h in repo["hooks"]
+        if h["id"] == "backend-fast-tests"
+    )
     assert "pytest" in local["entry"]
     assert "test_automation.py" in local["entry"]
     assert local.get("always_run") is True
@@ -135,12 +149,37 @@ def test_tela_gpu_workflow_is_manual_dispatch_on_self_hosted_gpu():
 def test_tela_verify_script_gates_capability_and_renders():
     import shutil
     import subprocess
+
     script = _read("tools/verify_tela_gpu.sh")
-    for term in ("compute_cap", "8.6", "8.9", "12.0", "doctor",
-                 "build_tela_command", "pull fl2va"):
+    for term in (
+        "compute_cap",
+        "8.6",
+        "8.9",
+        "12.0",
+        "doctor",
+        "build_tela_command",
+        "pull fl2va",
+    ):
         assert term in script, term
     bash = shutil.which("bash")
     if bash:
-        r = subprocess.run([bash, "-n", str(ROOT / "tools" / "verify_tela_gpu.sh")],
-                           capture_output=True, text=True)
+        r = subprocess.run(
+            [bash, "-n", str(ROOT / "tools" / "verify_tela_gpu.sh")],
+            capture_output=True,
+            text=True,
+        )
         assert r.returncode == 0, r.stderr
+
+
+def test_workflow_expressions_have_no_arithmetic():
+    # GitHub Actions expressions have no arithmetic operators: a `*` inside
+    # ${{ }} made tela-gpu.yml unparseable (dispatch rejected with 422 and a
+    # path-named phantom failed run on every push). Convert in shell instead.
+    # The pattern targets multiplication between operands; globs such as
+    # hashFiles('**/*.lock') are not matched.
+    for path in sorted((GH / "workflows").glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
+        for span in re.findall(r"\$\{\{(.*?)\}\}", text, re.S):
+            assert not re.search(
+                r"\*\s*[\w(]", span
+            ), f"arithmetic-looking expression in {path.name}: {span.strip()!r}"
