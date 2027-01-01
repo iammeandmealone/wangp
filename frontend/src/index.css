@@ -593,6 +593,18 @@ html, body { overflow-x: clip; }
 }
 .wv-setup-wrap .ant-card-head { border-bottom: 1px solid var(--border-soft); }
 .wv-setup-wrap .ant-card-head-title { font-size: 16px; font-weight: 700; }
+/* form wells: 16px like the Create prompt well (Setup + advanced Create) */
+.wv-setup-wrap .ant-input,
+.wv-setup-wrap .ant-input-affix-wrapper,
+.wv-setup-wrap .ant-select .ant-select-selector,
+.wv-setup-wrap .ant-input-number,
+.wv-advanced .ant-input,
+.wv-advanced .ant-input-affix-wrapper,
+.wv-advanced .ant-select .ant-select-selector,
+.wv-advanced .ant-input-number { border-radius: 16px !important; }
+/* select popups join the floating surfaces */
+body .ant-select-dropdown { border-radius: 16px; box-shadow: var(--shadow-lift); }
+body .ant-select-item { border-radius: 10px; }
 .wv-prompt-card {
   position: relative;
   background: var(--surface);
