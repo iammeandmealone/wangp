@@ -3,6 +3,8 @@
 A frontend URL that no backend route serves fails silently at runtime
 (the chat just never answers), so pin the ones the UI depends on.
 """
+
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,13 +33,21 @@ def test_jobs_stream_route_exists_for_frontend():
 
 def test_nodes_client_paths_match_routes():
     api_js = (ROOT / "frontend/src/api.ts").read_text()
-    for route in ("/api/nodes/kinds", "/api/nodes/check", "/api/nodes/graphs",
-                  "/api/nodes/runs/", "/run`"):
+    for route in (
+        "/api/nodes/kinds",
+        "/api/nodes/check",
+        "/api/nodes/graphs",
+        "/api/nodes/runs/",
+        "/run`",
+    ):
         assert route in api_js, route
-    for method in ('@app.get("/api/nodes/kinds")', '@app.post("/api/nodes/check")',
-                   '@app.post("/api/nodes/graphs", status_code=201)',
-                   '@app.post("/api/nodes/graphs/{graph_id}/run", status_code=202)',
-                   '@app.get("/api/nodes/runs/{run_id}")'):
+    for method in (
+        '@app.get("/api/nodes/kinds")',
+        '@app.post("/api/nodes/check")',
+        '@app.post("/api/nodes/graphs", status_code=201)',
+        '@app.post("/api/nodes/graphs/{graph_id}/run", status_code=202)',
+        '@app.get("/api/nodes/runs/{run_id}")',
+    ):
         assert method in MAIN, method
 
 
@@ -125,3 +135,21 @@ def test_app_explains_api_failures_once():
     assert "message.error({ key" in app
     main = (ROOT / "frontend/src/main.tsx").read_text()
     assert "QueryCache" in main and "API_ERROR_EVENT" in main
+
+
+def test_frontend_imports_are_extensionless():
+    # House style is extensionless relative imports ("./components/CreateView"):
+    # tsconfig sets allowImportingTsExtensions=false, so a ".tsx" specifier is
+    # TS5097, and a ".jsx" specifier only resolves via tsc's JS->TS extension
+    # substitution, rotting silently if a file is ever renamed.
+    src = ROOT / "frontend" / "src"
+    ts_ext = re.compile(r"""(?:from|import)\s+["'][^"']*\.tsx?(?=["'])""")
+    for path in sorted(src.rglob("*")):
+        if path.suffix in {".ts", ".tsx", ".css"}:
+            text = path.read_text(encoding="utf-8")
+            assert (
+                ".jsx" not in text
+            ), f"stale .jsx reference in {path.relative_to(ROOT)}"
+            assert not ts_ext.search(
+                text
+            ), f"extensioned import in {path.relative_to(ROOT)}"

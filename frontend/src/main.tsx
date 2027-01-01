@@ -5,8 +5,8 @@ import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-qu
 import { API_ERROR_EVENT } from "./api";
 import { App as AntApp, ConfigProvider, theme } from "antd";
 import "antd/dist/reset.css";
-import App from "./App.jsx";
-import ErrorBoundary from "./components/ErrorBoundary.jsx";
+import App from "./App";
+import ErrorBoundary from "./components/ErrorBoundary";
 import "./index.css";
 
 const queryClient = new QueryClient({

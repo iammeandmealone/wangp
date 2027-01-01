@@ -313,7 +313,7 @@ Frontend development: run the backend above, then `cd frontend && npm run dev`
 **Ant Design** (`antd` — Layout/Form/Upload/Progress/Tag/…) and **Ant Design X**
 (`@ant-design/x` — `Bubble` chat, `Sender`, `ThoughtChain` tool traces,
 `Conversations` sessions, `Prompts` quick actions) for Oris, dark theme.
-The visual design is one system (`frontend/src/main.jsx` theme tokens +
+The visual design is one system (`frontend/src/main.tsx` theme tokens +
 `index.css`): deep-slate surfaces, a single indigo accent, max-width 1320px
 page, sticky blurred header with a compact status pill (Colab GPU · AI / WanGP ready), consistent `.section-card` panels, dashed full-width media slots,
 card-style jobs with hover lift, and plain copy (no emoji clutter); the API
@@ -512,9 +512,9 @@ recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`
 ## Files
 
 ```
-backend/app/{main,config,db,pipeline,queue_worker,oris,models_catalog}.py  API, config, SQLite, pipeline adapters, GPU queue, Oris model, model catalog  (+ antwan.py/agent.py/deepy.py shims)
-frontend/src/{main,App}.jsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Oris chat (Vite → dist/)
-tests/{test_api,test_oris,test_live_pipeline,test_colab_pipeline}.py  end-to-end tests (a test-only ffmpeg stand-in pipeline + the real Colab bridge over HTTP)
+backend/app/{main,config,db,pipeline,queue_worker,oris,nodes,credentials,errors,oscript,presets,models_catalog,pipeline_bundle}.py  API, config, SQLite, pipeline adapters, GPU queue, Oris (+script), flow backend, credentials, errors, presets, model catalog, bundle installer  (+ antwan/agent/deepy shims)
+frontend/src/{main,App}.tsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Oris chat (Vite → dist/)
+tests/                                                pytest suite: API/Oris/nodes/pipeline end-to-end (ffmpeg stand-in + real bridge over HTTP) + contract/doc guards
 colab/                                             WanGP_Colab.ipynb + wangp_colab_bridge.py (runs inside a Colab GPU runtime)
 Dockerfile, docker-compose.yml, .env.example
 data/                                                    uploads/, outputs/, wangp.db (git-ignored)

@@ -1,7 +1,7 @@
 /* Antwan studio — design system
    Light editorial studio theme: warm paper background, white surfaces,
    hairline borders, ink-black actions. Flat by design — no gradients,
-   no glows. Layout classes are used from App.jsx; polish lives here. */
+   no glows. Layout classes are used from App.tsx; polish lives here. */
 
 :root { color-scheme: light; }
 
