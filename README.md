@@ -331,21 +331,27 @@ Frontend development: run the backend above, then `cd frontend && npm run dev`
 (Vite on :5173, hot reload, proxies `/api` → `:8000`). The UI is built with
 **Ant Design** (`antd` — Layout/Form/Upload/Progress/Tag/…) and **Ant Design X**
 (`@ant-design/x` — `Bubble` chat, `Sender`, `ThoughtChain` tool traces,
-`Conversations` sessions, `Prompts` quick actions) for Oris, dark theme.
-The visual design is one system (`frontend/src/main.tsx` theme tokens +
-`index.css`): deep-slate surfaces, a single indigo accent, max-width 1320px
-page, sticky blurred header with a compact status pill (Colab GPU · AI / WanGP ready), consistent `.section-card` panels, dashed full-width media slots,
+`Conversations` sessions, `Prompts` quick actions) for Oris.
+The visual design is one system (`frontend/src/theme.tsx` mode +
+`frontend/src/main.tsx` AntD tokens + `index.css` CSS variables): a flat
+editorial light theme by default (warm paper background, ink-black actions,
+hairline borders, no gradients) with a persisted dark mode (topbar toggle,
+defaults to the OS preference) that inverts the same palette — the CSS layer
+and AntD tokens mirror each other. Max-width 1320px page, sticky sidebar and
+blurred topbar with a compact status pill (Colab GPU · AI / WanGP ready),
+consistent `.section-card` panels, dashed full-width media slots,
 card-style jobs with hover lift, and plain copy (no emoji clutter); the API
 key + JSON passthrough live together under **Advanced**. The WanGP core is in
 the UI itself: a pipeline-mode switch + save in the WanGP card (same state as
 Credentials — applies to new jobs instantly), **Validate in WanGP** (real
 dry-run against the downloaded checkout) beside the Create submit button with
 the result inline, and an **Ask Oris** shortcut in the header.
-The app is **tabbed, not one long scroll**: an Ant Design Tabs bar on desktop
-and a bottom tab bar on phones (≤900px) switch between five focused pages —
-**Create** (prompt form + WanGP checkout/pipeline), **Jobs** (queue,
-filter/search, playback, downloads), **Gallery** (every output across jobs, with open/download/reuse), **Oris** (chat + series), **Setup**
-(credentials). Page state lives in App state, so switching pages keeps form
+The app is **sectioned, not one long scroll**: a sidebar nav on desktop
+and a bottom tab bar on phones (≤900px) switch between six focused pages —
+**Oris** (chat + series), **Create** (prompt form + WanGP checkout/pipeline),
+**Jobs** (queue, filter/search, playback, downloads), **Gallery** (every
+output across jobs, with open/download/reuse), **Flow** (node graphs),
+**Setup** (credentials). Page state lives in App state, so switching pages keeps form
 and chat contents. On phones it also behaves like an app: sticky compact
 header, touch-sized targets, 16px inputs (no iOS focus zoom), safe-area
 padding. (A responsive web app — no PWA/install machinery.) The Create form is prompting-first: mode is a tappable segmented
@@ -532,7 +538,7 @@ recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`
 
 ```
 backend/app/{main,config,db,pipeline,queue_worker,oris,nodes,credentials,errors,oscript,presets,models_catalog,pipeline_bundle}.py  API, config, SQLite, pipeline adapters, GPU queue, Oris (+script), flow backend, credentials, errors, presets, model catalog, bundle installer  (+ antwan/agent shims)
-frontend/src/{main,App}.tsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Oris chat (Vite → dist/)
+frontend/src/{main,App,theme}.tsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Oris chat (Vite → dist/)
 tests/                                                pytest suite: API/Oris/nodes/pipeline end-to-end (ffmpeg stand-in + real bridge over HTTP) + contract/doc guards
 colab/                                             WanGP_Colab.ipynb + wangp_colab_bridge.py (runs inside a Colab GPU runtime)
 Dockerfile, docker-compose.yml, .env.example

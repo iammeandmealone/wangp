@@ -6,6 +6,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router"
 import { useAntwanCore } from "./store/useAntwanCore";
 import type { Job } from "./types";
 import { API_ERROR_EVENT, AUTH_REQUIRED_EVENT, ApiError, friendlyError } from "./api";
+import { ThemeToggle } from "./theme";
 import CreateView from "./components/CreateView";
 import JobsView from "./components/JobsView";
 import GalleryView from "./components/GalleryView";
@@ -203,6 +204,7 @@ export default function App() {
         <header className="studio-topbar">
           <h1 className="studio-topbar-title">{activeNav.title}</h1>
           <div className="studio-topbar-meta">
+            <ThemeToggle />
             <span className="studio-meta-pill">
               {String(core.health?.mode || "colab")} · {core.health?.wangp_found ? "wangp ready" : "checking"}
             </span>

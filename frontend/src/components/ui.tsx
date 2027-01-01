@@ -62,8 +62,18 @@ export function JobStatusTag({ status }: { status?: string | null }) {
   const raw = String(status ?? "").trim().toLowerCase();
   const key = raw === "succeeded" ? "completed" : raw;
   const meta = STATUS_META[key];
-  if (meta) return <Tag color={meta.color}>{meta.label}</Tag>;
-  return <Tag>{status || "Unknown"}</Tag>;
+  if (meta) {
+    return (
+      <Tag color={meta.color} bordered={false}>
+        <span
+          className={`status-dot${key === "running" ? " status-dot-pulse" : ""}`}
+          aria-hidden
+        />
+        {meta.label}
+      </Tag>
+    );
+  }
+  return <Tag bordered={false}>{status || "Unknown"}</Tag>;
 }
 
 /**

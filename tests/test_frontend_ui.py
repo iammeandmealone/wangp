@@ -484,3 +484,29 @@ def test_store_invalidates_session_when_chat_aborts_or_errors():
     # completion-alert bookkeeping resets on BOTH scope switches, so a key
     # change can't re-alert transitions from the previous scope's snapshot
     assert src.count("knownStatusRef.current = {}") >= 2
+
+
+def test_studio_theme_dark_mode_wiring():
+    """Light/dark is one system: the provider persists the choice and
+    mirrors it to <html data-theme>, AntD tokens follow the mode, the
+    CSS-variable layer switches with the same attribute, and the topbar
+    toggle is reachable. Both palettes mirror each other (CSS vars in
+    index.css <-> studioTokens in main.tsx)."""
+    main = _read("main.tsx")
+    theme = _read("theme.tsx")
+    app = _read("App.tsx")
+    css = _read("index.css")
+    # AntD follows the mode; both token palettes live in main.tsx
+    assert "darkAlgorithm" in main and "defaultAlgorithm" in main
+    assert "studioTokens" in main and "<ThemedRoot" in main
+    assert "<ThemeProvider>" in main
+    # provider: persisted (antwan-theme), OS-defaulted, mirrored to <html>
+    assert "antwan-theme" in theme and "prefers-color-scheme" in theme
+    assert "dataset.theme" in theme and "localStorage" in theme
+    assert "export function ThemeToggle" in theme
+    # toggle reachable from the App topbar
+    assert "<ThemeToggle" in app
+    # CSS layer: variables for both palettes, switched by the attribute
+    assert '[data-theme="dark"]' in css and "--text-primary:" in css
+    assert "var(--surface)" in css and "var(--fill-primary)" in css
+    assert "linear-gradient" not in css  # flat editorial identity holds in both modes
