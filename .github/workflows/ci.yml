@@ -83,9 +83,13 @@ jobs:
       - name: Tests
         # tee so the failure annotations below read THIS run's output instead of
         # re-running the whole suite (which doubled the cost of every failure).
+        # `timeout -s ABRT` is the backstop for a hang pytest-timeout cannot see
+        # (collection, or a non-daemon thread holding the interpreter open after
+        # the summary printed): the abort makes faulthandler dump every thread's
+        # stack, which the next step turns into annotations.
         run: |
           set -o pipefail
-          python -m pytest tests/ -q 2>&1 | tee pytest.log
+          PYTHONFAULTHANDLER=1 timeout -s ABRT 600 python -m pytest tests/ -q 2>&1 | tee pytest.log
       - name: Surface failure summary (annotations)
         if: failure()
         continue-on-error: true
@@ -93,9 +97,9 @@ jobs:
           [ -f pytest.log ] || exit 0
           grep -E "^(FAILED|ERROR)|^E +Failed: Timeout" pytest.log | head -10 \
             | while IFS= read -r line; do echo "::error::$line"; done
-          # A wedged test is the interesting case: say which one, not just that
-          # the step ended (see pyproject.toml's timeout settings).
-          tail -40 pytest.log | grep -E "Timeout >|faulthandler" | head -5 \
+          # A wedged run is the interesting case: name the test and the stack.
+          grep -E "Timeout >|Fatal Python error|^Thread 0x|^  File \"" pytest.log \
+            | head -20 \
             | while IFS= read -r line; do echo "::error::$line"; done
           true
 

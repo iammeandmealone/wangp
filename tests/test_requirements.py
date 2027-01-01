@@ -68,3 +68,18 @@ def test_wedged_test_has_a_time_limit():
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert "timeout = 180" in pyproject
     assert "faulthandler_timeout" in pyproject
+
+
+def test_ci_bounds_the_test_step_and_can_name_a_hang():
+    """A hang must end the step in minutes AND leave a stack in the log.
+
+    pytest-timeout covers tests; collection or a non-daemon thread holding the
+    interpreter open after the summary is invisible to it, so the step is also
+    wrapped in `timeout -s ABRT` with faulthandler armed.
+    """
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "PYTHONFAULTHANDLER=1 timeout -s ABRT" in ci
+    assert "timeout-minutes:" in ci
+    # the annotation step reads the real output instead of re-running the suite
+    assert "tee pytest.log" in ci
+    assert "Fatal Python error" in ci
