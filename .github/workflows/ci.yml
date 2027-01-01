@@ -96,20 +96,39 @@ jobs:
       - name: Surface failure summary (annotations)
         if: failure()
         continue-on-error: true
+        # A wedged run is the interesting case, and GitHub allows only ~10
+        # annotations per step with no job-log access for whoever triages it.
+        # So one annotation carries the answer: the last test that COMPLETED
+        # (the hang is the next one) and the crashed thread's whole stack.
         run: |
           [ -f pytest.log ] || exit 0
-          grep -E "^(FAILED|ERROR)|^E +Failed: Timeout" pytest.log | head -10 \
-            | while IFS= read -r line; do echo "::error::$line"; done
-          # A wedged run is the interesting case; GitHub shows at most ~10
-          # annotations per step, so spend them: pytest-timeout's own verdict,
-          # then the last lines of the log (the last test to COMPLETE is the one
-          # before the hang), then the top of the abort dump.
-          grep -E "^E +Failed: Timeout|Timeout >" pytest.log | head -2 \
-            | while IFS= read -r line; do echo "::error::$line"; done
-          grep -v '^$' pytest.log | tail -5 \
-            | while IFS= read -r line; do echo "::error::last-log: $line"; done
-          sed -n '/Fatal Python error/,$p' pytest.log | head -8 \
-            | while IFS= read -r line; do echo "::error::$line"; done
+          python - <<'PYEOF'
+          import os
+          import re
+
+          log = open("pytest.log", encoding="utf-8", errors="replace").read()
+          lines = log.splitlines()
+
+          def emit(msg, kind="error"):
+              # workflow commands are single-line; keep the newlines readable
+              msg = msg.replace("\r", "")
+              print(f"::{kind}::" + msg.replace("%", "%25").replace("\n", "%0A"))
+              print(msg)
+
+          done = [ln for ln in lines if re.search(r"\b(PASSED|FAILED|ERROR|SKIPPED|XFAIL)\b", ln)]
+          emit(f"tests completed: {len(done)}; last one: {done[-1] if done else 'none'}")
+
+          crashed = re.search(r"Current thread 0x[0-9a-f]+.*?(?=\nThread 0x|\Z)", log, re.S)
+          if crashed:
+              emit("crashed thread:\n" + crashed.group(0)[:4000])
+          else:
+              fatal = log[log.find("Fatal Python error") :] if "Fatal Python error" in log else ""
+              if fatal:
+                  emit(fatal[:3000])
+          verdict = [ln for ln in lines if "Timeout >" in ln][:2]
+          if verdict:
+              emit("; ".join(verdict))
+          PYEOF
           true
 
   e2e:
