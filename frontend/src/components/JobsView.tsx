@@ -6,6 +6,7 @@ import {
 import {
   DeleteOutlined, DownloadOutlined, ReloadOutlined, StopOutlined,
 } from "@ant-design/icons";
+import { ListVideo } from "lucide-react";
 
 import { api } from "../api";
 import {
@@ -102,7 +103,7 @@ export default function JobsView({
       </div>
 
       {filtered.length === 0 ? (
-        <EmptyState description={jobs.length === 0 ? "No videos yet" : "No jobs match your filter"}>
+        <EmptyState icon={<ListVideo size={32} />} description={jobs.length === 0 ? "No videos yet" : "No jobs match your filter"}>
           {jobs.length === 0 ? (
             <Button type="primary" onClick={() => onGoCreate?.()}>Create your first video</Button>
           ) : (

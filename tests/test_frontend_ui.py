@@ -521,3 +521,8 @@ def test_studio_theme_dark_mode_wiring():
     assert "--accent-gradient:" in css and "var(--accent-gradient)" in css
     assert "linear-gradient(45deg" in css  # the single signature gradient
     assert ".ant-modal-content" in css and "background-clip: text" in css
+    assert (
+        ".empty-illo" in css
+        and "MotionConfig" in main
+        and 'reducedMotion="user"' in main
+    )

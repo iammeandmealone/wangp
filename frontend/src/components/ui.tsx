@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Empty, Input, Select, Tag, message } from "antd";
 import { CopyOutlined } from "@ant-design/icons";
+import { Clapperboard } from "lucide-react";
 
 /**
  * Shared studio UI primitives — the single source of truth for job modes,
@@ -238,16 +239,23 @@ export function LazyVideo({
   );
 }
 
-/** Consistent empty state: standard padding, optional action(s) as children. */
+/** Consistent empty state: branded gradient illustration (per-view glyph
+ * via `icon`), optional action(s) as children. */
 export function EmptyState({
   description,
+  icon,
   children,
 }: {
   description: string;
+  icon?: React.ReactNode;
   children?: React.ReactNode;
 }) {
   return (
-    <Empty description={description} style={{ padding: "48px 0" }}>
+    <Empty
+      description={description}
+      style={{ padding: "48px 0" }}
+      image={<div className="empty-illo">{icon ?? <Clapperboard size={32} />}</div>}
+    >
       {children}
     </Empty>
   );

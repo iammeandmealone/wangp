@@ -5,6 +5,7 @@ import {
 import {
   DeleteOutlined, DownloadOutlined, PaperClipOutlined, PlusOutlined, SendOutlined, StopOutlined,
 } from "@ant-design/icons";
+import { Bot, MessagesSquare } from "lucide-react";
 
 import { api, authHeaders } from "../api";
 import type { Job, OrisMessage, OrisSession } from "../types";
@@ -180,7 +181,7 @@ export default function OrisView({
           </Space>
           <div className="wv-session-list">
             {sessions.length === 0 ? (
-              <Empty description={sessionsLoading ? "Loading chats…" : "No chats yet"} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+              <Empty description={sessionsLoading ? "Loading chats…" : "No chats yet"} image={<div className="empty-illo"><MessagesSquare size={32} /></div>} />
             ) : (
               sessions.map((s) => (
                 <button
@@ -202,6 +203,9 @@ export default function OrisView({
           <div className="wv-chat-box" ref={chatBoxRef} onScroll={onChatScroll}>
             {messages.length === 0 ? (
               <div className="wv-chat-empty">
+                <div className="empty-illo">
+                  <Bot size={30} />
+                </div>
                 <Text strong style={{ fontSize: 16 }}>Hi, I&apos;m Oris</Text>
                 <Text type="secondary" style={{ display: "block", marginTop: 4, marginBottom: 14 }}>
                   Ask me to plan shots, generate videos, or check your queue.
