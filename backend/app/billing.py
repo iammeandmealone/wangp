@@ -5,7 +5,7 @@ thin wiring layer: endpoints call these helpers, and quota checks raise
 QuotaExceeded, which main maps to HTTP 429.
 
 Payment is a STUB: subscribe() activates the plan immediately (30-day
-period). Wiring a real provider (Stripe etc.) replaces the internals of
+period). Wiring a real payment provider replaces the internals of
 subscribe()/cancel() while keeping the same subscription-row semantics:
 ``active`` until ``period_end``; ``canceled`` keeps the paid plan until
 ``period_end`` and then drops to free; an expired ``active`` row also
