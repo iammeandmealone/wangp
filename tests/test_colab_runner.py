@@ -210,6 +210,13 @@ def test_ollama_helpers_and_ready_box():
     assert "Ollama" not in cr.ready_box("https://wangp-colab.b.ts.net", "tok", "L4")
 
 
+def test_credentials_payload_sends_gate_token_as_llm_key():
+    # The gate token is the Antwan LLM key, sent only alongside a tunnelled Ollama.
+    with_key = cr.credentials_payload("https://b.ts.net", "tok", "https://o.ts.net:8443", "llama3.1", "gate-xyz")
+    assert with_key["llm_api_key"] == "gate-xyz"
+    assert "llm_api_key" not in cr.credentials_payload("https://b.ts.net", "tok", None, "llama3.1", "gate-xyz")
+
+
 def test_credentials_payload_for_automated_push():
     payload = cr.credentials_payload(
         "https://wangp-colab.b.ts.net", "tok", "https://wangp-colab.o.ts.net:8443/"

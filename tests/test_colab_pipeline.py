@@ -286,7 +286,8 @@ def test_colab_notebook_is_the_easy_path():
     assert (
         "import os, re, secrets, shutil, subprocess, time, urllib.request" in whole
     )  # _healthy's urllib
-    assert '"gpu": gpu' in cells[3]  # embedded bridge matches the repo bridge
+    bridge_cell = next(c for c in cells if "%%writefile /content/wangp_colab_bridge.py" in c)
+    assert '"gpu": gpu' in bridge_cell  # embedded bridge matches the repo bridge
     assert '"=" * 48' in whole  # short copy-friendly READY box
 
 

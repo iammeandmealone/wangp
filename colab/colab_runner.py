@@ -59,6 +59,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -75,6 +76,9 @@ TAILSCALE_HOSTNAME = "wangp-colab"
 PLACEHOLDER_TOKEN = "change-me-to-a-long-secret"
 OLLAMA_MODEL = "llama3.1"
 OLLAMA_PORT = 11434
+# Public Ollama goes through colab/ollama_gate.py on this port, which requires
+# the token as a Bearer key. Ollama itself has no auth, so it is never tunnelled.
+OLLAMA_GATE_PORT = 11435
 OLLAMA_INSTALL_URL = "https://ollama.com/install.sh"
 
 
@@ -131,7 +135,11 @@ def ollama_env() -> dict:
 
 
 def credentials_payload(
-    tunnel_url, token, ollama_url=None, ollama_model: str = OLLAMA_MODEL
+    tunnel_url,
+    token,
+    ollama_url=None,
+    ollama_model: str = OLLAMA_MODEL,
+    llm_api_key: str = "",
 ) -> dict:
     """Antwan /api/credentials body built from the tunnels this runner opened."""
     payload = {"mode": "colab", "colab_url": tunnel_url or "", "colab_token": token}
@@ -143,6 +151,9 @@ def credentials_payload(
                 "llm_fallback_model": "",
             }
         )
+        # Only send a key when there is one: an empty key would clear a saved one.
+        if llm_api_key:
+            payload["llm_api_key"] = llm_api_key
     return payload
 
 
@@ -156,11 +167,12 @@ def push_credentials(
     ollama_url=None,
     ollama_model: str = OLLAMA_MODEL,
     api_key=None,
+    llm_api_key: str = "",
 ) -> bool:
     """POST the READY values straight into Antwan (best effort, never fatal).
     `api_key` is sent when the studio requires one (ANTWAN_API_KEY)."""
     body = json.dumps(
-        credentials_payload(tunnel_url, token, ollama_url, ollama_model)
+        credentials_payload(tunnel_url, token, ollama_url, ollama_model, llm_api_key)
     ).encode()
     headers = {"Content-Type": "application/json"}
     if api_key:
@@ -399,7 +411,12 @@ def pause_step(enabled: bool, message: str, input_fn=input) -> None:
 
 
 def ready_box(
-    url: str | None, token: str, gpu, ollama_url=None, ollama_model: str = OLLAMA_MODEL
+    url: str | None,
+    token: str,
+    gpu,
+    ollama_url=None,
+    ollama_model: str = OLLAMA_MODEL,
+    llm_api_key: str = "",
 ) -> str:
     lines = [
         "=" * 48,
@@ -412,7 +429,8 @@ def ready_box(
     if ollama_url:
         lines += [
             "LLM base URL (Ollama): " + ollama_url.rstrip("/") + "/v1",
-            f"LLM model: {ollama_model}  (leave the API key blank)",
+            f"LLM model: {ollama_model}",
+            "LLM API key: " + llm_api_key,
         ]
     lines += [
         f"Then Save -> Test Colab bridge (GPU: {gpu}).",
@@ -778,6 +796,40 @@ def start_ollama(log_path="ollama.log"):
     return proc
 
 
+def start_ollama_gate(gate_token: str, log_path="ollama_gate.log"):
+    """Run colab/ollama_gate.py in front of Ollama. Returns the process once it
+    answers (an unauthenticated probe must get 401), else None."""
+    _pkill("[p]ython.*ollama_gate[.]py")
+    time.sleep(1)
+    log = open(log_path, "wb")
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("ollama_gate.py")),
+            "--listen-port",
+            str(OLLAMA_GATE_PORT),
+            "--upstream",
+            f"http://127.0.0.1:{OLLAMA_PORT}",
+        ],
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        env={**os.environ, "OLLAMA_GATE_TOKEN": gate_token},
+    )
+    log.close()
+    for _ in range(20):
+        time.sleep(0.5)
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{OLLAMA_GATE_PORT}/api/tags", timeout=3)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 401:  # gate is up and refusing unauthenticated calls
+                print(f"ollama gate up on :{OLLAMA_GATE_PORT} (token required)")
+                return proc
+        except Exception:
+            continue
+    print(f"ollama gate did not answer — see {log_path}")
+    return None
+
+
 def verify(port: int, token: str, tunnel_url: str | None) -> tuple[dict, dict | None]:
     local = health(f"http://localhost:{port}", token)
     print("local health:", local)
@@ -976,6 +1028,8 @@ def main(argv=None) -> int:
         ollama_proc = None
         ollama_tunnel_proc = None
         ollama_tunnel_url = None
+        # Bearer token the gate checks; Antwan stores it as the LLM API key.
+        ollama_gate_token = os.environ.get("OLLAMA_GATE_TOKEN", "").strip() or secrets.token_urlsafe(24)
         if args.no_ollama:
             print(
                 "== 6) Ollama skipped (--no-ollama) — Oris chat replies with setup help =="
@@ -985,9 +1039,11 @@ def main(argv=None) -> int:
             if ensure_ollama(args.ollama_model):
                 ollama_proc = start_ollama()
                 procs.append(ollama_proc)
-                if not args.no_tunnel:
+                gate_proc = start_ollama_gate(ollama_gate_token) if not args.no_tunnel else None
+                if gate_proc is not None:
+                    procs.append(gate_proc)
                     ollama_tunnel_proc, ollama_tunnel_url = start_tunnel(
-                        OLLAMA_PORT,
+                        OLLAMA_GATE_PORT,
                         https_port=8443,
                         tailscale_authkey=args.tailscale_authkey,
                     )
@@ -1017,6 +1073,7 @@ def main(argv=None) -> int:
                 local.get("gpu"),
                 ollama_url=ollama_tunnel_url,
                 ollama_model=args.ollama_model,
+                llm_api_key=ollama_gate_token if ollama_tunnel_url else "",
             )
         )
         pause_step(
@@ -1036,6 +1093,7 @@ def main(argv=None) -> int:
                 ollama_tunnel_url,
                 args.ollama_model,
                 api_key=antwan_key,
+                llm_api_key=ollama_gate_token if ollama_tunnel_url else "",
             )
             if pushed and not args.no_test_job:
                 try:
