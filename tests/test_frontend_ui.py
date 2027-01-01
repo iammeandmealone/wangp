@@ -530,3 +530,4 @@ def test_studio_theme_dark_mode_wiring():
     )
     assert ".wv-advanced.ant-collapse" in css  # Create flagship surfaces
     assert ".skeleton-card" in css and "progress-sheen" in css  # loading + progress
+    assert "color-mix" in css and ".nodes-dock" in css  # workshop surfaces
