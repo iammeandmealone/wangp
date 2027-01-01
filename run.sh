@@ -14,11 +14,12 @@ need python3
 need node
 need npm
 
-# The app uses Python 3.10+ syntax (e.g. `str | None` in backend/app/presets.py,
-# evaluated at import). Fail fast with a clear message instead of building a
-# venv and dying on a cryptic TypeError at first start.
-python3 -c 'import sys; sys.exit(0 if sys.version_info[:2] >= (3, 10) else 1)' \
-  || { echo "Antwan needs Python 3.10 or newer (found: $(python3 --version 2>&1)). Install a newer Python, then run ./run.sh again."; exit 1; }
+# Python 3.11+ is required. 3.10 is out of upstream security support, and the
+# dependency floors now refuse it outright (fastapi, uvicorn, pillow, imageio and
+# python-multipart all declare >=3.11), so a 3.10 venv cannot even install —
+# fail fast with a message that says so instead of a pip resolver traceback.
+python3 -c 'import sys; sys.exit(0 if sys.version_info[:2] >= (3, 11) else 1)' \
+  || { echo "Antwan needs Python 3.11 or newer (found: $(python3 --version 2>&1)). Install a newer Python, then run ./run.sh again."; exit 1; }
 
 # 1) Python environment (created once, reused after).
 if [ ! -x .venv/bin/python ]; then

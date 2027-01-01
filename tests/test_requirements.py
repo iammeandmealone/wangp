@@ -1,10 +1,11 @@
-"""Guard the runtime/dev dependency split and the Python 3.10+ floor.
+"""Guard the runtime/dev dependency split and the Python 3.11+ floor.
 
 ``httpx2`` is a test-only dependency (starlette's TestClient imports it;
 plain ``httpx`` is a deprecated fallback there) and the app code imports
-neither it nor pytest — so runtime installs must not pull them. The 3.10
-floor is real: ``backend/app/presets.py`` uses ``str | None`` annotations
-at import time without ``from __future__ import annotations``.
+neither it nor pytest — so runtime installs must not pull them. The 3.11 floor
+is real and load-bearing: the runtime dependency floors (fastapi, uvicorn,
+pillow, imageio, python-multipart) all declare ``>=3.11``, so a 3.10 venv cannot
+install at all.
 """
 
 import re
@@ -46,12 +47,12 @@ def test_readme_documents_dev_requirements_and_python_floor():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "backend/requirements-dev.txt" in readme
     assert "pip install pytest httpx" not in readme  # stale plain-httpx advice
-    assert "Python 3.10" in readme
+    assert "Python 3.11" in readme
 
 
 def test_run_sh_guards_python_version():
     run_sh = (ROOT / "run.sh").read_text(encoding="utf-8")
-    assert "version_info" in run_sh and "(3, 10)" in run_sh
+    assert "version_info" in run_sh and "(3, 11)" in run_sh
 
 
 def test_wedged_test_has_a_time_limit():
@@ -89,3 +90,28 @@ def test_ci_bounds_the_test_step_and_can_name_a_hang():
     assert "-v 2>&1 | tee pytest.log" in ci
     assert "tests completed:" in ci
     assert "Current thread 0x" in ci
+
+
+def test_the_documented_floor_matches_what_the_dependencies_allow():
+    """A README that promises 3.10 while every dependency needs 3.11 is a lie
+    the first `pip install` exposes. CI's matrix starts at the floor, and the
+    floors themselves are checked here so a bump cannot re-introduce the gap."""
+    import re
+
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    matrix = re.search(r"python-version: \[(.*?)\]", ci)
+    assert matrix, "the backend matrix is gone"
+    floors = [v.strip().strip('"') for v in matrix.group(1).split(",")]
+    assert floors[0] == "3.11", floors  # the oldest supported interpreter
+
+    req = (ROOT / "backend" / "requirements.txt").read_text(encoding="utf-8")
+    run_sh = (ROOT / "run.sh").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "(3, 11)" in run_sh and "Python 3.11" in readme
+    # no dependency floor may be a pre-release or an exact pin: ranges keep
+    # security updates flowing while the floor stays testable
+    for line in req.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or line.startswith("-"):
+            continue
+        assert ">=" in line and "==" not in line, line

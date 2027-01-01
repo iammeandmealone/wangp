@@ -3,8 +3,8 @@
 -r requirements.txt
 pytest
 # Turns a wedged test into a failure that names it, instead of a CI step that
-# sits until the job timeout. The 3.10 leg has hung twice at the Tests step and
-# both times the only clue was silence; 180 s is ~50x the slowest test here.
+# sits until the job timeout (an older interpreter leg did exactly that, twice).
+# 180 s is ~50x the slowest test here.
 pytest-timeout==2.3.1
 # starlette's TestClient (used by tests/ via fastapi.testclient) imports
 # httpx2; plain httpx is only a deprecated fallback there.

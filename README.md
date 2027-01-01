@@ -310,7 +310,7 @@ image inspection/vision, audio/3D/world tools, external MCP agents.
 
 ## Run it
 
-**Quick start (any Mac or Linux machine with Python 3.10+, Node.js, and npm):**
+**Quick start (any Mac or Linux machine with Python 3.11+, Node.js, and npm):**
 
 ```bash
 ./run.sh          # sets everything up on first run, then starts http://localhost:8000
