@@ -7,6 +7,7 @@ Run: pip install -r backend/requirements-dev.txt
 import os
 import sys
 import time
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
@@ -957,3 +958,58 @@ def test_health_queue_counts_describe_the_callers_instance():
         # `default` only: earlier tests in this file queue jobs there, and the
         # counts-mine workspace above must not be folded in.
         assert bare.json()["queue"]["counts"] == db.status_counts("default")
+
+
+def test_upload_content_must_match_its_extension():
+    """A "video" that is really HTML is refused at the door.
+
+    The route checked the extension only, so this was stored as an input,
+    handed to ffmpeg and to the renderer, and surfaced as a broken job. It is
+    now a 422 with no job queued and no file left in the uploads dir.
+    """
+    from app import config as _config
+
+    marker = "content-sniff-" + uuid.uuid4().hex[:8]
+    html = b"<html><body><h1>not a video</h1></body></html>"
+    uploads = Path(_config.UPLOAD_DIR)
+    before = set(uploads.iterdir()) if uploads.exists() else set()
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs",
+            data={"mode": "video_recreate", "prompt": marker},
+            files={"ref_video": ("clip.mp4", html, "video/mp4")},
+        )
+        assert r.status_code == 422, r.text
+        assert "not a video" in r.json()["detail"]
+        assert _jobs_with_prompt(client, marker) == []
+    after = set(uploads.iterdir()) if uploads.exists() else set()
+    assert after <= before, f"rejected upload left files behind: {after - before}"
+
+
+def test_a_playlist_named_mp4_is_refused_before_ffmpeg_sees_it():
+    """The content check is the friendly half of the ffmpeg hardening: this
+    upload never reaches a demuxer at all."""
+    marker = "playlist-sniff-" + uuid.uuid4().hex[:8]
+    playlist = b"#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nhttp://127.0.0.1:9/x.ts\n"
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs",
+            data={"mode": "video_recreate", "prompt": marker},
+            files={"ref_video": ("clip.mp4", playlist, "video/mp4")},
+        )
+        assert r.status_code == 422, r.text
+        assert _jobs_with_prompt(client, marker) == []
+
+
+def test_oris_attachments_are_content_checked_too():
+    """The chat upload path shares _stream_save_uploads, so it shares the check."""
+    sid = "sniff-" + uuid.uuid4().hex[:8]
+    with TestClient(app) as client:
+        client.post("/api/oris/sessions", json={"id": sid})
+        r = client.post(
+            f"/api/oris/sessions/{sid}/messages",
+            data={"text": "look at this"},
+            files={"files": ("ref.mp4", b"<html>nope</html>", "video/mp4")},
+        )
+        # the request is refused (4xx) rather than stored and planned around
+        assert 400 <= r.status_code < 500, r.text

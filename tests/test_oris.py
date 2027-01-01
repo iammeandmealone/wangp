@@ -62,6 +62,12 @@ def wait_for(client, job_id, timeout=30):
     raise AssertionError("job did not finish")
 
 
+# Uploads are content-checked now (app/media_check.py): these tests are about
+# caps and plumbing, so give them bytes that really are the container they claim.
+PNG_BYTES = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + b"\x00" * 32
+MP3_BYTES = b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\x00" * 32
+
+
 def new_session(client):
     r = client.post("/api/oris/sessions", json={})
     assert r.status_code == 201, r.text
@@ -989,8 +995,8 @@ def test_agent_upload_total_cap_cleans_up_partial_saves(tmp_path, monkeypatch):
         sid = new_session(client)
         blob = b"x" * 600_000  # 0.6 MB: under 1 MB alone, over it together
         files = [
-            ("files", ("a.png", blob, "image/png")),
-            ("files", ("b.png", blob, "image/png")),
+            ("files", ("a.png", PNG_BYTES + blob, "image/png")),
+            ("files", ("b.png", PNG_BYTES + blob, "image/png")),
         ]
         r = client.post(
             f"/api/oris/sessions/{sid}/messages",
@@ -1011,7 +1017,7 @@ def test_agent_upload_single_small_file_still_works(tmp_path, monkeypatch):
         r = client.post(
             f"/api/oris/sessions/{sid}/messages",
             data={"message": "what can you do?", "context": "{}"},
-            files=[("files", ("pic.png", b"tiny-png-bytes", "image/png"))],
+            files=[("files", ("pic.png", PNG_BYTES, "image/png"))],
         )
         assert r.status_code == 200, r.text
     saved = list((tmp_path / "oris_uploads" / sid).iterdir())
@@ -1109,7 +1115,7 @@ def test_agent_song_attachment_rides_along_and_can_be_reused(monkeypatch):
             client,
             sid,
             "make a video of a lighthouse with this song",
-            files=[("files", ("chapter.mp3", b"fake audio bytes", "audio/mpeg"))],
+            files=[("files", ("chapter.mp3", MP3_BYTES, "audio/mpeg"))],
         )
         reply1 = out["assistant_message"]["content"]
         assert "chapter.mp3" in reply1, reply1

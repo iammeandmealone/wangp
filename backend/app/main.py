@@ -25,7 +25,17 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
-from . import access, config, credentials, db, llm, oris, pipeline_bundle, presets
+from . import (
+    access,
+    config,
+    credentials,
+    db,
+    llm,
+    media_check,
+    oris,
+    pipeline_bundle,
+    presets,
+)
 
 # Website-entered credentials (data/credentials.json) override env defaults.
 credentials.apply_saved_credentials()
@@ -254,14 +264,18 @@ async def _stream_save_uploads(
 ) -> list[Path]:
     """Stream uploads into dest_dir with extension allowlist + per-file and
     total size caps (+ optional file-count cap). Names are sanitized and
-    optionally deduped. On ANY failure, everything this call already saved
-    is removed — rejected uploads never leave partial files behind."""
+    optionally deduped. The first bytes must match the extension (see
+    media_check): a "video" that is really an HTML page or a playlist is
+    refused here, not by a render failing later. On ANY failure, everything
+    this call already saved is removed — rejected uploads never leave partial
+    files behind."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     named = [f for f in (files or []) if f.filename]
     if max_files is not None and len(named) > max_files:
         raise HTTPException(422, f"too many files: {len(named)} (max {max_files})")
     mb = total_cap_bytes // (1024 * 1024)
     saved: list[Path] = []
+    heads: list[tuple[Path, str, bytes, str]] = []
     total = 0
     try:
         for f in named:
@@ -272,8 +286,11 @@ async def _stream_save_uploads(
             if dedupe and dest.exists():
                 dest = dest_dir / f"{uuid.uuid4().hex[:6]}_{_safe_name(f.filename)}"
             size = 0
+            head = b""
             with dest.open("wb") as out:
                 while chunk := await f.read(1024 * 1024):
+                    if len(head) < media_check.HEAD_BYTES:
+                        head += chunk[: media_check.HEAD_BYTES - len(head)]
                     size += len(chunk)
                     total += len(chunk)
                     if size > total_cap_bytes or total > total_cap_bytes:
@@ -281,6 +298,20 @@ async def _stream_save_uploads(
                         raise HTTPException(413, f"{f.filename} exceeds {mb} MB")
                     out.write(chunk)
             saved.append(dest)
+            heads.append((dest, ext, head, f.filename))
+        # Size limits are decided while streaming (413 is the honest answer for
+        # "too big"); content is checked once every file is in, so a too-large
+        # upload is never reported as a content problem.
+        for dest, ext, head, name in heads:
+            if media_check.head_matches(head, ext):
+                continue
+            kind = media_check.label(ext)
+            article = "an" if kind == "audio" else "a"
+            raise HTTPException(
+                422,
+                f"{name} is not {article} {kind} file: its content does not "
+                f"match {ext}. Rename it if the file really is {article} {kind}.",
+            )
     except Exception:
         for saved_path in saved:
             saved_path.unlink(missing_ok=True)

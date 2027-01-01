@@ -131,7 +131,9 @@ website can work against the real thing: cli/api generation, plus dry-run
 validation of job settings (see "Downloaded WanGP checkout" panel in the UI)
 ```
 
-Everything the site handles for you: file-type/size validation, per-job upload
+Everything the site handles for you: file-type/size validation (the extension
+*and* the first bytes — a "video" that is really an HTML page or a playlist is a
+422, not a broken job), per-job upload
 & output folders, a GPU job queue with a worker pool (`WANGP_WORKERS`, default 1 = serial because WanGP cannot run 2 generations on one
 GPU at once; raise to 2–8 only with multi-GPU/ample-VRAM/api hardware — the Colab bridge still serializes on its side), live progress (parsed from CLI `[step/total]` lines or API
 callbacks), cancel, retry (re-copies inputs), delete, streaming downloads,
