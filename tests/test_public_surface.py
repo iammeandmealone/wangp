@@ -200,3 +200,28 @@ def test_planner_prompt_lists_every_catalog_model(monkeypatch):
     system = seen["system"]
     missing = [m["model_type"] for m in DEFAULT_MODELS if m["model_type"] not in system]
     assert not missing, f"planner prompt never mentions {missing}"
+
+
+def test_browser_hardening_headers_are_on_every_response():
+    """nosniff / referrer / permissions on the SPA, the API and on errors.
+
+    The middleware is registered after the access gate so it is outermost: the
+    401 and 413 responses carry them too, which is where they matter most.
+    """
+    import os as _os
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with TestClient(app) as client:
+        for path in ("/api/health", "/api/jobs"):
+            r = client.get(path)
+            assert r.headers.get("x-content-type-options") == "nosniff", path
+            assert r.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+            assert "camera=()" in r.headers.get("permissions-policy", "")
+
+        # An unauthenticated mutating call still gets them (401 from the gate).
+        if _os.environ.get("WANGP_API_KEY"):
+            r = client.post("/api/jobs", data={"mode": "text_to_video", "prompt": "x"})
+            assert r.status_code == 401
+            assert r.headers.get("x-content-type-options") == "nosniff"

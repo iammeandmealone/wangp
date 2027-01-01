@@ -121,6 +121,31 @@ _errors.install(app)
 # route), so no handler has to remember its own key check.
 app.add_middleware(access.ApiKeyGate)
 
+# Browser-side hardening. Registered AFTER the gate, so it is outermost and the
+# headers are on 401s, 413s and error responses too — a response that reaches
+# the browser without them is exactly the one where they matter.
+#
+# Deliberately no `default-src`/`script-src`: the SPA is styled by AntD at
+# runtime (inline <style>), so a strict CSP has to be written and measured
+# against the real build, not guessed here. What is here cannot break the app:
+# nosniff stops the media routes from being re-sniffed as HTML, and the referrer
+# policy keeps studio URLs (which can carry job ids) out of third-party logs.
+# Framing is left to the TLS proxy (see docs/DEPLOY.md) so the studio still
+# works in an embedding preview.
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    for name, value in _SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    return response
+
 
 @app.post("/api/session")
 def open_media_session(request: Request):

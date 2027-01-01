@@ -55,6 +55,16 @@ per-status `counts`), `wangp_found`, the LLM planner and its **last error**, and
 the `limits` the browser enforces. Counts are per studio instance — pass
 `-H "X-Instance-Id: <id>"` to see one workspace, as the UI does.
 
+**Browser headers.** The app itself sends `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin` and a
+`Permissions-Policy` that switches off camera/microphone/geolocation. It does
+`not` send `Content-Security-Policy` or `X-Frame-Options`: the UI is styled at
+runtime by Ant Design, so a CSP has to be measured against the real build, and a
+blanket frame denial would break embedding previews. Add both at the TLS proxy
+you already need — e.g. in nginx
+`add_header Strict-Transport-Security "max-age=31536000" always;` and
+`add_header Content-Security-Policy "frame-ancestors 'self'" always;`.
+
 **Logs.** `docker compose logs -f studio` (worker crashes, bridge errors and the
 per-job stage/error text also appear in the job card in the UI). The app logs to
 stdout; nothing writes a log file, so the platform's log retention is the
