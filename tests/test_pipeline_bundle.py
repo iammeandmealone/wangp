@@ -79,6 +79,10 @@ def test_build_bundle_embeds_wangp_and_weights(tmp_path):
         bundle_reqs = zf.read("requirements-bridge.txt").decode()
     for line in ("fastapi", "uvicorn", "python-multipart"):
         assert line in bundle_reqs
+    # and pinned: every bridge line is an exact version (see backend/constraints.txt)
+    for line in bundle_reqs.splitlines():
+        if line.strip():
+            assert "==" in line, line
     assert "pillow" not in bundle_reqs and "pillow" in reqs  # bridge-only subset
 
 
