@@ -7,6 +7,7 @@ Run: pip install -r backend/requirements-dev.txt
 import os
 import sys
 import time
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
@@ -15,6 +16,7 @@ os.environ.setdefault(
     "DATA_DIR", str(Path(__file__).resolve().parents[1] / "data" / "test")
 )
 
+import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -361,41 +363,114 @@ def test_gallery_download_selected_zip():
         )
 
 
+def _sse_events(instance=None, max_events=1):
+    """Drive the SSE endpoint directly and stop after ``max_events`` chunks.
+
+    Deliberately NOT through TestClient: an infinite stream kept open by
+    ``client.stream(...)`` makes the client's portal shutdown wait on the event
+    loop, and on 3.10 (anyio + asyncio) that wait never returns — the 3.10 CI
+    leg hung exactly here, in testclient.__exit__ -> start_blocking_portal ->
+    join. Pulling from the response's own iterator and closing it exercises the
+    same generator without owning a server loop.
+    """
+    import asyncio
+
+    from starlette.requests import Request
+
+    from app.main import stream_jobs
+
+    async def receive():
+        await asyncio.sleep(3600)  # a client that never disconnects
+
+    async def collect():
+        request = Request({"type": "http", "method": "GET", "headers": []}, receive)
+        resp = await stream_jobs(request, instance)
+        chunks = []
+        async for chunk in resp.body_iterator:
+            chunks.append(chunk)
+            if len(chunks) >= max_events:
+                break
+        await resp.body_iterator.aclose()
+        return resp, chunks
+
+    return asyncio.run(collect())
+
+
 def test_jobs_stream_pushes_public_rows():
     """SSE feed: immediate snapshot of the public job rows (basenames only)."""
     import json as _json
+
     from app import db as _db
 
-    with TestClient(app) as client:
-        _db.create_job(prompt="stream-snapshot-job")
-        with client.stream("GET", "/api/jobs/stream") as resp:
-            assert resp.status_code == 200
-            assert resp.headers["content-type"].startswith("text/event-stream")
-            for line in resp.iter_lines():
-                if line.startswith("data:"):
-                    rows = _json.loads(line[len("data:") :].strip())
-                    assert isinstance(rows, list)
-                    assert any(j["prompt"] == "stream-snapshot-job" for j in rows)
-                    break
-            else:  # pragma: no cover - a stream with no data is a bug
-                raise AssertionError("no snapshot emitted")
+    _db.create_job(prompt="stream-snapshot-job")
+    resp, chunks = _sse_events()
+    assert resp.media_type == "text/event-stream"
+    line = chunks[0].splitlines()[0]
+    assert line.startswith("data:")
+    rows = _json.loads(line[len("data:") :].strip())
+    assert isinstance(rows, list)
+    assert any(j["prompt"] == "stream-snapshot-job" for j in rows)
 
 
 def test_jobs_stream_scoped_to_instance():
     import json as _json
+
     from app import db as _db
 
-    with TestClient(app) as client:
-        _db.create_job(prompt="scoped-stream-job", instance_id="studio-b")
-        with client.stream(
-            "GET", "/api/jobs/stream", headers={"X-Instance-Id": "studio-a"}
-        ) as resp:
-            for line in resp.iter_lines():
-                if line.startswith("data:"):
-                    rows = _json.loads(line[len("data:") :].strip())
-                    assert not any(j["prompt"] == "scoped-stream-job" for j in rows)
-                    assert all(j.get("instance_id") == "studio-a" for j in rows)
-                    break
+    _db.create_job(prompt="scoped-stream-job", instance_id="studio-b")
+    _db.create_job(prompt="studio-a-job", instance_id="studio-a")
+    _, chunks = _sse_events(instance="studio-a")
+    rows = _json.loads(chunks[0].splitlines()[0][len("data:") :].strip())
+    assert not any(j["prompt"] == "scoped-stream-job" for j in rows)
+    assert any(j["prompt"] == "studio-a-job" for j in rows)
+    assert all(j.get("instance_id") == "studio-a" for j in rows)
+
+
+def test_stream_stops_polling_once_the_client_disconnects():
+    """An orphaned feed would poll sqlite for a browser that is gone.
+
+    Cancelling the generator is the server's job and not every server does it,
+    so the generator checks for a disconnect itself and returns.
+    """
+    import asyncio
+
+    from starlette.requests import Request
+
+    from app import db as _db
+    from app.main import stream_jobs
+
+    calls = {"n": 0}
+    real = _db.list_jobs
+
+    def counting(*args, **kwargs):
+        calls["n"] += 1
+        return real(*args, **kwargs)
+
+    seen = {"n": 0}
+
+    async def receive():
+        # connected for the first look, gone on the next one: the generator has
+        # to notice by itself, not lean on the server cancelling it
+        seen["n"] += 1
+        if seen["n"] == 1:
+            return {"type": "http.request", "body": b"", "more_body": False}
+        return {"type": "http.disconnect"}
+
+    async def first_chunk():
+        request = Request({"type": "http", "method": "GET", "headers": []}, receive)
+        resp = await stream_jobs(request, "default")
+        chunks = []
+        async for chunk in resp.body_iterator:  # the generator must end by itself
+            chunks.append(chunk)
+        return chunks
+
+    _db.list_jobs = counting
+    try:
+        chunks = asyncio.run(first_chunk())
+        assert chunks, "the first snapshot must still be delivered"
+        assert calls["n"] == 1, f"kept polling after the disconnect: {calls['n']} reads"
+    finally:
+        _db.list_jobs = real
 
 
 def test_public_job_lists_only_outputs_that_still_exist(tmp_path):
@@ -648,7 +723,6 @@ def test_oris_message_runs_off_the_event_loop(monkeypatch):
     # the whole chat. It must run in a worker thread (like the stream twin).
     import threading
 
-    import app.main as main_mod
     import app.oris as oris_mod
 
     idents: dict = {}
@@ -682,7 +756,6 @@ def test_series_generation_runs_off_the_event_loop(monkeypatch):
     # Same class of bug: series planning ran synchronously in the handler.
     import threading
 
-    import app.main as main_mod
     import app.oris as oris_mod
 
     idents: dict = {}
@@ -704,3 +777,239 @@ def test_series_generation_runs_off_the_event_loop(monkeypatch):
         r = client.post(f"/api/oris/sessions/{sid}/series", data={"topic": "a cat"})
         assert r.status_code == 422
     assert idents["series"] != idents["handler"]
+
+
+def test_created_job_belongs_to_the_calling_instance():
+    """A job created while a studio instance is selected must stay in it.
+
+    It used to be stamped "default" regardless of X-Instance-Id, so a job
+    created on any other instance was invisible in the list that had just
+    accepted it.
+    """
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs",
+            data={"mode": "text_to_video", "prompt": "instance job"},
+            headers={"X-Instance-Id": "studio-work"},
+        )
+        assert r.status_code == 201, r.text
+        job = r.json()
+        assert job["instance_id"] == "studio-work"
+        wait_for(client, job["id"])
+
+        listed = client.get(
+            "/api/jobs", headers={"X-Instance-Id": "studio-work"}
+        ).json()
+        assert any(j["id"] == job["id"] for j in listed["jobs"])
+        other = client.get("/api/jobs", headers={"X-Instance-Id": "studio-home"}).json()
+        assert not any(j["id"] == job["id"] for j in other["jobs"])
+        # No header = the "default" workspace, never everybody's jobs.
+        default = client.get("/api/jobs").json()
+        assert not any(j["id"] == job["id"] for j in default["jobs"])
+        assert all(j.get("instance_id") == "default" for j in default["jobs"])
+
+
+def test_retry_stays_in_the_original_jobs_instance():
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs",
+            data={"mode": "text_to_video", "prompt": "retry me"},
+            headers={"X-Instance-Id": "studio-work"},
+        )
+        job = r.json()
+        wait_for(client, job["id"])
+        retried = client.post(f"/api/jobs/{job['id']}/retry")
+        assert retried.status_code == 201, retried.text
+        assert retried.json()["instance_id"] == "studio-work"
+        wait_for(client, retried.json()["id"])
+
+
+def test_gallery_zip_is_scoped_to_the_named_instance(monkeypatch, tmp_path):
+    """The `<a download>` link can only pass ?instance=, not a header."""
+    import io
+    import zipfile
+
+    from app import db as _db
+
+    out = tmp_path / "clip.mp4"
+    out.write_bytes(b"not-really-a-video")
+    ids = {}
+    for scope in ("gallery-a", "gallery-b"):
+        job = _db.create_job(prompt=f"gallery {scope}", instance_id=scope)
+        _db.update_job(job["id"], outputs=[str(out)])
+        ids[scope] = job["id"][:8]
+    mine_a, mine_b = f"{ids['gallery-a']}/clip.mp4", f"{ids['gallery-b']}/clip.mp4"
+
+    def arcnames(response):
+        return zipfile.ZipFile(io.BytesIO(response.content)).namelist()
+
+    with TestClient(app) as client:
+        a = client.get("/api/gallery/download-all?instance=gallery-a")
+        assert a.status_code == 200
+        assert mine_a in arcnames(a) and mine_b not in arcnames(a)
+        b = client.get(
+            "/api/gallery/download-all", headers={"X-Instance-Id": "gallery-b"}
+        )
+        assert mine_b in arcnames(b) and mine_a not in arcnames(b)
+        # No instance named: the whole studio (the bare link's old behaviour).
+        everything = arcnames(client.get("/api/gallery/download-all"))
+        assert mine_a in everything and mine_b in everything
+
+
+def test_gallery_zip_refuses_a_selection_over_the_cap(monkeypatch, tmp_path):
+    from app import db as _db
+    from app import main as _main
+
+    monkeypatch.setattr(_main, "MAX_ZIP_ENTRIES", 1)
+    out = tmp_path / "clip.mp4"
+    out.write_bytes(b"x")
+    for _ in range(2):
+        job = _db.create_job(prompt="cap me")
+        _db.update_job(job["id"], outputs=[str(out)])
+
+    with TestClient(app) as client:
+        r = client.get("/api/gallery/download-all")
+        assert r.status_code == 413
+        assert "at most" in r.json()["detail"]
+        leftovers = (_main.config.OUTPUT_DIR / "zip_tmp").glob("*.zip")
+        assert not list(leftovers)  # a refused zip leaves no temp file
+
+
+def test_gallery_zip_refuses_a_selection_over_the_byte_cap(monkeypatch, tmp_path):
+    from app import db as _db
+    from app import main as _main
+
+    monkeypatch.setattr(_main, "MAX_ZIP_BYTES", 4)
+    out = tmp_path / "clip.mp4"
+    out.write_bytes(b"far more than four bytes")
+    job = _db.create_job(prompt="bytes cap")
+    _db.update_job(job["id"], outputs=[str(out)])
+
+    with TestClient(app) as client:
+        r = client.get("/api/gallery/download-all")
+        assert r.status_code == 413
+        assert "zip limit" in r.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("resolution", "832×480"),  # a Unicode multiplication sign, not an x
+        ("resolution", "big"),
+        ("resolution", "8x8"),  # below the floor
+        ("resolution", "9000x480"),  # above the ceiling
+        ("video_length", "0"),
+        ("video_length", "100000"),
+        ("num_inference_steps", "0"),
+        ("num_inference_steps", "10000"),
+        ("seed", "-5"),
+        ("seed", str(2**32)),
+    ],
+)
+def test_job_form_rejects_impossible_numbers(field, value):
+    """A typo must be a 422 now, not a failed GPU job minutes later."""
+    with TestClient(app) as client:
+        data = {"mode": "text_to_video", "prompt": "numbers", field: value}
+        r = client.post("/api/jobs", data=data)
+        assert r.status_code == 422, r.text
+        assert field in r.json()["detail"]
+        # The dry-run validate endpoint shares the same checks.
+        assert client.post("/api/wangp/validate", data=data).status_code == 422
+
+
+def test_job_form_normalises_a_valid_resolution():
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs",
+            data={
+                "mode": "text_to_video",
+                "prompt": "normalise",
+                "resolution": " 640X360 ",
+            },
+        )
+        assert r.status_code == 201, r.text
+        job = r.json()
+        assert job["resolution"] == "640x360"
+        wait_for(client, job["id"])
+
+
+def test_health_queue_counts_describe_the_callers_instance():
+    """A header-less probe sees `default` jobs at /api/jobs, so the counts in
+    /api/health must describe `default` too — not every workspace on the box.
+    """
+    from app import db
+
+    with TestClient(app) as client:
+        mine = client.post(
+            "/api/jobs",
+            data={"mode": "text_to_video", "prompt": "mine"},
+            headers={"X-Instance-Id": "counts-mine"},
+        )
+        assert mine.status_code == 201, mine.text
+        assert wait_for(client, mine.json()["id"])["status"] == "succeeded"
+
+        scoped = client.get("/api/health", headers={"X-Instance-Id": "counts-mine"})
+        assert scoped.status_code == 200, scoped.text
+        assert scoped.json()["instance_id"] == "counts-mine"
+        assert scoped.json()["queue"]["counts"] == {"succeeded": 1}
+
+        bare = client.get("/api/health")
+        assert bare.json()["instance_id"] == "default"
+        # `default` only: earlier tests in this file queue jobs there, and the
+        # counts-mine workspace above must not be folded in.
+        assert bare.json()["queue"]["counts"] == db.status_counts("default")
+
+
+def test_upload_content_must_match_its_extension():
+    """A "video" that is really HTML is refused at the door.
+
+    The route checked the extension only, so this was stored as an input,
+    handed to ffmpeg and to the renderer, and surfaced as a broken job. It is
+    now a 422 with no job queued and no file left in the uploads dir.
+    """
+    from app import config as _config
+
+    marker = "content-sniff-" + uuid.uuid4().hex[:8]
+    html = b"<html><body><h1>not a video</h1></body></html>"
+    uploads = Path(_config.UPLOAD_DIR)
+    before = set(uploads.iterdir()) if uploads.exists() else set()
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs",
+            data={"mode": "video_recreate", "prompt": marker},
+            files={"ref_video": ("clip.mp4", html, "video/mp4")},
+        )
+        assert r.status_code == 422, r.text
+        assert "not a video" in r.json()["detail"]
+        assert _jobs_with_prompt(client, marker) == []
+    after = set(uploads.iterdir()) if uploads.exists() else set()
+    assert after <= before, f"rejected upload left files behind: {after - before}"
+
+
+def test_a_playlist_named_mp4_is_refused_before_ffmpeg_sees_it():
+    """The content check is the friendly half of the ffmpeg hardening: this
+    upload never reaches a demuxer at all."""
+    marker = "playlist-sniff-" + uuid.uuid4().hex[:8]
+    playlist = b"#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nhttp://127.0.0.1:9/x.ts\n"
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs",
+            data={"mode": "video_recreate", "prompt": marker},
+            files={"ref_video": ("clip.mp4", playlist, "video/mp4")},
+        )
+        assert r.status_code == 422, r.text
+        assert _jobs_with_prompt(client, marker) == []
+
+
+def test_oris_attachments_are_content_checked_too():
+    """The chat upload path shares _stream_save_uploads, so it shares the check."""
+    sid = "sniff-" + uuid.uuid4().hex[:8]
+    with TestClient(app) as client:
+        client.post("/api/oris/sessions", json={"id": sid})
+        r = client.post(
+            f"/api/oris/sessions/{sid}/messages",
+            data={"text": "look at this"},
+            files={"files": ("ref.mp4", b"<html>nope</html>", "video/mp4")},
+        )
+        # the request is refused (4xx) rather than stored and planned around
+        assert 400 <= r.status_code < 500, r.text

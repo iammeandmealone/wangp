@@ -73,10 +73,28 @@ pipeline-venv/bin/python colab/colab_runner.py --detach --tela --tela-pull
 Setup → **Pipeline bundle (single download)** card: paste a bundle URL
 (or leave it blank to use the server's `PIPELINE_BUNDLE_URL` env) and click
 **Install pipeline bundle**. The server then, single-flight in the
-background: downloads the zip (2 GiB cap), verifies every file against the
-bundle manifest *before* extracting, extracts to `DATA_DIR/pipeline-bundle/`
-(replacing the previous install), and fetches WanGP too when the bundle
-records it as external. The card polls status and, on success, shows the
+background: checks the URL (below), downloads the zip (2 GiB cap), verifies
+every file against the bundle manifest *before* extracting, extracts into a
+fresh `DATA_DIR/pipeline-bundle.new/`, fetches WanGP too when the bundle
+records it as external, and only then swaps the new tree in — a failed
+download or a bad checksum leaves the previous install exactly as it was.
+
+### Which URLs the server will fetch
+
+The installer fetches two kinds of URL: the bundle zip itself, and whatever
+`manifest.json` lists under `external` (e.g. the WanGP archive). Both are
+untrusted input — the manifest lives inside the zip — so both go through the
+same policy:
+
+* `http://` and `https://` are allowed. `ftp://`, `data:` and friends are not.
+* `file://` URLs, and hosts that resolve to a loopback, private, link-local,
+  multicast or reserved address (`127.0.0.1`, `192.168.x`, `169.254.169.254`,
+  `*.local`, …), are refused with a message naming
+  `PIPELINE_BUNDLE_ALLOW_LOCAL` — unless that env var is `1`. A LAN mirror or a
+  bundle already on the box is a real deployment; a cloud metadata endpoint is
+  an SSRF, so local access is opt-in, once, by the operator.
+* Manifest paths (`dest`, `extract_to`) must resolve inside the bundle
+  directory; `../../credentials.json` is refused before anything is written. The card polls status and, on success, shows the
 WanGP path plus the one consolidated command to finish the job:
 
 ```bash

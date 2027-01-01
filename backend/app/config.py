@@ -127,6 +127,12 @@ TELA_CHECKPOINT_REF2VA = os.environ.get(
 # "Install pipeline bundle" button (backend/app/pipeline_bundle.py). Empty =
 # the user pastes a URL in Setup. Accepts https:// (and file:// for local).
 PIPELINE_BUNDLE_URL = os.environ.get("PIPELINE_BUNDLE_URL", "").strip()
+# Installing a bundle makes the server download a zip (and whatever the zip's
+# manifest lists) on a caller's behalf. http(s) URLs are allowed, but file://
+# URLs and hosts that resolve to a private/loopback/link-local address are not
+# unless this is set — a LAN mirror is a real deployment, a cloud metadata
+# endpoint is an SSRF. See docs/PIPELINE_BUNDLE.md.
+PIPELINE_BUNDLE_ALLOW_LOCAL = _env_int("PIPELINE_BUNDLE_ALLOW_LOCAL", 0) == 1
 
 # Oris LLM infrastructure (backend/app/llm.py) — Oris is Antwan's model:
 # ONE OpenAI-compatible API shape, a two-model chain (a good primary,
@@ -180,6 +186,42 @@ API_KEY = os.environ.get(
 MAX_UPLOAD_MB = _env_int("WANGP_MAX_UPLOAD_MB", 512)
 MAX_AGENT_UPLOAD_FILES = 10  # per chat message (see main._save_agent_uploads)
 MAX_JOB_UPLOAD_FILES = 10  # per job form submission (see main._save_form_uploads)
+MAX_MESSAGE_CHARS = _env_int("WANGP_MAX_MESSAGE_CHARS", 20000)  # one chat message
+MAX_CONTEXT_CHARS = _env_int("WANGP_MAX_CONTEXT_CHARS", 100000)  # chat context JSON
+
+# Refuse new uploads/renders when the data volume has less than this free. The
+# alternative is a renderer dying mid-encode and a half-written file being served
+# as if it were finished.
+MIN_FREE_DISK_MB = _env_int("WANGP_MIN_FREE_DISK_MB", 1024)
+
+# Per-instance request limits for the two routes that spend real money: a chat
+# message can be several LLM round-trips plus GPU jobs, and each queued job
+# occupies the GPU for minutes. 0 disables a limit; the window is 60 s.
+# Sized to be invisible in normal use (a human cannot type 30 prompts a minute)
+# while stopping a runaway retry loop or a scripted client.
+CHAT_RATE_LIMIT = _env_int("WANGP_CHAT_RATE_LIMIT", 30)  # /api/oris/.../messages
+JOB_RATE_LIMIT = _env_int("WANGP_JOB_RATE_LIMIT", 30)  # POST /api/jobs
+
+# Content-Security-Policy for everything this app serves (the SPA, the API, the
+# media routes). Measured against the real build rather than guessed:
+#   - the shell has one external module script and no inline <script>, and the
+#     bundle contains no eval()/new Function(), so script-src 'self' holds;
+#   - Ant Design styles the UI at runtime (inline <style>), so styles need
+#     'unsafe-inline' — styles only, never scripts;
+#   - the SPA talks to its own origin (relative URLs), and previews use
+#     blob:/data: URLs for images and video.
+# No frame-ancestors here on purpose: the studio is meant to run inside
+# embedding previews, and a blanket frame denial breaks them. Set it at the TLS
+# proxy (docs/DEPLOY.md) where the deployment's embedding policy is known.
+DEFAULT_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; "
+    "connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; "
+    "form-action 'self'"
+)
+# WANGP_CSP=off disables it; any other value is sent verbatim (so a deployment
+# can extend it without patching code).
+CSP = os.environ.get("WANGP_CSP", DEFAULT_CSP).strip()
 ALLOWED_EXTENSIONS = {
     ".mp4",
     ".mov",

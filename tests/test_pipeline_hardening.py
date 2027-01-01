@@ -625,3 +625,58 @@ def test_colab_error_snippet_is_read_bounded(monkeypatch):
         ColabPipeline()._request("GET", "/bridge/health")
     assert "x" * 300 in str(ei.value)
     assert str(ei.value).count("x") == 300  # snippet capped, body not consumed whole
+
+
+def test_ffmpeg_inputs_are_pinned_to_a_local_container():
+    """A media upload is data, not a URL and not "whatever parses".
+
+    Probing ffmpeg follows whatever the bytes say: an upload named clip.mp4 that
+    is really an HLS playlist makes it fetch the URLs inside (SSRF from the
+    studio's network position) and retry for a minute. So the demuxer is pinned
+    from the suffix — no probing — and only local protocols are allowed.
+    """
+    from app.pipeline import PipelineError, _ffmpeg_input
+
+    args = _ffmpeg_input("/tmp/clip.mp4")
+    assert "-nostdin" in args  # never reads the server's stdin
+    assert args[args.index("-protocol_whitelist") + 1] == "file,pipe,crypto,data"
+    allowed = args[args.index("-protocol_whitelist") + 1].split(",")
+    for network in ("http", "https", "tcp", "udp", "rtp", "rtmp", "srt", "ftp"):
+        assert network not in allowed
+    # the container is chosen by suffix, not guessed by the demuxer
+    assert args[args.index("-f") + 1] == "mov"
+    assert _ffmpeg_input("/tmp/a.mkv")[-1] == "/tmp/a.mkv"
+    assert "matroska,webm" in _ffmpeg_input("/tmp/a.mkv")
+    assert "webp_pipe" in _ffmpeg_input("/tmp/a.webp")
+    # seeking stays an INPUT option (before -i) so it is fast and frame-exact
+    seek = _ffmpeg_input("/tmp/clip.mp4", fast_seek=1.5)
+    assert seek.index("-ss") < seek.index("-i") and "1.500" in seek
+    # an unknown container is refused instead of handed to a probing demuxer
+    with pytest.raises(PipelineError):
+        _ffmpeg_input("/tmp/clip.m3u8")
+
+
+def test_a_playlist_named_mp4_cannot_make_ffmpeg_fetch(tmp_path):
+    """The suffix decides: HLS bytes in a .mp4 never reach the HLS demuxer."""
+    import subprocess
+
+    exe = _ffmpeg_or_skip()
+    from app.pipeline import _ffmpeg_input
+
+    playlist = tmp_path / "clip.mp4"  # the extension the upload route accepts
+    playlist.write_text(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nhttp://127.0.0.1:9/secret.ts\n",
+        encoding="utf-8",
+    )
+    r = subprocess.run(
+        [exe, *_ffmpeg_input(playlist), "-frames:v", "1", str(tmp_path / "out.png")],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert r.returncode != 0
+    assert not (tmp_path / "out.png").exists()
+    # it failed as bad data, without even trying the URL (no retry loop, no
+    # connection attempt to the segment host)
+    assert "127.0.0.1" not in (r.stderr or "")
+    assert "invalid data" in (r.stderr or "").lower()

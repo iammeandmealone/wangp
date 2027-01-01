@@ -9,7 +9,10 @@ import os
 import shutil
 import sys
 import tempfile
+
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
@@ -25,3 +28,19 @@ from app import pipeline  # noqa: E402
 from fake_live_pipeline import FakeLivePipeline  # noqa: E402
 
 pipeline._PIPELINES["live"] = FakeLivePipeline
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    """Every test starts with a full allowance.
+
+    The suite posts far more jobs and chat messages per minute than a human
+    would, all in the `default` studio, so the in-process limiter would start
+    failing unrelated tests. The limiter's own tests set a low limit on
+    purpose.
+    """
+    from app import ratelimit
+
+    ratelimit.reset()
+    yield
+    ratelimit.reset()

@@ -1,0 +1,30 @@
+# Repo-wide tool configuration. There is no Python package to build (the app is
+# backend/app, run via `python -m uvicorn`), so this file exists only to pin the
+# dev tools — previously ruff ran with no config at all, so rules, line length
+# and target version were whatever the version in use happened to default to.
+
+[tool.ruff]
+target-version = "py311"  # run.sh and the README require Python 3.11+
+line-length = 88
+# Jupyter percent-format source and the generated notebook are not plain Python
+# modules: ruff cannot parse notebook_src.py, and linting/formatting the cells
+# would rewrite generated content and break tests/test_notebook_source.py
+# (which is the real drift gate for those two files).
+extend-exclude = ["colab/notebook_src.py", "colab/WanGP_Colab.ipynb"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]  # ruff's defaults, stated explicitly
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# A wedged test used to hang the 3.10 CI leg until GitHub's 6-hour limit with no
+# clue which test it was (the suite runs fine on 3.11 and locally, and the
+# slowest test here is ~4 s). pytest-timeout fails the test by name after 180 s
+# — a real timeout raises inside the test, so the traceback points at the wait —
+# and faulthandler_timeout dumps every thread's stack as a second witness for a
+# test wedged in C code where a signal cannot land.
+timeout = 180
+timeout_method = "signal"
+faulthandler_timeout = 150
+# A stray data/ checkout or a huggingface cache must never be collected.
+norecursedirs = [".git", "node_modules", "data", ".venv", "frontend", "e2e"]

@@ -135,14 +135,24 @@ def _connect_and_migrate(conn: sqlite3.Connection) -> None:
     return conn
 
 
+# The shape each *_json column must decode to. A corrupt row is repaired to the
+# RIGHT empty value per column (outputs used to become {}, which then iterated
+# dict keys and produced nonsense paths) instead of whatever the caller expects.
+_JSON_FALLBACKS = {"inputs_json": list, "outputs_json": list, "settings_json": dict}
+
+
 def _row_to_job(row: sqlite3.Row) -> dict:
     job = dict(row)
-    for key in ("inputs_json", "outputs_json", "settings_json"):
+    for key, empty in _JSON_FALLBACKS.items():
         raw = job.pop(key)
         try:
-            job[key[:-5]] = json.loads(raw)
+            value = json.loads(raw)
         except Exception:
-            job[key[:-5]] = [] if key.endswith("json") and "inputs" in key else {}
+            value = empty()
+        if not isinstance(value, empty):
+            # Wrong shape (e.g. "{}" in outputs_json): same repair, same reason.
+            value = empty()
+        job[key[:-5]] = value
     return job
 
 

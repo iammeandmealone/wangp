@@ -519,3 +519,19 @@ def test_studio_theme_dark_mode_wiring():
     )  # card system
     assert "--accent-gradient:" in css and "var(--accent-gradient)" in css
     assert "linear-gradient(45deg" in css  # the single signature gradient
+
+
+def test_nodes_polling_gives_up_on_a_deleted_run():
+    """A run that no longer exists answers 404 on every poll.
+
+    The old `.catch(() => {})` swallowed it, so a flow deleted in another tab
+    (or lost to a server restart) sat on "running" forever with no message.
+    """
+    nodes = _read("components/NodesView.tsx")
+    assert "ApiError" in nodes and "e.status !== 404" in nodes
+    assert "This run no longer exists on the server." in nodes
+    assert "no longer exists — run the flow again" in nodes
+    # stopping the interval: the reply must move the run to a terminal status
+    assert 'status: "failed"' in nodes
+    # checks stay best-effort (a transient 500 must not kill the poll)
+    assert ".catch(() => {})" not in nodes.split("api.nodeRun(runId)")[1].split("}, 2000)")[0]

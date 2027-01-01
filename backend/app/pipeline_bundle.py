@@ -3,15 +3,17 @@
 the zip; tools/install_pipeline_bundle.py installs it on a bare machine).
 
 One install, broken into steps:
-1. download the bundle zip (URL from the request, else the server-wide
-   PIPELINE_BUNDLE_URL env) with a hard size cap, streaming to a .part file;
-2. verify every embedded file against the zip's manifest.json (size +
+1. check the URL (request, else the server-wide PIPELINE_BUNDLE_URL env):
+   http(s) only, and a host that resolves to a private/loopback/link-local
+   address — or a file:// URL — needs PIPELINE_BUNDLE_ALLOW_LOCAL=1. There is
+   no way for a caller to make the server fetch an internal endpoint for them;
+2. download the bundle zip with a hard size cap, streaming to a .part file;
+3. verify every embedded file against the zip's manifest.json (size +
    sha256 of the zip *members*, before anything is extracted);
-3. safely extract into DATA_DIR/pipeline-bundle/ (replacing the previous
-   install — only that managed dir is ever removed, traversal entries are
-   rejected);
-4. fetch manifest "external" artifacts (e.g. WanGP when not embedded),
-   checksum-verified when the manifest carries a hash.
+4. extract into a fresh DATA_DIR/pipeline-bundle.new (traversal entries are
+   rejected), fetch manifest "external" artifacts there, checksum-verified
+   when the manifest carries a hash, then swap the new tree into place — a
+   failed download or a bad checksum leaves the working install untouched.
 
 Single-flight: one install runs at a time on a daemon thread; status is
 observable via get_status() (GET /api/pipeline-bundle/status) so the UI
@@ -24,9 +26,12 @@ installs pipeline deps into its own environment behind the user's back.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import shutil
+import socket
 import threading
+import urllib.parse
 import urllib.request
 import zipfile
 from datetime import datetime, timezone
@@ -83,6 +88,109 @@ def _bundle_root() -> Path:
 
 def _bundle_zip() -> Path:
     return Path(config.DATA_DIR) / "pipeline-bundle.zip"
+
+
+def sweep_leftovers() -> int:
+    """Remove staging/backup trees and partial downloads from a killed run.
+
+    Only the managed names next to DATA_DIR/pipeline-bundle are touched, so a
+    crash mid-install cannot slowly fill the disk with 2 GiB .part files.
+    """
+    removed = 0
+    root = _bundle_root()
+    for path in (_staging_root(root), root.parent / (root.name + ".old")):
+        if path.exists():
+            shutil.rmtree(path, ignore_errors=True)
+            removed += 1
+    part = _bundle_zip().with_name(_bundle_zip().name + ".part")
+    if part.exists():
+        part.unlink(missing_ok=True)
+        removed += 1
+    return removed
+
+
+_ALLOWED_SCHEMES = {"http", "https", "file"}
+
+
+def _host_is_local(host: str) -> bool:
+    """True when ``host`` is (or resolves to) a loopback/private/link-local/
+    reserved address — the SSRF surface we refuse by default."""
+    host = (host or "").strip().strip("[]").lower()
+    if not host:
+        return True  # no host at all: nothing sane to fetch
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
+        return True
+    candidates = []
+    try:
+        candidates.append(ipaddress.ip_address(host))
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except OSError as exc:
+            raise RuntimeError(f"cannot resolve {host!r}: {exc}") from None
+        for info in infos:
+            addr = info[4][0]
+            # strip an IPv6 scope id such as fe80::1%eth0
+            addr = addr.split("%", 1)[0]
+            try:
+                candidates.append(ipaddress.ip_address(addr))
+            except ValueError:  # pragma: no cover - getaddrinfo returned junk
+                continue
+    if not candidates:
+        raise RuntimeError(f"cannot resolve {host!r}")
+    for addr in candidates:
+        if (
+            addr.is_private
+            or addr.is_loopback
+            or addr.is_link_local
+            or addr.is_multicast
+            or addr.is_reserved
+            or addr.is_unspecified
+        ):
+            return True
+    return False
+
+
+def check_url(url: str, *, source: str = "request") -> str:
+    """Refuse any URL the server must not fetch on a caller's behalf.
+
+    ``source`` is "request" (a URL a client posted) or "config" (the
+    operator-set PIPELINE_BUNDLE_URL / a manifest inside an already-verified
+    bundle). Only ``config`` URLs may be local without the opt-in flag, so a
+    request can never turn the studio into a proxy for internal services.
+    """
+    text = str(url or "").strip()
+    if not text:
+        raise RuntimeError("no bundle URL given")
+    parsed = urllib.parse.urlsplit(text)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in _ALLOWED_SCHEMES:
+        raise RuntimeError(
+            f"unsupported bundle URL scheme {scheme or '(none)'!r} — use "
+            "http(s):// (file:// needs PIPELINE_BUNDLE_ALLOW_LOCAL=1)"
+        )
+    if not getattr(config, "PIPELINE_BUNDLE_ALLOW_LOCAL", False):
+        if scheme == "file":
+            raise RuntimeError(
+                "file:// bundle URLs are disabled: install from an http(s) URL, "
+                "or set PIPELINE_BUNDLE_ALLOW_LOCAL=1 on a trusted machine."
+            )
+        if _host_is_local(parsed.hostname or ""):
+            raise RuntimeError(
+                f"refusing to fetch {parsed.hostname or 'the bundle host'!r}: it is a "
+                "local/private address. Set PIPELINE_BUNDLE_ALLOW_LOCAL=1 to allow a "
+                "LAN mirror."
+            )
+    return text
+
+
+def _inside(root: Path, candidate: Path) -> Path:
+    """Resolve ``candidate`` and require it to stay inside ``root``."""
+    resolved_root = root.resolve()
+    target = (root / candidate).resolve()
+    if target != resolved_root and resolved_root not in target.parents:
+        raise RuntimeError(f"refusing a bundle path outside {root}: {candidate}")
+    return target
 
 
 def _download(url: str, dest: Path) -> int:
@@ -158,7 +266,7 @@ def _extract_all(zip_path: Path, root: Path) -> None:
                 shutil.copyfileobj(src, out)
 
 
-def _extract_bundle(zip_path: Path, bundle_root: Path) -> None:
+def _check_bundle_root(bundle_root: Path) -> None:
     data_dir = Path(config.DATA_DIR).resolve()
     if (
         bundle_root.resolve().parent != data_dir
@@ -167,9 +275,43 @@ def _extract_bundle(zip_path: Path, bundle_root: Path) -> None:
         raise RuntimeError(
             "refusing to replace anything outside " "DATA_DIR/pipeline-bundle."
         )
+
+
+def _extract_bundle(zip_path: Path, bundle_root: Path) -> None:
+    """Extract straight into ``bundle_root`` (callers that need rollback use
+    the staging helpers in _install_body instead)."""
+    _check_bundle_root(bundle_root)
     if bundle_root.exists():
         shutil.rmtree(bundle_root)
     _extract_all(zip_path, bundle_root)
+
+
+def _staging_root(bundle_root: Path) -> Path:
+    return bundle_root.parent / (bundle_root.name + ".new")
+
+
+def _swap_in(staging: Path, bundle_root: Path) -> None:
+    """Replace ``bundle_root`` with ``staging`` in two renames.
+
+    The previous install is only removed after the new tree is in place, so a
+    crash between the renames leaves either the old or the new tree — never a
+    half-written one (the failure mode of extracting over the live install).
+    """
+    _check_bundle_root(bundle_root)
+    backup = bundle_root.parent / (bundle_root.name + ".old")
+    if backup.exists():
+        shutil.rmtree(backup, ignore_errors=True)
+    had_previous = bundle_root.exists()
+    if had_previous:
+        bundle_root.rename(backup)
+    try:
+        staging.rename(bundle_root)
+    except Exception:
+        if had_previous and backup.exists() and not bundle_root.exists():
+            backup.rename(bundle_root)  # put the working install back
+        raise
+    if backup.exists():
+        shutil.rmtree(backup, ignore_errors=True)
 
 
 def _extract_single_top(zip_path: Path, dest_dir: Path) -> None:
@@ -193,14 +335,22 @@ def _extract_single_top(zip_path: Path, dest_dir: Path) -> None:
 def _fetch_externals(bundle_root: Path, manifest: dict) -> list[str]:
     fetched: list[str] = []
     for ext in manifest.get("external", []):
+        if not isinstance(ext, dict):
+            raise RuntimeError("manifest external entries must be objects")
         name = ext.get("name", "?")
+        # The manifest is inside the (verified) zip, but it is still remote
+        # input: its paths must not escape the bundle dir and its URLs must
+        # pass the same policy as the bundle URL itself.
         extract_to = ext.get("extract_to")
-        target_dir = bundle_root / extract_to if extract_to else None
+        target_dir = _inside(bundle_root, extract_to) if extract_to else None
         if target_dir is not None and target_dir.is_dir() and any(target_dir.iterdir()):
             continue  # already extracted (e.g. embedded) — nothing to fetch
-        dest = bundle_root / ext["dest"]
+        dest_rel = str(ext.get("dest") or "").strip()
+        if not dest_rel:
+            raise RuntimeError(f"{name}: manifest entry has no dest")
+        dest = _inside(bundle_root, dest_rel)
         _set(message=f"Downloading {name}…")
-        _download(ext["url"], dest)
+        _download(check_url(str(ext.get("url") or ""), source="bundle"), dest)
         expected = ext.get("sha256")
         if expected and _sha256_file(dest) != expected:
             dest.unlink(missing_ok=True)
@@ -231,6 +381,10 @@ def _install_body(url: str | None) -> None:
                 "No bundle URL given and PIPELINE_BUNDLE_URL is not set on "
                 "the server — paste a bundle zip URL in Setup or set the env var."
             )
+        # A URL the client posted is "request" (no local access); the env
+        # default is the operator's own choice and may point at a LAN mirror.
+        from_request = bool((url or "").strip())
+        effective = check_url(effective, source="request" if from_request else "config")
         _set(message="Downloading pipeline bundle…")
         bundle_zip = _bundle_zip()
         _download(effective, bundle_zip)
@@ -238,8 +392,19 @@ def _install_body(url: str | None) -> None:
         manifest = _verify_zip(bundle_zip)
         _set(message="Extracting pipeline bundle…")
         root = _bundle_root()
-        _extract_bundle(bundle_zip, root)
-        fetched = _fetch_externals(root, manifest)
+        staging = _staging_root(root)
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+        _extract_all(bundle_zip, staging)
+        try:
+            fetched = _fetch_externals(staging, manifest)
+            _set(message="Installing pipeline bundle…")
+            _swap_in(staging, root)
+        except Exception:
+            # Never leave a half-installed tree behind for the next run to
+            # mistake for the real one.
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
         wan = root / "WanGP"
         result = {
             "bundle_dir": str(root),

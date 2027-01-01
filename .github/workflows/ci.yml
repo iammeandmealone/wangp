@@ -14,11 +14,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    # Cheap and first: ruff ran only through optional pre-commit hooks before,
+    # so unformatted/unused-import code could merge. pyproject.toml pins the
+    # version's config (target-version, line length, notebook exclusions).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install ruff
+        run: pip install "ruff==0.6.9"  # the rev .pre-commit-config.yaml pins
+      - name: ruff check
+        run: python -m ruff check .
+
   frontend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -31,7 +46,7 @@ jobs:
         run: npm run build
       # The backend + e2e jobs serve the real SPA, so they consume this
       # build instead of silently skipping the frontend-serving tests.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: frontend-dist
           path: frontend/dist
@@ -41,18 +56,23 @@ jobs:
   backend:
     needs: frontend
     runs-on: ubuntu-latest
-    # run.sh and the README promise Python 3.10+; test both ends of that range.
+    # The suite takes ~2 minutes; this bounds a wedged run — an older interpreter
+    # leg used to hang here for hours. `faulthandler_timeout` in pyproject.toml
+    # prints the stuck stacks, this makes the job give up instead of sitting.
+    timeout-minutes: 20
+    # run.sh and the README require Python 3.11+ (3.10 is out of upstream
+    # support and the dependency floors refuse it); test both ends of the range.
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11"]
+        python-version: ["3.11", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: frontend-dist
           path: frontend/dist
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -62,24 +82,67 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements-dev.txt
       - name: Tests
-        run: python -m pytest tests/ -q
+        # tee so the failure annotations below read THIS run's output instead of
+        # re-running the whole suite (which doubled the cost of every failure).
+        # `timeout -s ABRT` is the backstop for a hang pytest-timeout cannot see
+        # (collection, or a non-daemon thread holding the interpreter open after
+        # the summary printed): the abort makes faulthandler dump every thread's
+        # stack, which the next step turns into annotations.
+        run: |
+          set -o pipefail
+          # -v (not -q): a wedged run then leaves the last COMPLETED test in the
+          # log, which names the one that never finished (the docs' progress dots
+          # do not).
+          PYTHONFAULTHANDLER=1 timeout -s ABRT 600 python -m pytest tests/ -v 2>&1 | tee pytest.log
       - name: Surface failure summary (annotations)
         if: failure()
         continue-on-error: true
+        # A wedged run is the interesting case, and GitHub allows only ~10
+        # annotations per step with no job-log access for whoever triages it.
+        # So one annotation carries the answer: the last test that COMPLETED
+        # (the hang is the next one) and the crashed thread's whole stack.
         run: |
-          python -m pytest tests/ -q --tb=line 2>&1 | grep -E "^(FAILED|ERROR)" | head -10 \
-            | while IFS= read -r line; do echo "::error::$line"; done; true
+          [ -f pytest.log ] || exit 0
+          python - <<'PYEOF'
+          import os
+          import re
+
+          log = open("pytest.log", encoding="utf-8", errors="replace").read()
+          lines = log.splitlines()
+
+          def emit(msg, kind="error"):
+              # workflow commands are single-line; keep the newlines readable
+              msg = msg.replace("\r", "")
+              print(f"::{kind}::" + msg.replace("%", "%25").replace("\n", "%0A"))
+              print(msg)
+
+          done = [ln for ln in lines if re.search(r"\b(PASSED|FAILED|ERROR|SKIPPED|XFAIL)\b", ln)]
+          emit(f"tests completed: {len(done)}; last one: {done[-1] if done else 'none'}")
+
+          crashed = re.search(r"Current thread 0x[0-9a-f]+.*?(?=\nThread 0x|\Z)", log, re.S)
+          if crashed:
+              emit("crashed thread:\n" + crashed.group(0)[:4000])
+          else:
+              fatal = log[log.find("Fatal Python error") :] if "Fatal Python error" in log else ""
+              if fatal:
+                  emit(fatal[:3000])
+          verdict = [ln for ln in lines if "Timeout >" in ln][:2]
+          if verdict:
+              emit("; ".join(verdict))
+          PYEOF
+          true
 
   e2e:
     needs: frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: frontend-dist
           path: frontend/dist
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
@@ -88,7 +151,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm

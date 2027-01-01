@@ -1167,7 +1167,7 @@ ready = True
 if not shutil.which("npm"):
     ready = _run("curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y -qq nodejs",
                  "install Node.js")
-ANTWAN_BRANCH = "arena/133b792d-wangp"  # branch carrying Tailscale + tela; point at main once merged
+ANTWAN_BRANCH = "main"  # the released studio (Tailscale + tela are on main)
 if ready and os.path.exists("wangp/.git"):
     # Refresh an existing checkout: re-running this cell must host the current
     # studio, not whatever an earlier clone left behind.

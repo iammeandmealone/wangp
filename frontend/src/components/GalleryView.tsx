@@ -60,7 +60,7 @@ export default function GalleryView({ jobs = [], onGoCreate }: GalleryViewProps)
           <PromptSearchInput value={search} onChange={setSearch} />
           <span>{items.length} {items.length === 1 ? "video" : "videos"}</span>
         </Space>
-        <Button icon={<DownloadOutlined />} href="/api/gallery/download-all" download="antwan-gallery.zip">
+        <Button icon={<DownloadOutlined />} href={api.galleryDownloadUrl()} download="antwan-gallery.zip">
           Download all (ZIP)
         </Button>
       </div>

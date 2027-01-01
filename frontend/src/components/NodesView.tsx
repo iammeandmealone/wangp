@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { App as AntApp, Button, Drawer, Input, InputNumber, Popconfirm, Select, Space, Switch, Typography } from "antd";
 import { motion, Reorder, useDragControls } from "framer-motion";
 import { ArrowDown, ArrowUp, GripVertical, Play, Plus, Save, Trash2 } from "lucide-react";
-import { api } from "../api";
+import { ApiError, api } from "../api";
 import { EmptyState } from "./ui";
 import type { NodeBlock, NodeBlockSpec, NodeCheck, NodeGraph, NodeKinds, NodeParamSpec, NodeRun } from "../types";
 
@@ -422,7 +422,27 @@ export default function NodesView({ onOpenJobs }: NodesViewProps) {
             message.error((r.error && "message" in r.error && r.error.message) || "Flow failed");
           }
         })
-        .catch(() => {})
+        .catch((e) => {
+          // A run that is gone (server restarted, history cleared, another tab
+          // deleted it) answers 404 forever. Silently retrying left the flow
+          // stuck on "running" with no explanation, so stop and say so.
+          if (!mountedRef.current || activeRunIdRef.current !== runId) return;
+          if (!(e instanceof ApiError) || e.status !== 404) return; // transient: keep polling
+          activeRunIdRef.current = null;
+          setRun((prev) =>
+            prev && prev.id === runId
+              ? {
+                  ...prev,
+                  status: "failed",
+                  error: { message: "This run no longer exists on the server.", block: null },
+                }
+              : prev,
+          );
+          if (runToastRef.current !== `${runId}:gone`) {
+            runToastRef.current = `${runId}:gone`;
+            message.warning("That flow run no longer exists — run the flow again.");
+          }
+        })
         .finally(() => { pollInFlightRef.current = false; });
     }, 2000);
     return () => {

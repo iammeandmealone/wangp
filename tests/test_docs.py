@@ -107,3 +107,27 @@ def test_no_deepy_references_remain():
         assert (
             "deepy" not in text.lower()
         ), f"deepy reference remains in {path.relative_to(ROOT)}"
+
+
+def test_quick_start_links_point_at_the_released_branch():
+    """A pinned agent branch in the quick start sends users to a stale build.
+
+    The README, both UI buttons and the notebook's own clone/checkout all used
+    to hardcode `arena/133b792d-wangp`; `main` is the released studio (it has
+    the Tailscale + tela work), so every one of them must say so.
+    """
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "blob/main/colab/WanGP_Colab.ipynb" in readme
+    assert "blob/arena/" not in readme and "arena/133b792d" not in readme
+
+    constants = (ROOT / "frontend" / "src" / "constants.ts").read_text(encoding="utf-8")
+    assert 'GITHUB_BRANCH = "main"' in constants
+    for view in ("CreateView.tsx", "SetupView.tsx"):
+        text = (ROOT / "frontend" / "src" / "components" / view).read_text(
+            encoding="utf-8"
+        )
+        assert "COLAB_NOTEBOOK_URL" in text, f"{view} must use the shared constant"
+        assert "arena/133b792d" not in text
+
+    notebook = (ROOT / "colab" / "notebook_src.py").read_text(encoding="utf-8")
+    assert 'ANTWAN_BRANCH = "main"' in notebook

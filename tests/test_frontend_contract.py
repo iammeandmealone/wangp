@@ -153,3 +153,14 @@ def test_frontend_imports_are_extensionless():
             assert not ts_ext.search(
                 text
             ), f"extensioned import in {path.relative_to(ROOT)}"
+
+
+def test_every_backend_error_status_the_ui_can_meet_has_a_sentence():
+    """New 4xx/5xx answers must not surface as "Request failed (507)".
+
+    429 (rate limited) and 507 (disk full) are new, actionable states.
+    """
+    api = (ROOT / "frontend/src/api.ts").read_text(encoding="utf-8")
+    for status in ("413", "429", "507"):
+        assert f"  {status}:" in api, f"no friendly message for {status}"
+    assert "disk is full" in api

@@ -9,7 +9,7 @@ every generation runs real WanGP AI models — on a Colab GPU by default, or a l
 Upstream WanGP: <https://github.com/deepbeepmeep/WanGP> (Wan 2.1/2.2, LTX,
 Hunyuan, MiniMax H3, … video/image/audio models, runs locally from ~4 GB VRAM).
 
-**All-in-Colab quick start:** open [`colab/WanGP_Colab.ipynb`](https://colab.research.google.com/github/iammeandmealone/wangp/blob/arena/133b792d-wangp/colab/WanGP_Colab.ipynb) and run all cells — it starts the WanGP GPU bridge, Ollama (`llama3.1`) for Oris, builds and hosts the full Antwan web app (Cell 9), auto-saves credentials into `/api/credentials`, and prints **`ANTWAN_SITE_URL`**.
+**All-in-Colab quick start:** open [`colab/WanGP_Colab.ipynb`](https://colab.research.google.com/github/iammeandmealone/wangp/blob/main/colab/WanGP_Colab.ipynb) and run all cells — it starts the WanGP GPU bridge, Ollama (`llama3.1`) for Oris, builds and hosts the full Antwan web app (Cell 9), auto-saves credentials into `/api/credentials`, and prints **`ANTWAN_SITE_URL`**.
 
 ---
 
@@ -131,11 +131,15 @@ website can work against the real thing: cli/api generation, plus dry-run
 validation of job settings (see "Downloaded WanGP checkout" panel in the UI)
 ```
 
-Everything the site handles for you: file-type/size validation, per-job upload
+Everything the site handles for you: file-type/size validation (the extension
+*and* the first bytes — a "video" that is really an HTML page or a playlist is a
+422, not a broken job), per-job upload
 & output folders, a GPU job queue with a worker pool (`WANGP_WORKERS`, default 1 = serial because WanGP cannot run 2 generations on one
 GPU at once; raise to 2–8 only with multi-GPU/ample-VRAM/api hardware — the Colab bridge still serializes on its side), live progress (parsed from CLI `[step/total]` lines or API
 callbacks), cancel, retry (re-copies inputs), delete, streaming downloads,
-optional `X-API-Key` auth (one middleware guards every `/api/*` route except `/api/health`), and a health banner showing which pipeline is live.
+optional `X-API-Key` auth (one middleware guards every `/api/*` route except `/api/health`,
+which stays a public liveness probe and only returns its diagnostics to a caller
+that presents the key), and a health banner showing which pipeline is live.
 Pipeline hardening: CLI stdout is read on a thread, so cancel/timeout fire even
 if WanGP goes silent, and CLI failures carry WanGP's last output in the job
 error; Colab polling tolerates transient tunnel blips (6 retries) before
@@ -148,18 +152,18 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/health` | `{mode, wangp_root, wangp_found, auth_required, oris:{planner,tools}}` |
+| `GET /api/health` | Public: `{ok, auth_required, instance_id}`. With the key (or the media-session cookie): the full diagnostics — `{mode, wangp_root, wangp_found, queue, disk, limits, oris:{planner,tools}}` |
 | `GET /api/models` | Suggested `model_type` ids (free text in UI) |
 | `GET /api/presets` | Custom video model presets (optional `?mode=` filter) |
-| `POST /api/jobs` (multipart) | `mode` (`text_to_video`\|`image_to_video`\|`video_recreate`), `prompt`, `negative_prompt`, `model_type`, `resolution`, `video_length`, `num_inference_steps`, `seed`, `settings` (JSON passthrough), `files[]` |
-| `GET /api/jobs` / `GET /api/jobs/{id}` | Job list/detail incl. `progress`, `stage`, `status`, `output_names` |
+| `POST /api/jobs` (multipart) | Budgeted per studio (`WANGP_JOB_RATE_LIMIT`, default 30/min → `429` + `Retry-After`); `mode` (`text_to_video`\|`image_to_video`\|`video_recreate`), `prompt`, `negative_prompt`, `model_type`, `resolution`, `video_length`, `num_inference_steps`, `seed`, `settings` (JSON passthrough), `files[]` |
+| `GET /api/jobs` / `GET /api/jobs/{id}` | Job list/detail incl. `progress`, `stage`, `status`, `output_names`; the list is scoped to `X-Instance-Id` (absent = `default`), and `POST /api/jobs` stamps the calling instance |
 | `POST /api/jobs/{id}/cancel` | Queued → cancelled; running → asks pipeline to stop |
 | `POST /api/jobs/{id}/retry` | New queued job with copied inputs |
 | `DELETE /api/jobs/{id}` | Removes job + its files (not while running) |
 | `GET /api/jobs/{id}/files/{name}` | Play/download an input or output (traversal-safe) |
 | `GET /api/jobs/{id}/download-all` | All outputs of a job as one ZIP |
 | `GET /api/jobs/stream` | Server-Sent Events live job feed (same public rows as `GET /api/jobs`, pushed on change) |
-| `GET /api/gallery/download-all` | Every job output in the gallery as one ZIP (job-prefixed names) |
+| `GET /api/gallery/download-all` | Job outputs as one ZIP (job-prefixed names). `?instance=` (or `X-Instance-Id`) scopes it to a workspace, no instance = the whole studio. Capped at 400 files / 8 GiB per archive (413 beyond) |
 | `POST /api/gallery/download-selected` | ZIP only the requested outputs (`{items:[{job_id, name}]}`; validated server-side, max 200) |
 | `GET /api/wangp` | Downloaded WanGP checkout status (root, found, mode info) |
 | `POST /api/wangp/validate` | Dry-run generation settings through the real downloaded WanGP (`--dry-run --offline`): same multipart fields as job creation, no job queued |
@@ -235,7 +239,7 @@ Recreate without an attached video returns `needs_input` instead of guessing.
 |---|---|
 | `GET /api/oris/tools` | Model identity + workflow, tool defs, named templates, active planner |
 | `GET/POST /api/oris/sessions`, `GET/DELETE /api/oris/sessions/{id}` | Saved sessions (persisted in SQLite; former `antwan_*` tables auto-migrate) |
-| `POST /api/oris/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}` |
+| `POST /api/oris/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}`. Budgeted per studio (`WANGP_CHAT_RATE_LIMIT`, default 30/min → `429` + `Retry-After`), shared with the streaming twin |
 | `POST /api/oris/sessions/{id}/series` (multipart) | Simple Series UI: `topic`, `shot_count`, `mode`, … → one queued job per shot (`series_id`, `shot_index`) |
 | `GET /api/oris/templates` | Named templates catalog (same data the chat tools use) for UI pickers |
 | `POST /api/oris/sessions/{id}/messages/stream` (multipart) | Streaming chat: SSE `thought`/`tool`/`final`/`done` frames live; the result is persisted identically |
@@ -306,7 +310,7 @@ image inspection/vision, audio/3D/world tools, external MCP agents.
 
 ## Run it
 
-**Quick start (any Mac or Linux machine with Python 3.10+, Node.js, and npm):**
+**Quick start (any Mac or Linux machine with Python 3.11+, Node.js, and npm):**
 
 ```bash
 ./run.sh          # sets everything up on first run, then starts http://localhost:8000
@@ -538,7 +542,7 @@ recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`
 ## Files
 
 ```
-backend/app/{main,config,db,pipeline,queue_worker,oris,nodes,credentials,errors,oscript,presets,models_catalog,pipeline_bundle}.py  API, config, SQLite, pipeline adapters, GPU queue, Oris (+script), flow backend, credentials, errors, presets, model catalog, bundle installer  (+ antwan/agent shims)
+backend/app/{main,config,db,pipeline,queue_worker,oris,nodes,credentials,errors,oscript,presets,models_catalog,pipeline_bundle}.py  API, config, SQLite, pipeline adapters, GPU queue, Oris (+script), flow backend, credentials, errors, presets, model catalog, bundle installer, media_check, ratelimit, diskguard  (+ antwan/agent shims)
 frontend/src/{main,App,theme}.tsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Oris chat (Vite → dist/)
 tests/                                                pytest suite: API/Oris/nodes/pipeline end-to-end (ffmpeg stand-in + real bridge over HTTP) + contract/doc guards
 colab/                                             WanGP_Colab.ipynb + wangp_colab_bridge.py (runs inside a Colab GPU runtime)

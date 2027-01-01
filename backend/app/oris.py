@@ -41,6 +41,7 @@ from pathlib import Path
 
 from . import config, db, llm, oscript
 from .models_catalog import (
+    DEFAULT_MODELS,
     NAMED_TEMPLATES,
     find_model,
     find_template,
@@ -529,10 +530,16 @@ def forget_fact(memory_id: str = "", text: str = "") -> dict | None:
             row = conn.execute(
                 "SELECT * FROM oris_memory WHERE id=?", (memory_id,)
             ).fetchone()
-            if row is None and len(memory_id) >= 8:
+            # Ids are uuid4 hex; a prefix lookup only makes sense for hex.
+            # Anything else ("%", "_", "1%") would act as a LIKE wildcard and
+            # could delete a memory the caller never named, so it only ever
+            # falls through to the exact-text path below.
+            prefix = memory_id.lower()
+            if row is None and len(prefix) >= 8 and re.fullmatch(r"[0-9a-f]+", prefix):
                 row = conn.execute(
-                    "SELECT * FROM oris_memory WHERE id LIKE ? ORDER BY updated_at DESC LIMIT 1",
-                    (memory_id + "%",),
+                    "SELECT * FROM oris_memory WHERE id LIKE ? "
+                    "ORDER BY updated_at DESC LIMIT 1",
+                    (prefix + "%",),
                 ).fetchone()
         if row is None and needle:
             filler = {
@@ -853,8 +860,12 @@ class OrisModel:
             + ", ".join(t["name"] for t in NAMED_TEMPLATES)
             + ". "
             + (memory_ctx + " " if memory_ctx else "")
-            + "Model ids available: bernini, vace_14B, minimax_h3_control_pruned, t2v_2_2, i2v_2_2, "
-            "ltx2_25_22B_distilled. Keep steps valid; never invent job ids."
+            # Generated from the catalog, never hand-listed: a model added to
+            # models_catalog.DEFAULT_MODELS is advertised to the planner in the
+            # same commit, and ids that do not exist can never be suggested.
+            + "Model ids available: "
+            + ", ".join(m["model_type"] for m in DEFAULT_MODELS)
+            + ". Keep steps valid; never invent job ids."
         )
         convo = [{"role": "system", "content": system}]
         convo.extend(_llm_history(history))
@@ -1477,10 +1488,10 @@ def _probe_media(path: Path) -> str:
         try:
             import subprocess as _sp
 
-            from .pipeline import _ffmpeg_exe
+            from .pipeline import _ffmpeg_exe, _ffmpeg_input
 
             r = _sp.run(
-                [_ffmpeg_exe(), "-i", str(path)],
+                [_ffmpeg_exe(), *_ffmpeg_input(path)],
                 capture_output=True,
                 text=True,
                 timeout=20,
@@ -1493,10 +1504,13 @@ def _probe_media(path: Path) -> str:
         return f"audio{dur_s} · {size_s}"
     try:
         import subprocess as _sp
-        from .pipeline import _ffmpeg_exe
+        from .pipeline import _ffmpeg_exe, _ffmpeg_input
 
         r = _sp.run(
-            [_ffmpeg_exe(), "-i", str(path)], capture_output=True, text=True, timeout=20
+            [_ffmpeg_exe(), *_ffmpeg_input(path)],
+            capture_output=True,
+            text=True,
+            timeout=20,
         )
         err = r.stderr or ""
         dur_m = (
@@ -2327,16 +2341,13 @@ def _latest_output(kind: str, job_id: str | None = None) -> tuple[dict, Path] | 
 def _extract_frame(src: Path, dest: Path, seconds: float) -> bool:
     try:
         import subprocess as _sp
-        from .pipeline import _ffmpeg_exe
+        from .pipeline import _ffmpeg_exe, _ffmpeg_input
 
         _sp.run(
             [
                 _ffmpeg_exe(),
                 "-y",
-                "-ss",
-                f"{seconds:.3f}",
-                "-i",
-                str(src),
+                *_ffmpeg_input(src, fast_seek=seconds),
                 "-frames:v",
                 "1",
                 str(dest),
@@ -2499,11 +2510,14 @@ def handle_message(
     # iterative loop (think -> tool -> observe), with the wrapper's
     # single-shot plan as its own fallback and honest setup/unreachable
     # replies when no model answers. No keyword rules anywhere.
-    profile = (
-        ctx.get("agent_profile")
-        if ctx.get("agent_profile") in AGENT_PROFILES
-        else "general"
-    )
+    # The studio UI posts {"profile": ...}; scripts and older clients use
+    # "agent_profile". Accept both. An unrecognised name fails CLOSED to the
+    # read-only profile: a typo or a stale client must never silently hand the
+    # chat the general agent's full mutating tool set.
+    requested_profile = str(
+        ctx.get("agent_profile") or ctx.get("profile") or "general"
+    ).strip()
+    profile = requested_profile if requested_profile in AGENT_PROFILES else "media"
     reply, results, planner = MODEL.loop(
         session_id,
         message,

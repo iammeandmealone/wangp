@@ -25,7 +25,19 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
-from . import access, config, credentials, db, llm, oris, pipeline_bundle, presets
+from . import (
+    access,
+    config,
+    credentials,
+    db,
+    diskguard,
+    llm,
+    media_check,
+    oris,
+    ratelimit,
+    pipeline_bundle,
+    presets,
+)
 
 # Website-entered credentials (data/credentials.json) override env defaults.
 credentials.apply_saved_credentials()
@@ -100,6 +112,10 @@ async def lifespan(_app: FastAPI):
     except Exception:  # best-effort housekeeping
         pass
     try:
+        pipeline_bundle.sweep_leftovers()
+    except Exception:  # a killed install must not block startup
+        pass
+    try:
         yield
     finally:
         stop_scheduler()
@@ -116,6 +132,44 @@ _errors.install(app)
 # Access control lives in access.ApiKeyGate (one middleware for every /api/*
 # route), so no handler has to remember its own key check.
 app.add_middleware(access.ApiKeyGate)
+
+# Browser-side hardening. Registered AFTER the gate, so it is outermost and the
+# headers are on 401s, 413s and error responses too — a response that reaches
+# the browser without them is exactly the one where they matter.
+#
+# Deliberately no `default-src`/`script-src`: the SPA is styled by AntD at
+# runtime (inline <style>), so a strict CSP has to be written and measured
+# against the real build, not guessed here. What is here cannot break the app:
+# nosniff stops the media routes from being re-sniffed as HTML, and the referrer
+# policy keeps studio URLs (which can carry job ids) out of third-party logs.
+# Framing is left to the TLS proxy (see docs/DEPLOY.md) so the studio still
+# works in an embedding preview.
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+
+
+def _security_headers() -> dict:
+    """Headers for every response, including 401/413/error ones.
+
+    Read per request (not captured at import) so WANGP_CSP can be changed — and
+    so tests can monkeypatch it.
+    """
+    headers = dict(_SECURITY_HEADERS)
+    csp = (config.CSP or "").strip()
+    if csp and csp.lower() not in {"off", "0", "false", "none"}:
+        headers["Content-Security-Policy"] = csp
+    return headers
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    for name, value in _security_headers().items():
+        response.headers.setdefault(name, value)
+    return response
 
 
 @app.post("/api/session")
@@ -166,19 +220,77 @@ def _validated_extra_settings(
     return extra
 
 
+# Typo guards for the numeric knobs. WanGP accepts whatever it is given, so a
+# bad value (resolution "832×480", 0 steps, video_length 81_000) used to become
+# a failed GPU job discovered minutes later instead of a 422 now. Oris's
+# preflight already applies these lower bounds; this is the API's copy so the
+# form, the dry-run validate endpoint and the queue agree.
+MAX_RESOLUTION_SIDE = 8192
+MAX_VIDEO_LENGTH = 4096
+MAX_INFERENCE_STEPS = 500
+MAX_SEED = 2**32 - 1
+_RESOLUTION_RE = re.compile(r"^(\d{1,4})x(\d{1,4})$")
+
+
+def _validated_job_params(
+    *, resolution: str, video_length: int, num_inference_steps: int, seed: int
+) -> dict:
+    """Validate + normalise a job's numeric parameters (HTTP 422 on bad input)."""
+    text = str(resolution or "").strip().lower().replace(" ", "")
+    match = _RESOLUTION_RE.match(text)
+    if not match:
+        raise HTTPException(
+            422, f"resolution must look like '832x480' (got {resolution!r})"
+        )
+    width, height = int(match.group(1)), int(match.group(2))
+    if not (
+        16 <= width <= MAX_RESOLUTION_SIDE and 16 <= height <= MAX_RESOLUTION_SIDE
+    ):
+        raise HTTPException(
+            422,
+            f"resolution sides must be between 16 and {MAX_RESOLUTION_SIDE} "
+            f"(got {resolution!r})",
+        )
+    if not 1 <= video_length <= MAX_VIDEO_LENGTH:
+        raise HTTPException(
+            422,
+            f"video_length must be 1-{MAX_VIDEO_LENGTH} frames (got {video_length})",
+        )
+    if not 1 <= num_inference_steps <= MAX_INFERENCE_STEPS:
+        raise HTTPException(
+            422,
+            f"num_inference_steps must be 1-{MAX_INFERENCE_STEPS} "
+            f"(got {num_inference_steps})",
+        )
+    if not -1 <= seed <= MAX_SEED:
+        raise HTTPException(
+            422, f"seed must be -1 (random) or 0-{MAX_SEED} (got {seed})"
+        )
+    return {
+        "resolution": f"{width}x{height}",
+        "video_length": int(video_length),
+        "num_inference_steps": int(num_inference_steps),
+        "seed": int(seed),
+    }
+
+
 async def _stream_save_uploads(
     files, dest_dir: Path, *, max_files: int | None, total_cap_bytes: int, dedupe: bool
 ) -> list[Path]:
     """Stream uploads into dest_dir with extension allowlist + per-file and
     total size caps (+ optional file-count cap). Names are sanitized and
-    optionally deduped. On ANY failure, everything this call already saved
-    is removed — rejected uploads never leave partial files behind."""
+    optionally deduped. The first bytes must match the extension (see
+    media_check): a "video" that is really an HTML page or a playlist is
+    refused here, not by a render failing later. On ANY failure, everything
+    this call already saved is removed — rejected uploads never leave partial
+    files behind."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     named = [f for f in (files or []) if f.filename]
     if max_files is not None and len(named) > max_files:
         raise HTTPException(422, f"too many files: {len(named)} (max {max_files})")
     mb = total_cap_bytes // (1024 * 1024)
     saved: list[Path] = []
+    heads: list[tuple[Path, str, bytes, str]] = []
     total = 0
     try:
         for f in named:
@@ -189,8 +301,11 @@ async def _stream_save_uploads(
             if dedupe and dest.exists():
                 dest = dest_dir / f"{uuid.uuid4().hex[:6]}_{_safe_name(f.filename)}"
             size = 0
+            head = b""
             with dest.open("wb") as out:
                 while chunk := await f.read(1024 * 1024):
+                    if len(head) < media_check.HEAD_BYTES:
+                        head += chunk[: media_check.HEAD_BYTES - len(head)]
                     size += len(chunk)
                     total += len(chunk)
                     if size > total_cap_bytes or total > total_cap_bytes:
@@ -198,6 +313,20 @@ async def _stream_save_uploads(
                         raise HTTPException(413, f"{f.filename} exceeds {mb} MB")
                     out.write(chunk)
             saved.append(dest)
+            heads.append((dest, ext, head, f.filename))
+        # Size limits are decided while streaming (413 is the honest answer for
+        # "too big"); content is checked once every file is in, so a too-large
+        # upload is never reported as a content problem.
+        for dest, ext, head, name in heads:
+            if media_check.head_matches(head, ext):
+                continue
+            kind = media_check.label(ext)
+            article = "an" if kind == "audio" else "a"
+            raise HTTPException(
+                422,
+                f"{name} is not {article} {kind} file: its content does not "
+                f"match {ext}. Rename it if the file really is {article} {kind}.",
+            )
     except Exception:
         for saved_path in saved:
             saved_path.unlink(missing_ok=True)
@@ -231,11 +360,26 @@ def _require_mode_files(mode: str, saved: list[Path]) -> None:
 
 
 @app.get("/api/health")
-def health(x_instance_id: str | None = Header(default="default")):
-    clean_instance = (
-        "".join(ch for ch in (x_instance_id or "default") if ch.isalnum() or ch in "_-")
-        or "default"
-    )
+def health(
+    request: Request, x_instance_id: str | None = Header(default="default")
+):
+    """Liveness probe + studio diagnostics.
+
+    Public: ``ok``/``auth_required``/``instance_id`` — enough for a monitor, a
+    load balancer or the UI's "do I need a key?" check. Everything else (server
+    paths, the LLM base URL and its last error, queue counts, limits) is served
+    only to a caller the access gate accepted, so an anonymous probe cannot map
+    the deployment.
+    """
+    clean_instance = _instance_scope(x_instance_id)
+    public = {
+        "ok": True,
+        "auth_required": bool(config.API_KEY),
+        "instance_id": clean_instance,
+        "app": {"name": "Antwan", "model": "Oris"},
+    }
+    if not access.request_authenticated(request):
+        return public
     oris_info = {
         "name": oris.AGENT_NAME,
         "reference": "Antwan's own model — native implementation (backend/app/oris.py)",
@@ -245,8 +389,7 @@ def health(x_instance_id: str | None = Header(default="default")):
         "tools": [t["name"] for t in oris.TOOL_DEFS],
     }
     return {
-        "ok": True,
-        "instance_id": clean_instance,
+        **public,
         "mode": config.WANGP_MODE,
         "wangp_root": str(config.WANGP_ROOT),
         "wangp_found": (config.WANGP_ROOT / "wgp.py").exists(),
@@ -256,10 +399,29 @@ def health(x_instance_id: str | None = Header(default="default")):
             "worker_alive": worker_alive(),
             "workers": config.WORKERS,
             "workers_alive": workers_alive(),
-            "counts": db.status_counts(),
+            # Scoped like the job list: a header-less probe asking /api/jobs
+            # sees `default`, so the counts must describe the same workspace
+            # instead of every instance on the box.
+            "counts": db.status_counts(clean_instance),
         },
         "scheduler_alive": scheduler_alive(),
-        "app": {"name": "Antwan", "model": "Oris"},
+        "disk": {
+            "free_mb": diskguard.free_bytes(config.DATA_DIR) // (1024 * 1024),
+            "min_free_mb": config.MIN_FREE_DISK_MB,
+            "low": diskguard.shortfall(
+                config.DATA_DIR, config.MIN_FREE_DISK_MB * 1024 * 1024
+            )
+            > 0,
+        },
+        # The client validates uploads and message lengths with these instead
+        # of hardcoding its own copies (they are env-overridable server-side).
+        "limits": {
+            "max_upload_mb": config.MAX_UPLOAD_MB,
+            "max_job_files": config.MAX_JOB_UPLOAD_FILES,
+            "max_agent_files": config.MAX_AGENT_UPLOAD_FILES,
+            "max_message_chars": config.MAX_MESSAGE_CHARS,
+            "max_context_chars": config.MAX_CONTEXT_CHARS,
+        },
         "model": oris_info,
         "oris": oris_info,
         "antwan": oris_info,  # alias (app name; the agent was briefly called Antwan)
@@ -321,11 +483,13 @@ async def wangp_validate(
             "prompt": prompt,
             "negative_prompt": negative_prompt,
             "model_type": model_type,
-            "resolution": resolution,
-            "video_length": video_length,
-            "num_inference_steps": num_inference_steps,
-            "seed": seed,
             "settings": extra,
+            **_validated_job_params(
+                resolution=resolution,
+                video_length=video_length,
+                num_inference_steps=num_inference_steps,
+                seed=seed,
+            ),
         }
         try:
             return await asyncio.to_thread(validate_settings_with_wangp, job, saved)
@@ -392,6 +556,51 @@ def credentials_test_llm(x_api_key: str | None = Header(default=None)):
     return llm.ping()
 
 
+def _instance_scope(x_instance_id: str | None) -> str:
+    """The studio "instance" (a UI partition, not a security boundary).
+
+    One rule for jobs and flows alike: a request without the header belongs to
+    ``default``. It used to mean "every instance" for job listings, which made
+    a header-less client see other workspaces and made job creation land in
+    ``default`` regardless of the instance the UI was showing.
+    """
+    return (
+        "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-")
+        or "default"
+    )
+
+
+def _require_disk_space(purpose: str = "this") -> None:
+    """507 when the data volume is below the configured reserve."""
+    missing = diskguard.shortfall(config.DATA_DIR, config.MIN_FREE_DISK_MB * 1024 * 1024)
+    if missing <= 0:
+        return
+    have = diskguard.free_bytes(config.DATA_DIR) // (1024 * 1024)
+    raise HTTPException(
+        507,
+        f"not enough space on the studio's disk for {purpose}: {have} MB free, "
+        f"need at least {config.MIN_FREE_DISK_MB} MB. Delete old jobs to free it.",
+    )
+
+
+def _rate_limit(scope: str, limit: int, instance: str) -> None:
+    """429 (with Retry-After) when this studio has spent its allowance.
+
+    Only the routes that cost real money call this: chat messages (several LLM
+    round-trips and GPU jobs each) and job creation. A rejected request does no
+    work, so a runaway retry loop cannot drain a budget.
+    """
+    wait = ratelimit.check(f"{scope}:{instance}", limit)
+    if wait <= 0:
+        return
+    raise HTTPException(
+        429,
+        f"too many {scope.replace('_', '-')} requests for this studio: "
+        f"try again in {int(wait) + 1}s",
+        headers={"Retry-After": str(int(wait) + 1)},
+    )
+
+
 def _public_job(job: dict) -> dict:
     """Strip absolute server paths; expose basenames only."""
     out = {k: v for k, v in job.items() if k not in {"inputs", "outputs"}}
@@ -424,8 +633,14 @@ async def create_job(
     end_image: UploadFile | None = File(default=None),
     ref_video: UploadFile | None = File(default=None),
     x_api_key: str | None = Header(default=None),
+    x_instance_id: str | None = Header(default=None),
 ):
     files = _form_files(files, start_image, end_image, ref_video)
+    instance = _instance_scope(x_instance_id)
+    # Budget and space checks before any upload is written: a rejected request
+    # must not leave files behind, and a retry loop must not fill the GPU queue.
+    _rate_limit("job", config.JOB_RATE_LIMIT, instance)
+    _require_disk_space("this job")
     extra = _validated_extra_settings(mode, prompt, files, settings, negative_prompt)
 
     # Stage uploads first and create the job row only once they validate:
@@ -438,15 +653,18 @@ async def create_job(
         saved = await _save_form_uploads(files, staging)
         _require_mode_files(mode, saved)
         job = db.create_job(
+            instance_id=instance,
             mode=mode,
             prompt=prompt,
             negative_prompt=negative_prompt,
             model_type=model_type,
-            resolution=resolution,
-            video_length=video_length,
-            num_inference_steps=num_inference_steps,
-            seed=seed,
             settings=extra,
+            **_validated_job_params(
+                resolution=resolution,
+                video_length=video_length,
+                num_inference_steps=num_inference_steps,
+                seed=seed,
+            ),
         )
         dest_dir = db.job_dir(job["id"])
         try:
@@ -472,37 +690,47 @@ async def create_job(
 
 @app.get("/api/jobs")
 def list_jobs(limit: int = 100, x_instance_id: str | None = Header(default=None)):
-    inst = (
-        "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-")
-        or None
-    )
     # Only expose basenames for outputs/inputs in list view + a playable URL.
     return {
         "jobs": [
             _public_job(j)
-            for j in db.list_jobs(limit=max(1, min(limit, 500)), instance_id=inst)
+            for j in db.list_jobs(
+                limit=max(1, min(limit, 500)),
+                instance_id=_instance_scope(x_instance_id),
+            )
         ]
     }
 
 
 @app.get("/api/jobs/stream")
-async def stream_jobs(x_instance_id: str | None = Header(default=None)):
+async def stream_jobs(
+    request: Request, x_instance_id: str | None = Header(default=None)
+):
     """Live job feed (Server-Sent Events): the same public rows as
     GET /api/jobs, pushed whenever anything changes (1 Hz DB poll).
 
     The studio uses this for live progress/stage and completion alerts;
     the regular poller stays as the fallback when a proxy blocks SSE.
     """
-    inst = (
-        "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-")
-        or None
-    )
+    inst = _instance_scope(x_instance_id)
 
     async def events():
         last_sig = None
         while True:
+            # End the generator when the browser goes away. Cancelling the task
+            # is up to the server, and not every server (or test client) does
+            # it: an orphaned generator keeps polling sqlite for a client that
+            # is gone, and a stranded one holds the event loop open at shutdown.
+            if await request.is_disconnected():
+                return
             try:
-                rows = [_public_job(j) for j in db.list_jobs(200, instance_id=inst)]
+                # db is synchronous sqlite: run it on a thread, or every
+                # connected client stalls /api/health, uploads and chat once a
+                # second (this generator runs on the event loop).
+                rows = [
+                    _public_job(j)
+                    for j in await asyncio.to_thread(db.list_jobs, 200, inst)
+                ]
                 payload = json.dumps(rows, separators=(",", ":"), sort_keys=True)
                 sig = hashlib.sha256(payload.encode("utf-8")).hexdigest()
                 if sig != last_sig:
@@ -535,12 +763,21 @@ def cancel_job(job_id: str, x_api_key: str | None = Header(default=None)):
         raise HTTPException(404, "job not found")
     if job["status"] == "queued" and db.cancel_queued_job(job_id):
         pass  # cancelled before any worker claimed it
-    elif db.get_job(job_id)["status"] == "running":
-        # Running now: either it was already running, or a worker claimed it
-        # between our read and the conditional cancel above.
-        request_cancel(job_id)
-        db.update_job(job_id, stage="Cancelling...")
-    return _public_job(db.get_job(job_id))
+    else:
+        # Re-read once: a worker may have claimed it between our read and the
+        # conditional cancel, and the row may have been deleted since (deleting
+        # a job you just cancelled is a normal thing for a client to do) — that
+        # used to be an IndexError/TypeError 500.
+        fresh = db.get_job(job_id)
+        if fresh is None:
+            raise HTTPException(404, "job not found")
+        if fresh["status"] == "running":
+            request_cancel(job_id)
+            db.update_job(job_id, stage="Cancelling...")
+    final = db.get_job(job_id)
+    if final is None:
+        raise HTTPException(404, "job not found")
+    return _public_job(final)
 
 
 @app.post("/api/jobs/{job_id}/retry", status_code=201)
@@ -550,6 +787,10 @@ def retry_job(job_id: str, x_api_key: str | None = Header(default=None)):
         raise HTTPException(404, "job not found")
     # Copy uploads into the new job dir so the retry is self-contained.
     new = db.create_job(
+        # A retry belongs to the same workspace as the job it retries: without
+        # this the copy was stamped "default" and vanished from the instance
+        # the user was looking at.
+        instance_id=old.get("instance_id") or "default",
         mode=old["mode"],
         prompt=old["prompt"],
         negative_prompt=old["negative_prompt"],
@@ -586,9 +827,10 @@ def retry_job(job_id: str, x_api_key: str | None = Header(default=None)):
 
 @app.delete("/api/jobs/{job_id}", status_code=204)
 def delete_job(job_id: str, x_api_key: str | None = Header(default=None)):
-    if not db.get_job(job_id):
+    job = db.get_job(job_id)
+    if not job:
         raise HTTPException(404, "job not found")
-    if db.get_job(job_id)["status"] == "running":
+    if job["status"] == "running":
         raise HTTPException(409, "cancel the job first")
     shutil.rmtree(db.job_dir(job_id), ignore_errors=True)
     shutil.rmtree(db.job_output_dir(job_id), ignore_errors=True)
@@ -612,13 +854,46 @@ def serve_file(job_id: str, filename: str):
     raise HTTPException(404, "file not found")
 
 
+# A gallery ZIP is built on disk before it is served, so it is bounded: without
+# a cap a full gallery of 4K renders fills the disk (and the temp file outlives
+# a client that hangs up mid-download).
+MAX_ZIP_ENTRIES = 400
+MAX_ZIP_BYTES = 8 * 1024**3  # 8 GiB of inputs
+
+
 def _zip_response(
-    entries, filename: str, extra_headers: dict | None = None
+    entries,
+    filename: str,
+    extra_headers: dict | None = None,
+    max_entries: int | None = None,
+    max_bytes: int | None = None,
 ) -> FileResponse:
     """Zip (path, arcname) entries into a temp file and stream it back.
     The previous BytesIO approach buffered the entire archive in RAM —
     with big outputs that could be gigabytes. The temp file is deleted
     once the response has been sent."""
+    entries = list(entries)
+    max_entries = MAX_ZIP_ENTRIES if max_entries is None else max_entries
+    max_bytes = MAX_ZIP_BYTES if max_bytes is None else max_bytes
+    if len(entries) > max_entries:
+        raise HTTPException(
+            413,
+            f"that selection has {len(entries)} files — the studio zips at most "
+            f"{max_entries} at a time. Download a smaller selection.",
+        )
+    total = 0
+    for fp, _arcname in entries:
+        try:
+            total += Path(fp).stat().st_size
+        except OSError:
+            continue
+        if total > max_bytes:
+            raise HTTPException(
+                413,
+                f"that selection is larger than the {max_bytes // 1024**3} GiB "
+                "zip limit. Download a smaller selection.",
+            )
+    _sweep_zip_tmp()  # don't stack yesterday's abandoned archives
     zip_dir = config.OUTPUT_DIR / "zip_tmp"
     zip_dir.mkdir(parents=True, exist_ok=True)
     tmp = zip_dir / f"{uuid.uuid4().hex}.zip"
@@ -635,10 +910,20 @@ def _zip_response(
 
 
 @app.get("/api/gallery/download-all")
-def download_gallery_all():
-    """Download every job output in the gallery as one ZIP (job-prefixed arcnames)."""
+def download_gallery_all(
+    instance: str | None = None,
+    x_instance_id: str | None = Header(default=None),
+):
+    """Download a gallery's outputs as one ZIP (job-prefixed arcnames).
+
+    Scoped to the studio instance when one is named (the header the app sends,
+    or ``?instance=`` for a plain `<a download>` link, which cannot set
+    headers). No instance named = the whole studio, which is what the bare link
+    has always done.
+    """
+    scope = _instance_scope(instance or x_instance_id) if (instance or x_instance_id) else None
     entries = []
-    for job in db.list_jobs(1000):
+    for job in db.list_jobs(1000, instance_id=scope):
         for raw in job.get("outputs") or []:
             fp = Path(raw)
             if fp.is_file():
@@ -792,15 +1077,21 @@ async def agent_send_message(
     context: str = Form("{}"),
     files: list[UploadFile] = File(default=[]),
     x_api_key: str | None = Header(default=None),
+    x_instance_id: str | None = Header(default=None),
 ):
     if not agent.get_session(session_id):
         raise HTTPException(404, "session not found")
+    _rate_limit("chat", config.CHAT_RATE_LIMIT, _instance_scope(x_instance_id))
     if not message.strip() and not files:
         raise HTTPException(422, "message is empty")
-    if len(message) > 20_000:
-        raise HTTPException(422, "message is too long (max 20000 characters)")
-    if len(context or "") > 100_000:
-        raise HTTPException(413, "context is too large (max 100000 characters)")
+    if len(message) > config.MAX_MESSAGE_CHARS:
+        raise HTTPException(
+            422, f"message is too long (max {config.MAX_MESSAGE_CHARS} characters)"
+        )
+    if len(context or "") > config.MAX_CONTEXT_CHARS:
+        raise HTTPException(
+            413, f"context is too large (max {config.MAX_CONTEXT_CHARS} characters)"
+        )
     try:
         ctx = json.loads(context or "{}")
         if not isinstance(ctx, dict):
@@ -828,18 +1119,24 @@ async def agent_send_message_stream(
     context: str = Form("{}"),
     files: list[UploadFile] = File(default=[]),
     x_api_key: str | None = Header(default=None),
+    x_instance_id: str | None = Header(default=None),
 ):
     """Streaming twin of agent_send_message: SSE `data:` frames as Oris works —
     {"type": "thought"|"tool"|"final"|"done"|"error", ...}. The blocking chat
     runs in a thread; its events bridge back via call_soon_threadsafe."""
     if not agent.get_session(session_id):
         raise HTTPException(404, "session not found")
+    _rate_limit("chat", config.CHAT_RATE_LIMIT, _instance_scope(x_instance_id))
     if not message.strip() and not files:
         raise HTTPException(422, "message is empty")
-    if len(message) > 20_000:
-        raise HTTPException(422, "message is too long (max 20000 characters)")
-    if len(context or "") > 100_000:
-        raise HTTPException(413, "context is too large (max 100000 characters)")
+    if len(message) > config.MAX_MESSAGE_CHARS:
+        raise HTTPException(
+            422, f"message is too long (max {config.MAX_MESSAGE_CHARS} characters)"
+        )
+    if len(context or "") > config.MAX_CONTEXT_CHARS:
+        raise HTTPException(
+            413, f"context is too large (max {config.MAX_CONTEXT_CHARS} characters)"
+        )
     try:
         ctx = json.loads(context or "{}")
         if not isinstance(ctx, dict):
@@ -903,13 +1200,6 @@ async def agent_send_message_stream(
 
 
 # --- Antwan Nodes: block graphs (Scratch-style) ------------------------------ #
-def _instance_scope(x_instance_id: str | None) -> str:
-    return (
-        "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-")
-        or "default"
-    )
-
-
 @app.get("/api/nodes/kinds")
 def nodes_kinds():
     from . import nodes
