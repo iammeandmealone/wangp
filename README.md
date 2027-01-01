@@ -171,7 +171,7 @@ it → generate → inspect — via this site's queue + pipeline adapters
 
 ```
 your message (+ 📎 attach a video/image)
-  → Oris plans steps (LLM if configured, else built-in local rules — offline)
+  → Oris thinks with the configured LLM and calls whitelisted tools step by step
   → executes whitelisted tools, shows the full trace
   → generation goes into the normal Jobs queue; ask "check latest job" in chat
 ```
@@ -222,10 +222,10 @@ Recreate without an attached video returns `needs_input` instead of guessing.
 `/api/antwan/*` and `/api/agent/*` remain as aliases of every `/api/oris/*` route,
 and `app.antwan`/`app.agent` remain import shims of `app.oris`.
 
-**Give Oris a brain (optional):** the LLM infra (`backend/app/llm.py`) is one
+**Give Oris a brain (required):** the LLM infra (`backend/app/llm.py`) is one
 OpenAI-compatible API shape (`POST {ORIS_LLM_BASE_URL}/chat/completions`) with
 a resilient chain — a good primary model (**`gpt-4o`**) → a cheap fast
-fallback (**`gpt-4o-mini`**) → Oris's built-in local planner. Per model,
+fallback (**`gpt-4o-mini`**) → Oris tells you the model is unreachable. Per model,
 transient failures (network/timeout/429/5xx) are retried with exponential
 backoff and each attempt times out cleanly; hard failures (bad key, unknown
 model) move straight to the next model. Set a key (env or the website
@@ -238,9 +238,8 @@ Claude-style iterative tool-use loop (`run_agent_loop` in `oris.py`): the
 model picks **one** tool, sees the real result, then picks the next step or
 finishes — so tools chain on each other's outputs, unknown-tool errors are
 recoverable, and `needs_input` results short-circuit into a question instead
-of burning turns. Without an LLM (or if the model never engages) the
-single-shot LLM planner and then the built-in local planner take over, in
-that order. Agent behaviour is composed OpenCode-style from one registry:
+of burning turns. If the model never engages, the same wrapper retries once as a single-shot planner. With no model
+configured, Oris replies with setup help and plans nothing — the model is the only planner. Agent behaviour is composed OpenCode-style from one registry:
 `TOOL_DEFS` generates every prompt-facing tool schema, `MUTATING_TOOLS` /
 `READONLY_TOOLS` mark permissions, and `AGENT_PROFILES` bundles allow-lists
 (`general` = everything, `media` = the read-only librarian, `creator` =
@@ -254,7 +253,7 @@ live, with the one-shot endpoint kept as fallback. The same messages are
 persisted either way.
 
 ```bash
-export ORIS_LLM_API_KEY=sk-...   # or OPENAI_API_KEY — that's all it takes: chain defaults to gpt-4o -> gpt-4o-mini -> local
+export ORIS_LLM_API_KEY=sk-...   # or OPENAI_API_KEY — that's all it takes: chain defaults to gpt-4o -> gpt-4o-mini
 # self-hosted OpenAI-compatible endpoint (Ollama/LM Studio), no key needed:
 # export ORIS_LLM_BASE_URL=http://localhost:11434/v1
 # export ORIS_LLM_MODEL=llama3.1
@@ -272,9 +271,11 @@ it first"). `/api/health` shows the same reason as `oris.last_error` after a fai
 This only works when the app can reach the Ollama server: same machine, or the
 Colab notebook, which starts Ollama itself.
 
-No key (and no explicit `ORIS_LLM_MODEL`) → the built-in local rule planner runs, no API call at all (understands English and Nigerian Pidgin — *make/animate/
-recreate/plan/check…*, “5 seconds”, “vertical”, shot counts). Any LLM/network/
-parse failure falls back to it automatically. `/api/health` reports `oris.planner` (`agent` key is an alias).
+No key (and no explicit `ORIS_LLM_MODEL`) → Oris cannot think: chat replies explain how to
+configure a model (Setup or env) and no tools run. The model understands English and Nigerian
+Pidgin — both planner prompts instruct it to interpret Pidgin/casual shorthand and write
+generation prompts in plain English. Any LLM/network/parse failure produces a clear
+“couldn't reach the model” reply (with the reason) instead of guessing. `/api/health` reports `oris.planner` (`agent` key is an alias).
 Not yet (deliberate v1 scope): Python sandbox, web search, scheduler,
 image inspection/vision, audio/3D/world tools, external MCP agents.
 

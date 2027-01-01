@@ -3,7 +3,8 @@ shape with a resilient model chain:
 
     good primary model (config.ORIS_LLM_MODEL, default gpt-4o)
       -> cheap fallback model (config.ORIS_LLM_FALLBACK_MODEL, default gpt-4o-mini)
-        -> caller falls back to Oris's built-in local planner
+        -> every model exhausted: OrisModel tells the user the model is
+           unreachable (there is no local planner anymore)
 
 Per model: transient failures (network errors, timeouts, HTTP 429/5xx) are
 retried with exponential backoff (ORIS_LLM_MAX_RETRIES / _RETRY_BACKOFF_SECONDS);
@@ -74,7 +75,8 @@ def _timeout() -> float:
 
 
 def model_chain() -> list[str]:
-    """[primary, fallback?] — empty when no LLM is configured (local only)."""
+    """[primary, fallback?] — empty when no LLM is configured: OrisModel
+    then replies with setup help instead of planning anything."""
     primary = (config.ORIS_LLM_MODEL or "").strip()
     if not primary:
         return []
@@ -140,7 +142,8 @@ def chat(messages: list, *, temperature: float = 0.3) -> tuple[dict | None, str 
 
     Returns (response_data, model_used) on the first success, or (None, None)
     when the chain is empty or every model/attempt failed. The last failure's
-    detail is kept for last_error(), so Setup can say why Oris fell back.
+    detail is kept for last_error(), so Setup (and Oris's reply) can say why
+    the model didn't answer.
     """
     global _last_error
     timeout = _timeout()

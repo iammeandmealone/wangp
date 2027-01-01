@@ -4,6 +4,7 @@
 remain working aliases.
 """
 
+import json
 import os
 import sys
 import time
@@ -77,6 +78,43 @@ def send(client, sid, message, **kw):
     return r.json()
 
 
+class _ScriptedChat:
+    """Stand-in for llm.chat in the chat-integration tests below: plays
+    queued agent-loop turns (tool decision, then final) in order across
+    sends. Oris is model-only now, so these tests script the model the way
+    tests/test_oris_agent_loop.py does — everything downstream of the
+    script (tool execution, preflight, pipeline, persistence) is real."""
+
+    def __init__(self, *turns):
+        self.turns = list(turns)
+        self.calls = []
+
+    def __call__(self, messages, temperature=0.3):
+        self.calls.append(messages)
+        content = self.turns.pop(0)  # IndexError if over-called: loud failure
+        return {"choices": [{"message": {"content": content}}]}, "scripted-model"
+
+    def add(self, *turns):
+        self.turns.extend(turns)
+
+
+def _script_model(monkeypatch, *turns):
+    from app import oris as _oris
+
+    fake = _ScriptedChat(*turns)
+    monkeypatch.setattr(_oris.config, "ORIS_LLM_MODEL", "scripted-model")
+    monkeypatch.setattr(_oris.llm, "chat", fake)
+    return fake
+
+
+def _tool_turn(name, **params):
+    return json.dumps({"thought": "t", "tool": name, "params": params})
+
+
+def _final_turn(text):
+    return json.dumps({"thought": "t", "final": text})
+
+
 def test_tools_and_health():
     from app.oris import AGENT_NAME
     from app.antwan import AGENT_NAME as ORIS_NAME  # former-name shim still works
@@ -122,7 +160,7 @@ def test_tools_and_health():
             h["app"]["name"] == "Antwan" and h["model"]["name"] == "Oris"
         )  # Antwan = app, Oris = model
         assert (
-            h["oris"]["name"] == "Oris" and h["oris"]["planner"] == "local"
+            h["oris"]["name"] == "Oris" and h["oris"]["planner"] == "model-unconfigured"
         )  # no ORIS_/ANTWAN_LLM key in tests
         assert (
             h["antwan"] == h["oris"]
@@ -169,9 +207,9 @@ def test_oris_migrates_antwan_tables_and_preferences(tmp_path, monkeypatch):
 
 
 def test_oris_llm_consolidated_to_one_default_model():
-    """One env set, one chain (gpt-4o -> gpt-4o-mini -> local): a key alone
+    """One env set, one chain (gpt-4o -> gpt-4o-mini): a key alone
     selects the defaults, legacy AGENT_ env names are ignored,
-    no key -> local planner."""
+    no key -> no model configured (Oris replies with setup help)."""
     import importlib
     import app.config as cfg
     from app import oris
@@ -239,9 +277,20 @@ def test_oris_llm_consolidated_to_one_default_model():
         restore()
 
 
-def test_agent_makes_a_video_job():
+def test_agent_makes_a_video_job(monkeypatch):
     with TestClient(app) as client:
         sid = new_session(client)
+        fake = _script_model(
+            monkeypatch,
+            _tool_turn(
+                "generate_video",
+                prompt="a cat walking on the moon",
+                mode="text_to_video",
+                resolution="832x480",
+                video_length=121,
+            ),
+            _final_turn("Making your video now."),
+        )
         out = send(client, sid, "Make a video of a cat walking on the moon, 5 seconds")
         steps = out["steps"]
         gen = [s for s in steps if s["tool"] == "generate_video"]
@@ -249,19 +298,30 @@ def test_agent_makes_a_video_job():
         job = wait_for(client, gen[0]["job_id"])
         assert job["status"] == "succeeded", job
         assert job["mode"] == "text_to_video"
-        assert job["video_length"] == 121  # 5s * 24fps + 1, parsed by the local planner
+        assert (
+            job["video_length"] == 121
+        )  # 5s * 24fps + 1, supplied by the (scripted) model
         # session persisted both messages
         saved = client.get(f"/api/oris/sessions/{sid}").json()
         assert [m["role"] for m in saved["messages"]] == ["user", "assistant"]
         # follow-up in the same session: check that job
+        fake.add(
+            _tool_turn("check_job", job_id=job["id"]),
+            _final_turn("That job is done."),
+        )
         out2 = send(client, sid, f"Check job {job['id']} status")
         chk = [s for s in out2["steps"] if s["tool"] == "check_job"][0]
         assert "succeeded" in chk["summary"], chk
 
 
-def test_agent_plans_shots_without_generating():
+def test_agent_plans_shots_without_generating(monkeypatch):
     with TestClient(app) as client:
         sid = new_session(client)
+        _script_model(
+            monkeypatch,
+            _tool_turn("plan_shots", topic="an ad about a coffee brand", shot_count=3),
+            _final_turn("Here's your 3-shot storyboard."),
+        )
         before = len(client.get("/api/jobs").json()["jobs"])
         out = send(
             client, sid, "Plan a 3-shot storyboard for an ad about a coffee brand"
@@ -271,9 +331,24 @@ def test_agent_plans_shots_without_generating():
         assert len(client.get("/api/jobs").json()["jobs"]) == before  # nothing queued
 
 
-def test_agent_recreate_needs_attached_video():
+def test_agent_recreate_needs_attached_video(monkeypatch):
     with TestClient(app) as client:
         sid = new_session(client)
+        # needs_input short-circuits the loop, so send 1 consumes one turn
+        _script_model(
+            monkeypatch,
+            _tool_turn(
+                "generate_video",
+                mode="video_recreate",
+                prompt="a rainy neon night scene",
+            ),
+            _tool_turn(
+                "generate_video",
+                mode="video_recreate",
+                prompt="a rainy neon night scene",
+            ),
+            _final_turn("Recreating it as a rainy neon night."),
+        )
         out = send(client, sid, "Recreate this video as a rainy neon night scene")
         gen = [s for s in out["steps"] if s["tool"] == "generate_video"]
         assert gen and gen[0]["status"] == "needs_input", out["steps"]
@@ -330,9 +405,16 @@ def test_agent_series_recreate_needs_video():
         assert r.status_code == 422, r.text  # no reference video attached
 
 
-def test_agent_chat_series_request():
+def test_agent_chat_series_request(monkeypatch):
     with TestClient(app) as client:
         sid = new_session(client)
+        _script_model(
+            monkeypatch,
+            _tool_turn(
+                "generate_series", topic="a robot learning to surf", shot_count=3
+            ),
+            _final_turn("Series queued — 3 shots in order."),
+        )
         out = send(
             client, sid, "Make a series of 3 videos about a robot learning to surf"
         )
@@ -346,24 +428,50 @@ def test_agent_chat_series_request():
             assert wait_for(client, jid)["series_id"] == series[0]["series_id"]
 
 
-def test_agent_discovers_models_and_alias_paths_still_work():
+def test_agent_discovers_models_and_alias_paths_still_work(monkeypatch):
     with TestClient(app) as client:
         # backward-compat alias routes (/api/agent/*) still respond
         assert client.get("/api/oris/tools").status_code == 200
         assert client.get("/api/agent/tools").status_code == 200
         sid = new_session(client)
+        fake = _script_model(
+            monkeypatch,
+            _tool_turn("list_models", mode="video_recreate"),
+            _final_turn("Here are the recreate-capable models."),
+        )
         out = send(client, sid, "Which models can recreate a video?")
         step = [s for s in out["steps"] if s["tool"] == "list_models"][0]
         ids = {m["model_type"] for m in step["models"]}
         assert {"bernini", "vace_14B", "minimax_h3_control_pruned"} <= ids, ids
+        fake.add(
+            _tool_turn("model_info", model_type="vace_14B"),
+            _final_turn("VACE is a recreate specialist."),
+        )
         out2 = send(client, sid, "Tell me about the VACE model")
         info = [s for s in out2["steps"] if s["tool"] == "model_info"][0]
         assert info["status"] == "done" and info["model_type"] == "vace_14B", info
 
 
-def test_agent_spoken_model_name_steers_generation():
+def test_agent_spoken_model_name_steers_generation(monkeypatch):
     with TestClient(app) as client:
         sid = new_session(client)
+        _script_model(
+            monkeypatch,
+            _tool_turn(
+                "generate_video",
+                mode="video_recreate",
+                model_type="vace_14B",
+                prompt="a rainy neon night",
+            ),
+            _final_turn("Recreating with VACE."),
+            # Bernini recreate without an attachment -> needs_input (1 turn)
+            _tool_turn(
+                "generate_video",
+                mode="video_recreate",
+                model_type="bernini",
+                prompt="cinematic",
+            ),
+        )
         out = send(
             client,
             sid,
@@ -380,9 +488,27 @@ def test_agent_spoken_model_name_steers_generation():
         assert gen2["status"] == "needs_input", gen2
 
 
-def test_agent_templates_preflight_inspect_and_regenerate():
+def test_agent_templates_preflight_inspect_and_regenerate(monkeypatch):
     with TestClient(app) as client:
         sid = new_session(client)
+        _script_model(
+            monkeypatch,
+            _tool_turn(
+                "generate_video",
+                mode="video_recreate",
+                template="VACE Edit",
+                prompt="a rainy neon night",
+            ),
+            _final_turn("Recreating with the VACE Edit template."),
+            _tool_turn(
+                "validate_settings", mode="video_recreate", template="VACE Edit"
+            ),
+            _final_turn("That config needs a reference video."),
+            _tool_turn("inspect_media"),
+            _final_turn("Here's how the result looks."),
+            _tool_turn("regenerate_job"),
+            _final_turn("New take queued."),
+        )
         # template + auto-preflight ride along on generation steps
         out = send(
             client,
@@ -422,9 +548,30 @@ def test_agent_templates_preflight_inspect_and_regenerate():
         ), take2
 
 
-def test_antwan_lists_templates_and_remembers_default_template():
+def test_antwan_lists_templates_and_remembers_default_template(monkeypatch):
     with TestClient(app) as client:
         sid = new_session(client)
+        _script_model(
+            monkeypatch,
+            _tool_turn("list_templates"),
+            _final_turn("Here are the templates."),
+            _tool_turn("set_default_template", template="VACE Edit"),
+            _final_turn("VACE Edit is now this chat's default for recreates."),
+            _tool_turn(
+                "generate_video",
+                mode="video_recreate",
+                prompt="a rainy neon night scene",
+            ),
+            _final_turn("Recreating with your default template."),
+            _tool_turn("clear_default_template"),
+            _final_turn("Default template forgotten."),
+            _tool_turn(
+                "generate_video",
+                mode="video_recreate",
+                prompt="a rainy neon night scene",
+            ),
+            _final_turn("Recreating with the standard template."),
+        )
         # list the named templates (per-tool templates)
         out = send(client, sid, "What templates do you have?")
         step = [s for s in out["steps"] if s["tool"] == "list_templates"][0]
@@ -484,10 +631,19 @@ def _make_direct_video(client, prompt="a cat on the moon"):
     return job
 
 
-def test_antwan_recreates_previous_video_without_attachment():
+def test_antwan_recreates_previous_video_without_attachment(monkeypatch):
     with TestClient(app) as client:
         _make_direct_video(client)
         sid = new_session(client)
+        _script_model(
+            monkeypatch,
+            _tool_turn(
+                "generate_video",
+                mode="video_recreate",
+                prompt="a rainy neon night scene",
+            ),
+            _final_turn("Recreating the previous video now."),
+        )
         # Media reference: no upload needed, Oris resolves
         # "the previous video" to the latest finished job's output.
         out = send(
@@ -502,10 +658,15 @@ def test_antwan_recreates_previous_video_without_attachment():
         assert job["mode"] == "video_recreate" and job["status"] == "succeeded", job
 
 
-def test_antwan_uses_frame_from_previous_video_and_animates():
+def test_antwan_uses_frame_from_previous_video_and_animates(monkeypatch):
     with TestClient(app) as client:
         _make_direct_video(client, "waves at sunrise")
         sid = new_session(client)
+        _script_model(
+            monkeypatch,
+            _tool_turn("generate_video", mode="image_to_video", prompt="moving waves"),
+            _final_turn("Animating that frame now."),
+        )
         out = send(
             client,
             sid,
@@ -520,41 +681,7 @@ def test_antwan_uses_frame_from_previous_video_and_animates():
         assert job["mode"] == "image_to_video" and job["status"] == "succeeded", job
 
 
-def test_agent_local_planner_modes():
-    from app.oris import local_plan
-
-    # image attached + animate -> image_to_video
-    plan = local_plan("Animate this image, waves moving", [Path("/tmp/x.png")])
-    params = [s["params"] for s in plan["steps"] if s["tool"] == "generate_video"][0]
-    assert params["mode"] == "image_to_video"
-    # unknown / empty-ish -> still a safe text_to_video plan, valid tools only
-    plan = local_plan("hello there friend", [])
-    assert all(
-        s["tool"]
-        in {
-            "plan_shots",
-            "build_settings",
-            "generate_video",
-            "generate_series",
-            "check_job",
-            "list_jobs",
-            "list_models",
-            "model_info",
-            "validate_settings",
-            "inspect_media",
-            "regenerate_job",
-            "list_templates",
-            "set_default_template",
-            "clear_default_template",
-            "remember_memory",
-            "recall_memory",
-            "forget_memory",
-        }
-        for s in plan["steps"]
-    )
-
-
-def test_oris_memory_across_sessions_and_forgetting():
+def test_oris_memory_across_sessions_and_forgetting(monkeypatch):
     """Studio-wide memory: remember in one chat, recall/forget in another."""
     import uuid
 
@@ -562,6 +689,17 @@ def test_oris_memory_across_sessions_and_forgetting():
     text = f"I prefer vertical reels {tag}"
     with TestClient(app) as client:
         s1 = new_session(client)
+        _script_model(
+            monkeypatch,
+            _tool_turn("remember_memory", text=text, kind="preference"),
+            _final_turn("Remembered."),
+            _tool_turn("recall_memory"),
+            _final_turn("Here's what I remember."),
+            _tool_turn("forget_memory", text=tag),
+            _final_turn("Forgotten."),
+            _tool_turn("forget_memory", text=tag),
+            _final_turn("That one was already gone."),
+        )
         out = send(client, s1, f"Remember that I prefer vertical reels {tag}")
         step = [s for s in out["steps"] if s["tool"] == "remember_memory"][0]
         assert step["status"] == "done" and step["memory"]["kind"] == "preference", step
@@ -623,7 +761,7 @@ def test_oris_memory_store_and_forget():
         )
 
 
-def test_oris_memory_planner_edges():
+def test_oris_memory_planner_edges(monkeypatch):
     """Empty remember is an error step; 'forget my default template' still
     routes to the per-chat template tools, not studio memory."""
     from app import oris
@@ -632,7 +770,20 @@ def test_oris_memory_planner_edges():
         "edge-session", [{"tool": "remember_memory", "params": {}}], []
     )
     assert res[0]["status"] == "error"
-    plan = oris.local_plan("Forget my default template", [])
+    # (routing is the model's job now: its clear_default_template choice
+    # passes the wrapper untouched, ahead of any memory interpretation)
+    _script_model(
+        monkeypatch,
+        json.dumps(
+            {
+                "reply": "ok",
+                "steps": [{"tool": "clear_default_template", "params": {}}],
+            }
+        ),
+    )
+    # _ScriptedChat plays loop turns; plan() sees the same JSON shape, so
+    # drive it through the single-shot wrapper with a plan-shaped turn.
+    plan, _label = oris.MODEL.plan("Forget my default template", [])
     assert [s["tool"] for s in plan["steps"]] == ["clear_default_template"]
     # memory tools are registered and profiled
     assert {"remember_memory", "recall_memory", "forget_memory"} <= oris.TOOL_NAMES
@@ -737,8 +888,8 @@ def test_llm_planners_bound_history_and_message(tmp_path, monkeypatch):
         {"role": "user", "content": ("t" * 5000 if i == 3 else f"turn {i}")}
         for i in range(4)
     ]
-    planned = oris._llm_plan("m" * 10000, [], history, {})
-    assert planned is not None
+    planned, label = oris.MODEL.plan("m" * 10000, [], history, {})
+    assert label == "llm:fake"
     convo = captured[-1]
     assert convo[0]["role"] == "system"
     assert convo[-1] == {"role": "user", "content": "m" * 6000}
@@ -796,6 +947,9 @@ def test_handle_message_and_create_session_coerce_inputs(tmp_path, monkeypatch):
     assert oris.create_session("x" * 500)["title"] == "x" * 80
 
     out = oris.handle_message(s["id"], None, attachments=[str(tmp_path / "clip.mp4")])
+    assert (
+        out["planner"] == "model-unconfigured"
+    )  # no model in tests: setup help, no rules
     assert out["assistant_message"]["role"] == "assistant"
     assert isinstance(out["assistant_message"]["content"], str)
     assert out["user_message"]["content"] == ""
@@ -914,21 +1068,43 @@ def test_resolve_reference_reattaches_session_song(tmp_path, monkeypatch):
     assert got2 == []
 
 
-def test_local_plan_acknowledges_attached_song_without_forcing_recreate():
+def test_model_prompt_treats_audio_as_soundtrack(monkeypatch):
+    """The plan prompt teaches the model our audio rule: audio attachments
+    ride along as soundtracks — audio alone never forces recreate/i2v."""
     from app import oris
 
-    plan = oris.local_plan(
+    fake = _script_model(
+        monkeypatch,
+        json.dumps(
+            {
+                "reply": "Making it with the song.",
+                "steps": [
+                    {
+                        "tool": "generate_video",
+                        "params": {"mode": "text_to_video", "prompt": "a lighthouse"},
+                    }
+                ],
+            }
+        ),
+    )
+    plan, _label = oris.MODEL.plan(
         "make a video of a lighthouse with this song", [Path("theme.mp3")]
     )
-    assert "audio" in plan["reply"].lower() and "theme.mp3" in plan["reply"]
+    assert "soundtrack" in fake.calls[0][0]["content"]  # the audio rule is taught
     gen = [s for s in plan["steps"] if s["tool"] == "generate_video"]
-    # audio alone never satisfies (or forces) a mode that needs video/image
     assert gen and gen[0]["params"]["mode"] == "text_to_video"
 
 
-def test_agent_song_attachment_rides_along_and_can_be_reused():
+def test_agent_song_attachment_rides_along_and_can_be_reused(monkeypatch):
     with TestClient(app) as client:
         sid = new_session(client)
+        _script_model(
+            monkeypatch,
+            _tool_turn("generate_video", mode="text_to_video", prompt="a lighthouse"),
+            _final_turn("Making it with chapter.mp3 as your soundtrack."),
+            _tool_turn("generate_video", mode="text_to_video", prompt="the sea"),
+            _final_turn("On it — same song."),
+        )
         out = send(
             client,
             sid,
@@ -953,42 +1129,33 @@ def test_agent_song_attachment_rides_along_and_can_be_reused():
         assert "chapter.mp3" in (job2.get("input_names") or []), job2
 
 
-def test_local_plan_understands_pidgin():
-    """Nigerian Pidgin (and casual shorthand) maps onto the same intents:
-    generation with a cleaned prompt, recreate via attachment, status,
-    listing, regenerate, memory chat, greeting."""
-    from app.oris import local_plan
+def test_model_prompts_understand_pidgin(monkeypatch):
+    """Both planner prompts (single-shot plan + agent loop) instruct the
+    model to interpret Nigerian Pidgin/casual shorthand and write
+    generation prompts in plain English — the model does the routing now,
+    so the instruction lives in its prompts, not in if-statements."""
+    from app import oris
 
-    def tools(plan):
-        return [s["tool"] for s in plan["steps"]]
+    captured = []
 
-    # generation: Pidgin opener + verb stripped from the prompt
-    plan = local_plan("Abeg make video of a woman wey dey dance", [])
-    assert tools(plan) == ["generate_video"], plan
-    prompt = plan["steps"][0]["params"]["prompt"]
-    assert "woman" in prompt and "abeg" not in prompt.lower(), prompt
-    assert "make video" not in prompt.lower(), prompt
+    def fake_chat(convo, temperature=0.3):
+        captured.append([dict(m) for m in convo])
+        body = json.dumps({"reply": "ok", "steps": []})
+        return {"choices": [{"message": {"content": body}}]}, "scripted-model"
 
-    # "I wan" opener + copy with a video attached -> recreate mode
-    plan = local_plan("I wan copy dis video", [Path("/tmp/x.mp4")])
-    assert tools(plan) == ["generate_video"], plan
-    assert plan["steps"][0]["params"]["mode"] == "video_recreate", plan
+    monkeypatch.setattr(oris.config, "ORIS_LLM_MODEL", "scripted-model")
+    monkeypatch.setattr(oris.llm, "chat", fake_chat)
+    oris.MODEL.plan("Abeg make video of a woman wey dey dance", [])
+    assert "Nigerian Pidgin" in captured[-1][0]["content"]
+    assert "plain English" in captured[-1][0]["content"]
 
-    # "help me" + a generation request generates (no greeting fallback)
-    plan = local_plan("help me make a video of a cat", [])
-    assert tools(plan) == ["generate_video"], plan
+    def fake_final(convo, temperature=0.3):
+        captured.append([dict(m) for m in convo])
+        body = json.dumps({"thought": "t", "final": "done"})
+        return {"choices": [{"message": {"content": body}}]}, "scripted-model"
 
-    # greeting in Pidgin
-    plan = local_plan("how far", [])
-    assert plan["steps"] == [] and "Oris" in plan["reply"], plan
-
-    # status / listing / regenerate in Pidgin
-    assert tools(local_plan("my video don ready?", [])) == ["check_job"]
-    assert tools(local_plan("show me my videos", [])) == ["list_jobs"]
-    assert tools(local_plan("do am again", [])) == ["regenerate_job"]
-
-    # memory taught + recalled in Pidgin-flavoured phrasing
-    plan = local_plan("remember say I prefer vertical reels", [])
-    assert tools(plan) == ["remember_memory"], plan
-    assert plan["steps"][0]["params"]["text"] == "I prefer vertical reels", plan
-    assert tools(local_plan("wetin you remember?", [])) == ["recall_memory"]
+    monkeypatch.setattr(oris.llm, "chat", fake_final)
+    sid = oris.create_session("pidgin-prompt-test")["id"]
+    oris.run_agent_loop(sid, "I wan copy dis video", [Path("/tmp/x.mp4")], [], {})
+    assert "Nigerian Pidgin" in captured[-1][0]["content"]
+    assert "plain English" in captured[-1][0]["content"]

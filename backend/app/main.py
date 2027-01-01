@@ -205,7 +205,7 @@ def health(x_instance_id: str | None = Header(default="default")):
         "reference": "Antwan's own model — native implementation (backend/app/oris.py)",
         "workflow": oris.WORKFLOW,
         **oris.llm_configured(),
-        "planner": f"llm:{config.ORIS_LLM_MODEL}" if config.ORIS_LLM_MODEL else "local",
+        "planner": oris.MODEL.planner_label(),
         "tools": [t["name"] for t in oris.TOOL_DEFS],
     }
     return {
@@ -693,7 +693,7 @@ def agent_tools():
         "tools": oris.TOOL_DEFS,
         "templates": oris.TEMPLATES,
         "named_templates": oris.NAMED_TEMPLATES,
-        "planner": f"llm:{config.ORIS_LLM_MODEL}" if config.ORIS_LLM_MODEL else "local",
+        "planner": oris.MODEL.planner_label(),
     }
 
 

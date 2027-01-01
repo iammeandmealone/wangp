@@ -18,7 +18,7 @@ Copy `.env.example` to `.env` on the host and set at least:
 | `WANGP_API_KEY` | **yes** | Shared secret for the studio. The container refuses to start without it. Use a long random string. |
 | `WANGP_COLAB_URL` | yes for generation | Bridge URL from the notebook. |
 | `WANGP_COLAB_TOKEN` | yes for generation | Bridge token you chose in the notebook. |
-| `ORIS_LLM_API_KEY` | no | Enables the LLM planner for Oris. Without it, Oris uses its local rules. |
+| `ORIS_LLM_API_KEY` | no | Oris's brain (with `ORIS_LLM_MODEL`/`ORIS_LLM_BASE_URL`). Without a model configured, chat only replies with setup help — nothing is planned or generated. |
 | `WANGP_ALLOW_OPEN` | no | Set to `1` to run without `WANGP_API_KEY` **only** on a private network. |
 
 `WANGP_MODE` defaults to `colab`. The other modes (`cli`, `api`, `tela`) run
