@@ -1370,7 +1370,8 @@ elif ready and not os.path.exists("wangp/backend/app/main.py"):
     ready = _run(["git", "clone", "https://github.com/iammeandmealone/wangp.git", "-b", ANTWAN_BRANCH, "wangp"],
                  "clone Antwan")
 if ready:
-    ready = _run(["pip", "-q", "install", "-r", "wangp/backend/requirements.txt"], "install Antwan packages")
+    ready = _run(["pip", "-q", "install", "-c", "wangp/backend/constraints.txt", "-r", "wangp/backend/requirements.txt"],
+                 "install Antwan packages")
 if ready:
     ready = _run(["npm", "--prefix", "wangp/frontend", "install", "--silent"], "install web app packages")
 if ready:

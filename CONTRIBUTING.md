@@ -15,7 +15,7 @@ You need Python 3.10 or newer, and Node.js with npm (CI uses Node 22).
 For development without the packaged start-up:
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r backend/requirements-dev.txt
+python3 -m venv .venv && .venv/bin/pip install -c backend/constraints.txt -r backend/requirements-dev.txt
 cd frontend && npm ci && cd ..
 ```
 

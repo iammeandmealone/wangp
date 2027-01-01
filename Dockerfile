@@ -22,7 +22,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY backend/requirements.txt ./requirements.txt
-RUN pip install -r requirements.txt
+COPY backend/constraints.txt ./constraints.txt
+RUN pip install -c constraints.txt -r requirements.txt
 
 COPY backend ./backend
 COPY deploy ./deploy

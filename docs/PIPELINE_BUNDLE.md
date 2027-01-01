@@ -32,7 +32,7 @@ manifest.json            sha256+size of every embedded file, externals,
 install_pipeline.py      standalone installer (stdlib only)
 README-BUNDLE.md         run book for the extracted bundle
 requirements-bridge.txt  fastapi/uvicorn/python-multipart, pinned from
-                         backend/requirements.txt at build time
+                         backend/constraints.txt at build time
 colab/                   colab_runner.py, wangp_colab_bridge.py,
                          WanGP_Colab.ipynb, notebook_src.py
 WanGP/                   full WanGP checkout (only when --wangp-root given;

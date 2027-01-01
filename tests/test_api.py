@@ -1,6 +1,6 @@
 """End-to-end API tests with the real live pipeline (ffmpeg, no GPU needed).
 
-Run: pip install -r backend/requirements-dev.txt
+Run: pip install -c backend/constraints.txt -r backend/requirements-dev.txt
      python -m pytest tests/ -q
 """
 

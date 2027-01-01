@@ -26,9 +26,9 @@ if [ ! -x .venv/bin/python ]; then
   python3 -m venv .venv
 fi
 if ! .venv/bin/python -c "import fastapi, uvicorn" >/dev/null 2>&1 \
-   || [ backend/requirements.txt -nt .venv/.deps-ok ]; then
+   || [ backend/requirements.txt -nt .venv/.deps-ok ] || [ backend/constraints.txt -nt .venv/.deps-ok ]; then
   echo "Installing Python packages..."
-  .venv/bin/pip install -q -r backend/requirements.txt
+  .venv/bin/pip install -q -c backend/constraints.txt -r backend/requirements.txt
   touch .venv/.deps-ok
 fi
 

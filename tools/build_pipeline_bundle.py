@@ -5,7 +5,7 @@ One zip containing everything the GPU pipeline needs to load:
     manifest.json          hashes/sizes for every embedded file + externals
     install_pipeline.py    standalone installer (verify -> fetch -> venv)
     README-BUNDLE.md       run book for the extracted bundle
-    requirements-bridge.txt  bridge deps, pinned from backend/requirements.txt
+    requirements-bridge.txt  bridge deps, pinned from backend/constraints.txt
     colab/                 colab_runner.py + wangp_colab_bridge.py + notebook
     WanGP/                 a full WanGP checkout, when --wangp-root is given
     weights/               model files, when --include-weights-from is given
@@ -78,7 +78,7 @@ def _iter_tree(root: Path):
 
 
 def _bridge_requirements() -> str:
-    """Bridge dependency lines pinned from backend/requirements.txt."""
+    """Bridge dependency lines from backend/requirements.txt, pinned to backend/constraints.txt."""
     picked = []
     backend_reqs = REPO / "backend" / "requirements.txt"
     if backend_reqs.exists():
@@ -116,7 +116,48 @@ def _bridge_requirements() -> str:
     for dep in BRIDGE_DEPS:
         if dep not in have:
             picked.append(defaults[dep])
-    return "\n".join(picked) + "\n"
+    pins = _constraint_pins()
+    pinned = []
+    for line in picked:
+        name = _req_head(line)
+        if name not in pins:
+            pinned.append(line)  # no pin: keep the range rather than drop the dep
+            continue
+        extras = line[line.index("[") : line.index("]") + 1] if "[" in line else ""
+        for version, marker in pins[name]:
+            pinned.append(f"{name}{extras}=={version}" + (f"; {marker}" if marker else ""))
+    return "\n".join(pinned) + "\n"
+
+
+def _req_head(line: str) -> str:
+    """Bare lowercase distribution name of a requirement line."""
+    return (
+        line.split("[")[0]
+        .split("<")[0]
+        .split(">")[0]
+        .split("=")[0]
+        .split("~")[0]
+        .split("!")[0]
+        .split(";")[0]
+        .strip()
+        .lower()
+    )
+
+
+def _constraint_pins() -> dict:
+    """{name: [(version, marker_or_empty), ...]} from backend/constraints.txt."""
+    pins: dict = {}
+    path = REPO / "backend" / "constraints.txt"
+    if not path.exists():
+        return pins
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "==" not in line:
+            continue
+        spec, _, marker = line.partition(";")
+        name, _, version = spec.partition("==")
+        pins.setdefault(name.strip().lower(), []).append((version.strip(), marker.strip()))
+    return pins
 
 
 def _human(size: int) -> str:
