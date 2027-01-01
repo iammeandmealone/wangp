@@ -86,8 +86,10 @@ jobs:
           fails=0
           for f in tests/test_*.py; do
             echo "::group::$f"
-            timeout -s ABRT 240 python -m pytest "$f" -v --timeout=200
-            rc=$?
+            # GitHub runs steps with `bash -e`: capture the code with || so one
+            # failing or hung file does not end the loop before the others run.
+            rc=0
+            timeout -s ABRT 240 python -m pytest "$f" -v --timeout=200 || rc=$?
             echo "::endgroup::"
             if [ "$rc" -ne 0 ]; then
               echo "::error::$f exited $rc (1 = test failure, 124/134 = hang)"
