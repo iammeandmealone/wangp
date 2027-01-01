@@ -1,7 +1,7 @@
 fastapi>=0.110
 uvicorn[standard]>=0.29
 python-multipart>=0.0.9
-pillow>=10.0
+pillow>=13.0.0
 imageio[ffmpeg]>=2.37
 # Test/development deps (pytest, httpx2 for starlette's TestClient) live in
 # requirements-dev.txt — the app itself does not import them.
