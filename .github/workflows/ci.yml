@@ -56,6 +56,10 @@ jobs:
   backend:
     needs: frontend
     runs-on: ubuntu-latest
+    # The suite takes ~2 minutes; this bounds a wedged run (the 3.10 leg has
+    # hung before). `faulthandler_timeout` in pyproject.toml prints the stuck
+    # stacks, this makes the job give up instead of sitting for hours.
+    timeout-minutes: 20
     # run.sh and the README promise Python 3.10+; test both ends of that range.
     strategy:
       fail-fast: false
@@ -88,6 +92,7 @@ jobs:
   e2e:
     needs: frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

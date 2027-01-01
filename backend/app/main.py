@@ -300,10 +300,7 @@ def health(
     only to a caller the access gate accepted, so an anonymous probe cannot map
     the deployment.
     """
-    clean_instance = (
-        "".join(ch for ch in (x_instance_id or "default") if ch.isalnum() or ch in "_-")
-        or "default"
-    )
+    clean_instance = _instance_scope(x_instance_id)
     public = {
         "ok": True,
         "auth_required": bool(config.API_KEY),
@@ -331,7 +328,10 @@ def health(
             "worker_alive": worker_alive(),
             "workers": config.WORKERS,
             "workers_alive": workers_alive(),
-            "counts": db.status_counts(),
+            # Scoped like the job list: a header-less probe asking /api/jobs
+            # sees `default`, so the counts must describe the same workspace
+            # instead of every instance on the box.
+            "counts": db.status_counts(clean_instance),
         },
         "scheduler_alive": scheduler_alive(),
         # The client validates uploads and message lengths with these instead

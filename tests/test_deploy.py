@@ -86,3 +86,22 @@ def test_run_sh_is_executable_valid_bash_and_documented():
     assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
     assert "uvicorn backend.app.main:app" in script.read_text()
     assert "./run.sh" in (script.parent / "README.md").read_text()
+
+
+def test_deploy_doc_covers_operations_not_just_first_start():
+    """A first-start guide is not an ops runbook. The state paths it tells you
+    to back up must be the ones the app actually writes."""
+    doc = _read("docs/DEPLOY.md")
+    # the three paths that hold all state (DATA_DIR/wangp.db, uploads, outputs;
+    # spelled out rather than imported, since DATA_DIR is redirected per test run)
+    for name in ("`DATA_DIR`", "wangp.db", "uploads/", "outputs/"):
+        assert name in doc, name
+    # backup/restore must say to stop the container (WAL copy), and rollback
+    # must be described, otherwise an operator improvises at 3am
+    assert "docker compose stop studio" in doc
+    assert "Restore" in doc and "roll back" in doc.lower()
+    # single-process assumption (the boot requeue would fight a second replica)
+    assert "one process only" in doc.lower()
+    # a runbook needs a symptom -> fix table
+    assert "| Symptom | Cause | Fix |" in doc
+    assert "workers_alive" in doc and "last_error" in doc

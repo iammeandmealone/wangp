@@ -857,3 +857,30 @@ def test_job_form_normalises_a_valid_resolution():
         job = r.json()
         assert job["resolution"] == "640x360"
         wait_for(client, job["id"])
+
+
+def test_health_queue_counts_describe_the_callers_instance():
+    """A header-less probe sees `default` jobs at /api/jobs, so the counts in
+    /api/health must describe `default` too — not every workspace on the box.
+    """
+    from app import db
+
+    with TestClient(app) as client:
+        mine = client.post(
+            "/api/jobs",
+            data={"mode": "text_to_video", "prompt": "mine"},
+            headers={"X-Instance-Id": "counts-mine"},
+        )
+        assert mine.status_code == 201, mine.text
+        assert wait_for(client, mine.json()["id"])["status"] == "succeeded"
+
+        scoped = client.get("/api/health", headers={"X-Instance-Id": "counts-mine"})
+        assert scoped.status_code == 200, scoped.text
+        assert scoped.json()["instance_id"] == "counts-mine"
+        assert scoped.json()["queue"]["counts"] == {"succeeded": 1}
+
+        bare = client.get("/api/health")
+        assert bare.json()["instance_id"] == "default"
+        # `default` only: earlier tests in this file queue jobs there, and the
+        # counts-mine workspace above must not be folded in.
+        assert bare.json()["queue"]["counts"] == db.status_counts("default")
