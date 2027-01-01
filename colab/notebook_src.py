@@ -122,7 +122,10 @@ Bounded inputs (defense in depth; the website side caps uploads too):
 <=512 MB total and <=10 files per job (BRIDGE_MAX_UPLOAD_MB /
 BRIDGE_MAX_FILES), media extensions only, <=32 active jobs
 (BRIDGE_MAX_QUEUED; HTTP 429 beyond), settings JSON <=1,000,000 chars
-(BRIDGE_MAX_SETTINGS_CHARS). Rejected submissions leave no files behind.
+(BRIDGE_MAX_SETTINGS_CHARS). Submit bodies are also refused pre-parse
+(413) when Content-Length is missing or beyond those same budgets, so
+an oversize/chunked body never spools to disk. Rejected submissions
+leave no files behind.
 
 Requires: fastapi, uvicorn, python-multipart (preinstalled in Colab images
 or pip-install them). There is deliberately no simulate/fake mode — this
@@ -147,7 +150,7 @@ from collections import deque
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 VIDEO_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".gif"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -276,6 +279,49 @@ def create_app(
     )
 
     app = FastAPI(title="WanGP Colab Bridge")
+
+    # Pre-parse submit gate: Starlette spools the whole multipart body to
+    # disk before the handler's streaming caps can run, so an oversize (or
+    # chunked, length-less) body would land on disk first. Reject on
+    # Content-Length instead — the website adapter always sends one
+    # (urllib bytes body), and so does curl -F. The limit mirrors the
+    # handler caps: upload budget + settings budget + multipart framing.
+    submit_body_limit = max_upload_bytes + max_settings_chars + (1024 * 1024)
+
+    class _SubmitBodyLimit:
+        """ASGI gate: 413 before routing/parsing when a POST /bridge/jobs
+        body has no (parseable) Content-Length or exceeds the submit caps."""
+
+        def __init__(self, inner):
+            self.inner = inner
+
+        async def __call__(self, scope, receive, send):
+            if (
+                scope.get("type") == "http"
+                and scope.get("method") == "POST"
+                and scope.get("path") == "/bridge/jobs"
+            ):
+                length = None
+                for key, value in scope.get("headers") or []:
+                    if key.lower() == b"content-length":
+                        try:
+                            length = int(value)
+                        except ValueError:
+                            length = None
+                        break
+                if length is None or length > submit_body_limit:
+                    response = JSONResponse(
+                        status_code=413,
+                        content={
+                            "detail": "submit body too large or missing "
+                            "Content-Length (bridge upload limit)"
+                        },
+                    )
+                    await response(scope, receive, send)
+                    return
+            await self.inner(scope, receive, send)
+
+    app.add_middleware(_SubmitBodyLimit)
     jobs: dict[str, dict] = {}
     lock = threading.Lock()
     work_q: "queue.Queue[str]" = queue.Queue()

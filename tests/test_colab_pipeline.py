@@ -342,6 +342,51 @@ def test_bridge_rejects_oversize_upload_and_cleans_up(tmp_path):
     assert _job_dirs(data) == []  # rejected submission leaves nothing behind
 
 
+def test_bridge_rejects_oversize_body_before_parsing(tmp_path):
+    # The pre-parse gate: a Content-Length beyond upload+settings budgets
+    # is refused before Starlette spools the multipart body to disk (the
+    # handler streaming cap alone would only fire after the spool landed).
+    client, data = _bridge_client(
+        tmp_path, max_upload_mb=0.001, max_settings_chars=100
+    )  # limit ~1 MiB of framing slack over ~1 KiB of payload budget
+    r = _submit(
+        client,
+        files=[("files", ("a.png", b"x" * (2 * 1024 * 1024), "image/png"))],
+    )
+    assert r.status_code == 413, r.text
+    assert "too large" in r.json()["detail"]
+    assert _job_dirs(data) == []
+
+
+def test_bridge_rejects_chunked_submit_without_content_length(tmp_path):
+    # No Content-Length -> no pre-parse bound -> refused. The website
+    # adapter always sends one (urllib bytes body); so does curl -F.
+    client, data = _bridge_client(tmp_path)
+
+    def gen():
+        yield b'--b\r\nContent-Disposition: form-data; name="settings"\r\n\r\n{}\r\n--b--\r\n'
+
+    r = client.post(
+        "/bridge/jobs",
+        content=gen(),
+        headers={**_BRIDGE_HDR, "Content-Type": "multipart/form-data; boundary=b"},
+    )
+    assert r.status_code == 413, r.text
+    assert _job_dirs(data) == []
+
+
+def test_bridge_submit_within_body_limit_still_works(tmp_path):
+    # Settings near their own cap + a small file stay well under the
+    # pre-parse limit (upload + settings budgets + framing slack).
+    client, _data = _bridge_client(tmp_path, max_upload_mb=0.01)
+    r = _submit(
+        client,
+        settings={"prompt": "x" * 50_000},
+        files=[("files", ("a.png", b"tiny", "image/png"))],
+    )
+    assert r.status_code == 201, r.text
+
+
 def test_bridge_rejects_too_many_files_and_bad_type(tmp_path):
     client, data = _bridge_client(tmp_path, max_files=1)
     r = _submit(
