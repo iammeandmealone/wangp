@@ -83,10 +83,9 @@ def test_ci_bounds_the_test_step_and_can_name_a_hang():
     # the annotation step reads the real output instead of re-running the suite
     assert "tee pytest.log" in ci
     assert "Fatal Python error" in ci
-    # the dump must be printed in order from its first line (the crashed
-    # thread's stack explains the hang; a filtered grep loses that ordering),
-    # and the last log lines must be surfaced: the last completed test names the
-    # one that never finished.
-    assert "sed -n '/Fatal Python error/,$p'" in ci
-    assert "last-log:" in ci
+    # One annotation must carry the triage answer: how far the suite got (the
+    # last PASSED line names the test the hang follows) and the crashed thread's
+    # stack, since GitHub caps annotations and job logs are not always readable.
     assert "-v 2>&1 | tee pytest.log" in ci
+    assert "tests completed:" in ci
+    assert "Current thread 0x" in ci
