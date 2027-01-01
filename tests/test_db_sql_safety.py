@@ -15,31 +15,18 @@ os.environ.setdefault("WANGP_MODE", "live")
 from app import db  # noqa: E402
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["prompt", "video_length", "_private1", "x"],
-)
-def test_plain_identifiers_pass(name):
-    assert db.sql_ident(name) == name
+def test_valid_identifiers_pass():
+    for name in ["prompt", "video_length", "_private1", "x"]:
+        assert db.sql_ident(name) == name
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "prompt=1, status",  # splice attempt
-        "id; DROP TABLE jobs",
-        "name--",
-        "1abc",
-        "",
-        "a b",
-        "x\n",  # \Z: a trailing newline must not slip through
-        None,
-        42,
-    ],
-)
-def test_hostile_or_malformed_names_are_rejected(name):
-    with pytest.raises(ValueError):
-        db.sql_ident(name)
+def test_hostile_or_malformed_names_are_rejected():
+    # Splice attempts, SQL comments, empty/spaced names, a trailing newline
+    # (\Z must stop it slipping through), and non-strings.
+    for name in ["prompt=1, status", "id; DROP TABLE jobs", "name--", "1abc",
+                 "", "a b", "x\n", None, 42]:
+        with pytest.raises(ValueError):
+            db.sql_ident(name)
 
 
 def test_update_job_rejects_unknown_field_before_sql():

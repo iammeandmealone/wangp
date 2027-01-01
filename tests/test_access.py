@@ -40,10 +40,14 @@ def _api_routes():
             )
 
 
-@pytest.mark.parametrize("method,path", sorted(set(_api_routes())))
-def test_every_api_route_requires_the_key(keyed, method, path):
-    r = keyed.request(method, path)
-    assert r.status_code == 401, f"{method} {path} is open without a key"
+def test_every_api_route_requires_the_key(keyed):
+    # One test over all routes (not one per route): reports every open route at once.
+    open_routes = [
+        f"{method} {path}"
+        for method, path in sorted(set(_api_routes()))
+        if keyed.request(method, path).status_code != 401
+    ]
+    assert not open_routes, f"open without a key: {open_routes}"
 
 
 def test_health_stays_public_and_reports_auth(keyed):
