@@ -526,3 +526,4 @@ def test_studio_theme_dark_mode_wiring():
         and "MotionConfig" in main
         and 'reducedMotion="user"' in main
     )
+    assert ".wv-advanced.ant-collapse" in css  # Create flagship surfaces
