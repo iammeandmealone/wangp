@@ -150,6 +150,7 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 |---|---|
 | `GET /api/health` | `{mode, wangp_root, wangp_found, auth_required, oris:{planner,tools}}` |
 | `GET /api/models` | Suggested `model_type` ids (free text in UI) |
+| `GET /api/presets` | Custom video model presets (optional `?mode=` filter) |
 | `POST /api/jobs` (multipart) | `mode` (`text_to_video`\|`image_to_video`\|`video_recreate`), `prompt`, `negative_prompt`, `model_type`, `resolution`, `video_length`, `num_inference_steps`, `seed`, `settings` (JSON passthrough), `files[]` |
 | `GET /api/jobs` / `GET /api/jobs/{id}` | Job list/detail incl. `progress`, `stage`, `status`, `output_names` |
 | `POST /api/jobs/{id}/cancel` | Queued → cancelled; running → asks pipeline to stop |
@@ -157,6 +158,23 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `DELETE /api/jobs/{id}` | Removes job + its files (not while running) |
 | `GET /api/jobs/{id}/files/{name}` | Play/download an input or output (traversal-safe) |
 | `GET /api/jobs/{id}/download-all` | All outputs of a job as one ZIP |
+| `GET /api/jobs/stream` | Server-Sent Events live job feed (same public rows as `GET /api/jobs`, pushed on change) |
+| `GET /api/gallery/download-all` | Every job output in the gallery as one ZIP (job-prefixed names) |
+| `POST /api/gallery/download-selected` | ZIP only the requested outputs (`{items:[{job_id, name}]}`; validated server-side, max 200) |
+| `GET /api/wangp` | Downloaded WanGP checkout status (root, found, mode info) |
+| `POST /api/wangp/validate` | Dry-run generation settings through the real downloaded WanGP (`--dry-run --offline`): same multipart fields as job creation, no job queued |
+| `GET/POST /api/credentials` | Secret-free credential status / save Colab+LLM credentials from the website (key-gated; secrets stored server-side, never returned) |
+| `POST /api/credentials/test-colab` | Probe the saved Colab bridge health (no secrets returned) |
+| `POST /api/credentials/test-llm` | One tiny request to the configured LLM; reports whether it answered (never returns the key) |
+| `GET /api/pipeline-bundle/status` | Pipeline-bundle install state (idle/running/succeeded/failed) |
+| `POST /api/pipeline-bundle/install` | Start single-flight background download+verify+extract of the pipeline bundle (`{url}` override optional) |
+| `GET /api/nodes/kinds` | Flow-editor node-kind catalog + block cap |
+| `POST /api/nodes/check` | Validate a flow graph (`{blocks}`) without running it |
+| `GET/POST /api/nodes/graphs` | List / save flow graphs (per instance) |
+| `GET/DELETE /api/nodes/graphs/{id}` | Load / delete one graph |
+| `POST /api/nodes/graphs/{id}/run` | Start a graph run → 202 (invalid graph → 422 with check errors) |
+| `GET /api/nodes/runs/{id}` | Flow run status + result metadata |
+| `GET /api/nodes/runs/{id}/output` | Stream a finished run's still/video (keyed by the unguessable run id) |
 
 Status flow: `queued → running → succeeded | failed | cancelled`.
 A crash mid-run re-queues `running` jobs on startup.
@@ -203,8 +221,8 @@ still win. Beyond that, Oris has
 **studio-wide memory** for all chats: “remember that I prefer vertical reels”
 saves a fact/preference (`remember_memory`, kind-tagged, deduped on repeat),
 “what do you remember?” lists them with ids (`recall_memory`), and “forget …”
-removes one (`forget_memory`); remembered facts ride into both the local and
-LLM planners' context. Memory lives in the chat flow: taught, used, listed,
+removes one (`forget_memory`); remembered facts ride into the model wrapper's
+context (both the agent-loop and single-shot prompts). Memory lives in the chat flow: taught, used, listed,
 and forgotten in conversation — no separate panel or API. Explicit
 instructions in the current message always win over memory. Default templates map mode→model
 (`text_to_video→ltx2_25_22B_distilled` (8 steps), `image_to_video→i2v_2_2`,
@@ -218,6 +236,10 @@ Recreate without an attached video returns `needs_input` instead of guessing.
 | `GET/POST /api/oris/sessions`, `GET/DELETE /api/oris/sessions/{id}` | Saved sessions (persisted in SQLite; former `antwan_*` tables auto-migrate) |
 | `POST /api/oris/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}` |
 | `POST /api/oris/sessions/{id}/series` (multipart) | Simple Series UI: `topic`, `shot_count`, `mode`, … → one queued job per shot (`series_id`, `shot_index`) |
+| `GET /api/oris/templates` | Named templates catalog (same data the chat tools use) for UI pickers |
+| `POST /api/oris/sessions/{id}/messages/stream` (multipart) | Streaming chat: SSE `thought`/`tool`/`final`/`done` frames live; the result is persisted identically |
+| `POST /api/oris/script/check` | Parse + type-check an Oris Script (`{source, profile}`) without running it |
+| `POST /api/oris/sessions/{id}/script` | Run an Oris Script in a chat (`{source, profile, context}`; syntax/scope errors → 422 before anything queues) |
 
 `/api/antwan/*` and `/api/agent/*` remain as aliases of every `/api/oris/*` route,
 and `app.antwan`/`app.agent` remain import shims of `app.oris`.

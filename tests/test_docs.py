@@ -22,6 +22,43 @@ def test_readme_frontend_paths_are_current():
     assert ".jsx" not in readme
 
 
+def test_readme_documents_every_api_route():
+    """README's API tables must cover the real route set: a new endpoint
+    that lands without a row fails here. Alias prefixes (/api/antwan/*,
+    /api/agent/*) collapse onto their canonical /api/oris/* paths, and
+    path parameters are normalized (README writes {id}, routes {job_id})."""
+    import os
+    import re
+    import sys
+
+    sys.path.insert(0, str(ROOT / "backend"))
+    os.environ.setdefault("WANGP_MODE", "live")
+    os.environ.setdefault("DATA_DIR", str(ROOT / "data" / "test"))
+    from app.main import app
+
+    def norm(p: str) -> str:
+        return re.sub(r"\{[^}]+\}", "{}", p)
+
+    readme = norm((ROOT / "README.md").read_text(encoding="utf-8"))
+    missing = []
+    seen = set()
+    for route in app.routes:
+        path = getattr(route, "path", "")
+        if not path.startswith("/api/"):
+            continue
+        for alias in ("/api/antwan", "/api/agent"):
+            if path.startswith(alias + "/"):
+                path = "/api/oris" + path[len(alias) :]
+                break
+        path = norm(path)
+        if path in seen:
+            continue
+        seen.add(path)
+        if path not in readme:
+            missing.append(path)
+    assert not missing, f"routes missing from README API tables: {sorted(missing)}"
+
+
 def test_no_deepy_references_remain():
     # Deepy (shim module, /api/deepy/* aliases, docs framing, env names) was
     # removed entirely — Oris is the agent. Keep the name out of the product
