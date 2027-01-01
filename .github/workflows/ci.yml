@@ -89,7 +89,10 @@ jobs:
         # stack, which the next step turns into annotations.
         run: |
           set -o pipefail
-          PYTHONFAULTHANDLER=1 timeout -s ABRT 600 python -m pytest tests/ -q 2>&1 | tee pytest.log
+          # -v (not -q): a wedged run then leaves the last COMPLETED test in the
+          # log, which names the one that never finished (the docs' progress dots
+          # do not).
+          PYTHONFAULTHANDLER=1 timeout -s ABRT 600 python -m pytest tests/ -v 2>&1 | tee pytest.log
       - name: Surface failure summary (annotations)
         if: failure()
         continue-on-error: true
@@ -97,13 +100,15 @@ jobs:
           [ -f pytest.log ] || exit 0
           grep -E "^(FAILED|ERROR)|^E +Failed: Timeout" pytest.log | head -10 \
             | while IFS= read -r line; do echo "::error::$line"; done
-          # A wedged run is the interesting case: pytest-timeout names the test,
-          # and the `timeout -s ABRT` dump names the thread. The dump is printed
-          # unfiltered from its first line, so the crashed thread's stack (which
-          # is what explains the hang) comes first — grepping it lost that order.
-          grep -E "^E +Failed: Timeout" pytest.log | head -5 \
+          # A wedged run is the interesting case; GitHub shows at most ~10
+          # annotations per step, so spend them: pytest-timeout's own verdict,
+          # then the last lines of the log (the last test to COMPLETE is the one
+          # before the hang), then the top of the abort dump.
+          grep -E "^E +Failed: Timeout|Timeout >" pytest.log | head -2 \
             | while IFS= read -r line; do echo "::error::$line"; done
-          sed -n '/Fatal Python error/,$p' pytest.log | head -40 \
+          grep -v '^$' pytest.log | tail -5 \
+            | while IFS= read -r line; do echo "::error::last-log: $line"; done
+          sed -n '/Fatal Python error/,$p' pytest.log | head -8 \
             | while IFS= read -r line; do echo "::error::$line"; done
           true
 
