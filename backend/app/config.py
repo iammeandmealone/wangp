@@ -136,7 +136,7 @@ PIPELINE_BUNDLE_URL = os.environ.get("PIPELINE_BUNDLE_URL", "").strip()
 # ORIS_LLM_MODEL / _FALLBACK_MODEL / _BASE_URL exist only as overrides for
 # self-hosted OpenAI-compatible endpoints (Ollama/LM Studio). ANTWAN_LLM_*
 # env vars remain as fallbacks from the agent's brief Antwan name (the older
-# AGENT_/DEEPY_ ones stay dropped). No key and no explicit model ->
+# AGENT_ ones stay dropped). No key and no explicit model ->
 # ORIS_LLM_MODEL stays "" and Oris uses its built-in offline local planner
 # (no API call at all); transient LLM failures are retried with backoff,
 # then the chain falls back model-to-model, and finally to the local planner.

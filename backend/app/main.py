@@ -29,7 +29,7 @@ from . import config, credentials, db, llm, oris, pipeline_bundle, presets
 # Website-entered credentials (data/credentials.json) override env defaults.
 credentials.apply_saved_credentials()
 
-antwan = oris  # compat alias (app name; app.antwan/app.agent/app.deepy shims too)
+antwan = oris  # compat alias (app name; app.antwan/app.agent shims too)
 agent = oris  # compat alias
 from .models_catalog import DEFAULT_MODELS  # noqa: E402
 from .pipeline import (  # noqa: E402
@@ -202,7 +202,7 @@ def health(x_instance_id: str | None = Header(default="default")):
     )
     oris_info = {
         "name": oris.AGENT_NAME,
-        "reference": "built with official Deepy (docs/DEEPY.md) as reference — our own implementation",
+        "reference": "Antwan's own model — native implementation (backend/app/oris.py)",
         "workflow": oris.WORKFLOW,
         **oris.llm_configured(),
         "planner": f"llm:{config.ORIS_LLM_MODEL}" if config.ORIS_LLM_MODEL else "local",
@@ -228,7 +228,6 @@ def health(x_instance_id: str | None = Header(default="default")):
         "oris": oris_info,
         "antwan": oris_info,  # alias (app name; the agent was briefly called Antwan)
         "agent": oris_info,  # backward-compat alias (pre-Oris clients)
-        "deepy": oris_info,  # backward-compat alias (pre-rename clients/tests)
     }
 
 
@@ -676,17 +675,16 @@ def download_all(job_id: str):
 
 
 # --------------------------------------------------------------------------
-# Oris — Antwan's model (backend/app/oris.py), built with official Deepy as reference
+# Oris — Antwan's model (backend/app/oris.py)
 # --------------------------------------------------------------------------
 @app.get("/api/antwan/tools")
 @app.get("/api/oris/tools")
 @app.get("/api/agent/tools")
-@app.get("/api/deepy/tools")  # alias
 def agent_tools():
     identity = {
         "name": oris.AGENT_NAME,
         "app": "Antwan",
-        "reference": "built with official Deepy (docs/DEEPY.md) as reference — our own implementation",
+        "reference": "Antwan's own model — native implementation (backend/app/oris.py)",
         "workflow": oris.WORKFLOW,
     }
     return {
@@ -702,7 +700,6 @@ def agent_tools():
 @app.get("/api/antwan/templates")
 @app.get("/api/oris/templates")
 @app.get("/api/agent/templates")
-@app.get("/api/deepy/templates")  # alias
 def agent_templates():
     """Named model templates (same catalog Oris chat uses) for UI pickers."""
     return {"templates": oris.NAMED_TEMPLATES}
@@ -711,7 +708,6 @@ def agent_templates():
 @app.get("/api/antwan/sessions")
 @app.get("/api/oris/sessions")
 @app.get("/api/agent/sessions")
-@app.get("/api/deepy/sessions")  # alias
 def agent_list_sessions():
     return {"sessions": agent.list_sessions()}
 
@@ -719,7 +715,6 @@ def agent_list_sessions():
 @app.post("/api/antwan/sessions", status_code=201)
 @app.post("/api/oris/sessions", status_code=201)
 @app.post("/api/agent/sessions", status_code=201)
-@app.post("/api/deepy/sessions", status_code=201)  # alias
 def agent_create_session(
     payload: dict | None = None, x_api_key: str | None = Header(default=None)
 ):
@@ -730,7 +725,6 @@ def agent_create_session(
 @app.get("/api/antwan/sessions/{session_id}")
 @app.get("/api/oris/sessions/{session_id}")
 @app.get("/api/agent/sessions/{session_id}")
-@app.get("/api/deepy/sessions/{session_id}")  # alias
 def agent_get_session(session_id: str):
     session = agent.get_session(session_id)
     if not session:
@@ -741,7 +735,6 @@ def agent_get_session(session_id: str):
 @app.get("/api/antwan/memories")
 @app.get("/api/oris/memories")
 @app.get("/api/agent/memories")
-@app.get("/api/deepy/memories")  # alias
 def agent_list_memories(query: str = "", limit: int = 50):
     """Studio-wide Oris memory (cross-chat facts/preferences), newest first."""
     return {"memories": oris.list_memories(query, limit)}
@@ -750,7 +743,6 @@ def agent_list_memories(query: str = "", limit: int = 50):
 @app.delete("/api/antwan/memories/{memory_id}", status_code=204)
 @app.delete("/api/oris/memories/{memory_id}", status_code=204)
 @app.delete("/api/agent/memories/{memory_id}", status_code=204)
-@app.delete("/api/deepy/memories/{memory_id}", status_code=204)  # alias
 def agent_delete_memory(memory_id: str, x_api_key: str | None = Header(default=None)):
     _check_key(x_api_key)
     if not oris.forget_fact(memory_id=memory_id):
@@ -761,7 +753,6 @@ def agent_delete_memory(memory_id: str, x_api_key: str | None = Header(default=N
 @app.delete("/api/antwan/sessions/{session_id}", status_code=204)
 @app.delete("/api/oris/sessions/{session_id}", status_code=204)
 @app.delete("/api/agent/sessions/{session_id}", status_code=204)
-@app.delete("/api/deepy/sessions/{session_id}", status_code=204)  # alias
 def agent_delete_session(session_id: str, x_api_key: str | None = Header(default=None)):
     _check_key(x_api_key)
     if not agent.get_session(session_id):
@@ -788,7 +779,6 @@ async def _save_agent_uploads(session_id: str, files) -> list[Path]:
 @app.post("/api/antwan/sessions/{session_id}/messages")
 @app.post("/api/oris/sessions/{session_id}/messages")
 @app.post("/api/agent/sessions/{session_id}/messages")
-@app.post("/api/deepy/sessions/{session_id}/messages")  # alias
 async def agent_send_message(
     session_id: str,
     message: str = Form(""),
@@ -826,7 +816,6 @@ async def agent_send_message(
 @app.post("/api/antwan/sessions/{session_id}/messages/stream")
 @app.post("/api/oris/sessions/{session_id}/messages/stream")
 @app.post("/api/agent/sessions/{session_id}/messages/stream")
-@app.post("/api/deepy/sessions/{session_id}/messages/stream")  # alias
 async def agent_send_message_stream(
     session_id: str,
     message: str = Form(""),
@@ -1120,7 +1109,6 @@ def oris_script_run(
 @app.post("/api/antwan/sessions/{session_id}/series", status_code=201)
 @app.post("/api/oris/sessions/{session_id}/series", status_code=201)
 @app.post("/api/agent/sessions/{session_id}/series", status_code=201)
-@app.post("/api/deepy/sessions/{session_id}/series", status_code=201)  # alias
 async def agent_generate_series(
     session_id: str,
     topic: str = Form(""),

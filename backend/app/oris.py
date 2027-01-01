@@ -1,9 +1,9 @@
 """Oris — the model inside Antwan (our own agent for the Antwan app).
 
 Antwan is the app (this website); Oris is its model: an independent agent
-implementation in this repo (MIT), built with official Deepy as reference,
-that works on WanGP's models the way Deepy does — same everyday loop from
-docs/DEEPY.md: select a template per generation tool -> supply/select source
+implementation in this repo (MIT),
+that works on WanGP's models through an everyday loop:
+select a template per generation tool -> supply/select source
 media -> describe the result -> review the media and refine in the same
 conversation:
 
@@ -14,15 +14,15 @@ conversation:
       -> execute tools (queue a WanGP job / inspect media / regenerate a take)
       -> report what happened, with the full tool trace, in a saved session
 
-Reference mechanisms copied from Deepy (behaviour, not code): per-tool named
-templates with defaults, explicit model/template requests win, a configured
-default template remembered per chat, media references resolved to recent
-results, and inspect-then-regenerate refinement. Prime-only extras (Python
-sandbox, web search, scheduler, plugins/MCP) are deliberately NOT copied.
+Core mechanisms: per-tool named templates with defaults, explicit
+model/template requests win, a configured default template remembered per
+chat, media references resolved to recent results, and
+inspect-then-regenerate refinement. Deliberately out of scope: code
+execution, web search, scheduler, plugins/MCP.
 
 Former agent names kept working as aliases: Antwan (app.antwan, /api/antwan/*)
 — the agent was briefly called Antwan before the Oris=model / Antwan=app
-split — plus Studio Agent (app.agent) and Deepy (app.deepy).
+split — plus Studio Agent (app.agent).
 
 Safety: the LLM (if any) can only choose from TOOLS below and fill their
 parameters. It can never run shell/Python, read arbitrary files, or call
@@ -52,10 +52,10 @@ from .models_catalog import (
 from .pipeline import build_settings
 
 # --------------------------------------------------------------------------
-# Session store (saved sessions, like official Deepy)
+# Session store (saved chat sessions)
 # --------------------------------------------------------------------------
 AGENT_NAME = "Oris"
-# Deepy-style everyday loop Oris follows (see module docstring).
+# The everyday loop Oris follows (see module docstring).
 WORKFLOW = [
     "discover a model/template",
     "validate (preflight)",
@@ -200,7 +200,7 @@ TOOL_DEFS = [
     },
     {
         "name": "inspect_media",
-        "description": "Inspect a job's output media: dimensions, fps, duration, size (like Deepy's media info).",
+        "description": "Inspect a job's output media: dimensions, fps, duration, size.",
         "params": ["job_id"],
     },
     {
@@ -247,7 +247,7 @@ TOOL_DEFS = [
     },
     {
         "name": "set_default_template",
-        "description": "Remember a template as this chat's default (like Deepy's configured template); explicit requests still win.",
+        "description": "Remember a template as this chat's default ; explicit requests still win.",
         "params": ["template"],
     },
     {
@@ -337,7 +337,7 @@ def tool_schema_text(profile: str = "general") -> str:
     return "\n".join(lines)
 
 
-# Default templates (our equivalent of Deepy tool templates): model + steps per mode.
+# Default templates: model + steps per mode.
 TEMPLATES = {
     "text_to_video": {"model_type": "ltx2_25_22B_distilled", "num_inference_steps": 8},
     "image_to_video": {"model_type": "i2v_2_2", "num_inference_steps": 30},
@@ -359,8 +359,6 @@ _ORIS_SCHEMA_OBJECTS = {
     "idx_oris_memory_updated",
 }
 _ORIS_LEGACY_TABLES = {
-    "deepy_sessions",
-    "deepy_messages",
     "antwan_sessions",
     "antwan_messages",
     "antwan_preferences",
@@ -375,12 +373,10 @@ def _conn():
     # skip it (this runs on every Oris DB op).
     if _ORIS_SCHEMA_OBJECTS <= existing and not (_ORIS_LEGACY_TABLES & existing):
         return conn
-    # One-time migrations from the former names (deepy_* and the brief
-    # antwan_* era both -> canonical oris_*): saved chats and remembered
-    # default templates must survive every rename.
+    # One-time migration from the former name (the brief antwan_* era
+    # -> canonical oris_*): saved chats and remembered default templates
+    # must survive the rename.
     for old_name, new_name in (
-        ("deepy_sessions", "oris_sessions"),
-        ("deepy_messages", "oris_messages"),
         ("antwan_sessions", "oris_sessions"),
         ("antwan_messages", "oris_messages"),
         ("antwan_preferences", "oris_preferences"),
@@ -425,7 +421,7 @@ def oris_upload_dir(session_id: str) -> Path:
     return p
 
 
-# former names kept for compat (app.antwan/app.agent/app.deepy shims)
+# former names kept for compat (app.antwan/app.agent shims)
 antwan_upload_dir = oris_upload_dir
 agent_upload_dir = oris_upload_dir
 
@@ -457,7 +453,7 @@ def _clear_preference(session_id: str, key: str) -> None:
 
 
 def _default_template(session_id: str) -> str | None:
-    """This chat's configured default template (Deepy's per-tool template)."""
+    """This chat's configured default template (per-tool template)."""
     return _get_preference(session_id, "default_template")
 
 
@@ -645,9 +641,6 @@ def delete_session(session_id: str) -> bool:
     shutil.rmtree(
         config.DATA_DIR / "antwan_uploads" / safe, ignore_errors=True
     )  # Antwan-era uploads
-    shutil.rmtree(
-        config.DATA_DIR / "deepy_uploads" / safe, ignore_errors=True
-    )  # pre-Oris uploads
     return cur.rowcount > 0
 
 
@@ -683,7 +676,7 @@ def _add_message(session_id, role, content, steps=None, attachments=None) -> dic
 
 
 # --------------------------------------------------------------------------
-# Local (rule-based) planner — Deepy-Zero-like: fast, focused, offline.
+# Local (rule-based) planner: fast, focused, offline.
 # --------------------------------------------------------------------------
 _AUDIO_OUT_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}  # songs/soundtracks
 
@@ -795,7 +788,7 @@ def local_plan(
     # greetings / help
     if msg in {"hi", "hello", "hey"} or _has(msg, "what can you do", "help me"):
         return {
-            "reply": "Hi! I'm Oris — the model inside Antwan (our own agent, built with official Deepy as the reference). I discover a model/template, validate it, generate, then inspect and refine right here in this chat. Tell me what to make — e.g. "
+            "reply": "Hi! I'm Oris — the model inside Antwan (our own agent). I discover a model/template, validate it, generate, then inspect and refine right here in this chat. Tell me what to make — e.g. "
             "'make a video of a cat on the moon', 'recreate the previous video as a neon night scene', "
             "'use the frame at 2 seconds from the last video and animate it', or 'what templates do you have?'. "
             "Say 'always use VACE Edit for recreates' and I'll remember that default for this chat. "
@@ -804,7 +797,7 @@ def local_plan(
         }
 
     jm_early = re.search(r"[a-f0-9]{32}", msg)
-    # template preferences (Deepy's configured template per tool, per chat)
+    # template preferences (configured template per tool, per chat)
     if _has(msg, "forget", "clear", "remove") and _has(msg, "default"):
         return {
             "reply": "Forgetting this chat's default template — back to each mode's standard template.",
@@ -874,7 +867,7 @@ def local_plan(
                 ],
             }
 
-    # regenerate a take (Deepy's refine-in-conversation loop)
+    # regenerate a take (refine-in-conversation loop)
     if _has(msg, "regenerate", "redo", "another take", "new seed", "try again") and (
         _has(msg, "job", "take", "seed", "again", "it", "last", "latest") or jm_early
     ):
@@ -1019,7 +1012,7 @@ def local_plan(
             "steps": [{"tool": "list_jobs", "params": {}}],
         }
 
-    # model questions: discover / inspect models before generating (like Deepy)
+    # model questions: discover / inspect models before generating
     alias_id = detect_model_alias(message)
     asks_about_models = _has(
         msg,
@@ -1064,7 +1057,7 @@ def local_plan(
             }
         )
     if not wants_gen and not wants_plan:
-        # Plain description -> treat as a video request anyway (Deepy is action-first).
+        # Plain description -> treat as a video request anyway (action first).
         wants_gen = True
 
     mode, model = (
@@ -1121,7 +1114,7 @@ def local_plan(
         ) or template_name
 
     # This chat's configured default template applies when the request names
-    # no model/template itself (Deepy: configured template first, explicit
+    # no model/template itself (configured template first, explicit
     # requests win). Only same-mode defaults steer, like a per-tool setting.
     pref_tpl = (
         find_template(context.get("template")) if context.get("template") else None
@@ -1245,7 +1238,7 @@ def _llm_plan(message, attachments, history, context) -> dict | None:
     kinds = [p.suffix.lower().lstrip(".") for p in attachments]
     memory_ctx = _memory_context()
     system = (
-        "You are Oris, our own video-creation agent (built with official Deepy as reference) working on WanGP models. Reply with ONLY JSON: "
+        "You are Oris, our own video-creation agent working on WanGP models. Reply with ONLY JSON: "
         '{"reply": str, "steps": [{"tool": ..., "params": {...}}]}. '
         "Tools (name(params): purpose):\n" + tool_schema_text("general") + " "
         "Modes (video only): text_to_video, image_to_video, video_recreate. "
@@ -1554,7 +1547,7 @@ def _model_info(params: dict) -> dict:
 
 
 def _resolve_template(params: dict, context: dict | None = None):
-    """Template resolution like official Deepy: explicit template/model in the
+    """Template resolution: explicit template/model in the
     request wins, otherwise the mode's default template."""
     context = context or {}
     tpl = find_template(params.get("template") or context.get("template"))
@@ -1571,7 +1564,7 @@ def _resolve_template(params: dict, context: dict | None = None):
 def _effective_params(params: dict, context: dict | None = None) -> dict:
     """Merge template defaults -> form context -> explicit params.
 
-    Precedence mirrors Deepy's "template defaults first" for the model's own
+    Precedence: "template defaults first" for the model's own
     generation defaults (esp. steps for distilled models), while anything
     the user actually asked for in this request (explicit params, values the
     planner derived from the message) always wins.
@@ -1599,7 +1592,7 @@ def _effective_params(params: dict, context: dict | None = None) -> dict:
 
 
 def _preflight(mode: str, params: dict, attachments: list[Path]) -> dict:
-    """Validate a generation request before queueing (Deepy-style preflight)."""
+    """Validate a generation request before queueing (preflight check)."""
     errors: list[str] = []
     warnings: list[str] = []
     need = _needs_input(mode, attachments)
@@ -2527,7 +2520,7 @@ def _find_job(wanted: str) -> dict | None:
 
 
 def _latest_output(kind: str, job_id: str | None = None) -> tuple[dict, Path] | None:
-    """Deepy media references: resolve 'the previous video/image' or a job id
+    """Media references: resolve 'the previous video/image' or a job id
     to that job's finished output file."""
     exts = _VIDEO_OUT_EXTS if kind == "video" else _IMAGE_OUT_EXTS
     jobs = [_find_job(job_id)] if job_id else db.list_jobs(200)
@@ -2570,7 +2563,7 @@ def _extract_frame(src: Path, dest: Path, seconds: float) -> bool:
 def _resolve_reference(
     session_id: str, message: str, attachments: list[Path]
 ) -> tuple[list[Path], list[str]]:
-    """Resolve Deepy-style media references in this message to real files:
+    """Resolve media references in this message to real files:
     'the previous/last video/image', a named job's result, or 'the frame at
     2 seconds' of a video. Explicit attachments always win. Returns the
     (possibly extended) attachments plus human notes for the reply."""
@@ -2722,7 +2715,7 @@ def run_agent_loop(
     kinds = [p.suffix.lower().lstrip(".") for p in attachments]
     memory_ctx = _memory_context()
     system = (
-        "You are Oris, our own video-creation agent (built with official Deepy as reference) working on WanGP models. "
+        "You are Oris, our own video-creation agent working on WanGP models. "
         "You work in a loop: on each turn reply with ONLY one JSON object, either "
         '{"thought": "...", "tool": "<tool name>", "params": {...}} to call ONE tool, or '
         '{"thought": "...", "final": "your answer to the user"} to finish. '

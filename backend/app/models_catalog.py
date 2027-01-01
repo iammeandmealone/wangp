@@ -111,8 +111,8 @@ MODEL_ALIASES = [
 ]
 
 
-# Named templates, mirroring official Deepy's per-tool templates
-# (Video Generator / Video Generator with Ref. / Image Generator ...):
+# Named templates (one per generation tool, with per-tool defaults —
+# Video Generator / Video Generator with Ref. / Image Generator ...):
 # a template is a saved model + generation defaults. Explicit requests
 # (named model/template in chat, params) take priority over templates.
 NAMED_TEMPLATES = [

@@ -1,7 +1,7 @@
-"""Tests for Oris — our own agent (backend/app/antwan.py) with the real live pipeline.
+"""Tests for Oris — our own agent (backend/app/oris.py) with the real live pipeline.
 
-Oris is built with official Deepy as reference; /api/oris/* and
-/api/deepy/* remain working aliases of /api/oris/*.
+/api/oris/* is the canonical route set; /api/antwan/* and /api/agent/*
+remain working aliases.
 """
 
 import os
@@ -117,7 +117,6 @@ def test_tools_and_health():
         # former-name alias routes still respond identically
         assert client.get("/api/antwan/tools").status_code == 200
         assert client.get("/api/agent/tools").status_code == 200
-        assert client.get("/api/deepy/tools").status_code == 200
         h = client.get("/api/health").json()
         assert (
             h["app"]["name"] == "Antwan" and h["model"]["name"] == "Oris"
@@ -128,7 +127,6 @@ def test_tools_and_health():
         assert (
             h["antwan"] == h["oris"]
             and h["agent"] == h["oris"]
-            and h["deepy"] == h["oris"]
             and h["model"] == h["oris"]
         )  # compat aliases
 
@@ -172,7 +170,7 @@ def test_oris_migrates_antwan_tables_and_preferences(tmp_path, monkeypatch):
 
 def test_oris_llm_consolidated_to_one_default_model():
     """One env set, one chain (gpt-4o -> gpt-4o-mini -> local): a key alone
-    selects the defaults, legacy AGENT_/DEEPY_ env names are ignored,
+    selects the defaults, legacy AGENT_ env names are ignored,
     no key -> local planner."""
     import importlib
     import app.config as cfg
@@ -190,8 +188,6 @@ def test_oris_llm_consolidated_to_one_default_model():
         "OPENAI_API_KEY",
         "AGENT_LLM_MODEL",
         "AGENT_LLM_API_KEY",
-        "DEEPY_LLM_MODEL",
-        "DEEPY_LLM_API_KEY",
     ]
     saved = {k: os.environ.get(k) for k in keys}
 
@@ -207,13 +203,10 @@ def test_oris_llm_consolidated_to_one_default_model():
         for k in keys:
             os.environ.pop(k, None)
         os.environ["AGENT_LLM_MODEL"] = "legacy-ignored"
-        os.environ["DEEPY_LLM_API_KEY"] = "legacy"
         importlib.reload(cfg)
         assert cfg.ORIS_LLM_MODEL == "" and not oris.llm_configured()["configured"]
-        assert not hasattr(cfg, "DEEPY_LLM_MODEL")  # consolidated away
 
         os.environ.pop("AGENT_LLM_MODEL")
-        os.environ.pop("DEEPY_LLM_API_KEY")
         os.environ["ORIS_LLM_API_KEY"] = "test-key"
         importlib.reload(cfg)
         assert cfg.ORIS_LLM_MODEL == cfg.ORIS_LLM_MODEL_DEFAULT == "gpt-4o"
@@ -355,10 +348,9 @@ def test_agent_chat_series_request():
 
 def test_agent_discovers_models_and_alias_paths_still_work():
     with TestClient(app) as client:
-        # backward-compat alias routes (/api/agent/*, /api/deepy/*) still respond
+        # backward-compat alias routes (/api/agent/*) still respond
         assert client.get("/api/oris/tools").status_code == 200
         assert client.get("/api/agent/tools").status_code == 200
-        assert client.get("/api/deepy/tools").status_code == 200
         sid = new_session(client)
         out = send(client, sid, "Which models can recreate a video?")
         step = [s for s in out["steps"] if s["tool"] == "list_models"][0]
@@ -433,7 +425,7 @@ def test_agent_templates_preflight_inspect_and_regenerate():
 def test_antwan_lists_templates_and_remembers_default_template():
     with TestClient(app) as client:
         sid = new_session(client)
-        # list the named templates (Deepy-style per-tool templates)
+        # list the named templates (per-tool templates)
         out = send(client, sid, "What templates do you have?")
         step = [s for s in out["steps"] if s["tool"] == "list_templates"][0]
         assert step["status"] == "done" and "VACE Edit" in step["summary"], step
@@ -496,7 +488,7 @@ def test_antwan_recreates_previous_video_without_attachment():
     with TestClient(app) as client:
         _make_direct_video(client)
         sid = new_session(client)
-        # Deepy-style media reference: no upload needed, Oris resolves
+        # Media reference: no upload needed, Oris resolves
         # "the previous video" to the latest finished job's output.
         out = send(
             client, sid, "Recreate the previous video as a rainy neon night scene"
@@ -625,9 +617,6 @@ def test_oris_memory_store_and_api_delete():
             == []
         )
         assert client.delete(f"/api/oris/memories/{rec1['id']}").status_code == 404
-        assert (
-            client.get("/api/deepy/memories", params={"query": tag}).status_code == 200
-        )
     assert oris.forget_fact(text=f"codename {tag}") is None  # already gone
 
 
