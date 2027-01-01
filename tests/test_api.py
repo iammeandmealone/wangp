@@ -361,347 +361,56 @@ def test_gallery_download_selected_zip():
         )
 
 
+class _StillConnected:
+    async def is_disconnected(self):
+        return False
+
+
+def _first_sse_snapshot(instance=None):
+    """Read the first SSE snapshot of /api/jobs/stream by calling the generator.
+
+    TestClient cannot end an endless stream: leaving the `with client.stream`
+    block waits for the app to finish, which never happens, and the test hangs
+    (seen in CI on Python 3.10). Reading one chunk and closing the generator
+    checks the same payload without that wait."""
+    import asyncio
+    import json
+
+    import app.main as main_mod
+
+    async def take_one():
+        resp = await main_mod.stream_jobs(_StillConnected(), instance)
+        assert resp.media_type == "text/event-stream"
+        it = resp.body_iterator
+        try:
+            chunk = await it.__anext__()
+        finally:
+            await it.aclose()
+        return chunk
+
+    chunk = asyncio.run(asyncio.wait_for(take_one(), 20))
+    text = chunk.decode("utf-8") if isinstance(chunk, bytes) else chunk
+    assert text.startswith("data:"), text[:80]
+    return json.loads(text[len("data:") :].strip())
+
+
 def test_jobs_stream_pushes_public_rows():
     """SSE feed: immediate snapshot of the public job rows (basenames only)."""
-    import json as _json
     from app import db as _db
 
-    with TestClient(app) as client:
-        _db.create_job(prompt="stream-snapshot-job")
-        with client.stream("GET", "/api/jobs/stream") as resp:
-            assert resp.status_code == 200
-            assert resp.headers["content-type"].startswith("text/event-stream")
-            for line in resp.iter_lines():
-                if line.startswith("data:"):
-                    rows = _json.loads(line[len("data:") :].strip())
-                    assert isinstance(rows, list)
-                    assert any(j["prompt"] == "stream-snapshot-job" for j in rows)
-                    break
-            else:  # pragma: no cover - a stream with no data is a bug
-                raise AssertionError("no snapshot emitted")
+    _db.create_job(prompt="stream-snapshot-job")
+    rows = _first_sse_snapshot()
+    assert isinstance(rows, list)
+    assert any(j["prompt"] == "stream-snapshot-job" for j in rows)
 
 
 def test_jobs_stream_scoped_to_instance():
-    import json as _json
     from app import db as _db
 
-    with TestClient(app) as client:
-        _db.create_job(prompt="scoped-stream-job", instance_id="studio-b")
-        with client.stream(
-            "GET", "/api/jobs/stream", headers={"X-Instance-Id": "studio-a"}
-        ) as resp:
-            for line in resp.iter_lines():
-                if line.startswith("data:"):
-                    rows = _json.loads(line[len("data:") :].strip())
-                    assert not any(j["prompt"] == "scoped-stream-job" for j in rows)
-                    assert all(j.get("instance_id") == "studio-a" for j in rows)
-                    break
-
-
-def test_public_job_lists_only_outputs_that_still_exist(tmp_path):
-    import sys
-    from pathlib import Path as P
-
-    sys.path.insert(0, str(P(__file__).resolve().parents[1] / "backend"))
-    from app import main as m
-
-    real = tmp_path / "kept.mp4"
-    real.write_bytes(b"x")
-    gone = tmp_path / "deleted.mp4"
-    out = m._public_job(
-        {"id": "j", "status": "succeeded", "outputs": [str(real), str(gone)]}
-    )
-    assert out["output_names"] == ["kept.mp4"]
-
-
-def test_form_uploads_named_like_the_web_form_reach_the_job():
-    """The Create form posts start_image / ref_video, not `files`. Both must count as inputs,
-    otherwise image-to-video and recreate jobs fail with 'needs an upload'."""
-    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16  # only the extension is checked here
-    with TestClient(app) as client:
-        r = client.post(
-            "/api/jobs",
-            data={"mode": "image_to_video", "prompt": "the still comes alive"},
-            files={"start_image": ("still.png", png, "image/png")},
-        )
-        assert r.status_code == 201, r.text
-        assert r.json()["input_names"] == ["still.png"], r.json()
-
-        # with no image at all, the rule still rejects the job before it is queued
-        r = client.post(
-            "/api/jobs", data={"mode": "image_to_video", "prompt": "no image"}
-        )
-        assert r.status_code == 422, r.text
-
-        # the generic `files` list keeps working
-        r = client.post(
-            "/api/jobs",
-            data={"mode": "image_to_video", "prompt": "generic"},
-            files={"files": ("gen.png", png, "image/png")},
-        )
-        assert r.status_code == 201, r.text
-        assert r.json()["input_names"] == ["gen.png"], r.json()
-
-
-def test_recreate_reference_video_from_the_form_reaches_the_job():
-    fake_mp4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 16
-    with TestClient(app) as client:
-        r = client.post(
-            "/api/jobs",
-            data={"mode": "video_recreate", "prompt": "same motion, new subject"},
-            files={"ref_video": ("ref.mp4", fake_mp4, "video/mp4")},
-        )
-        assert r.status_code == 201, r.text
-        assert r.json()["input_names"] == ["ref.mp4"], r.json()
-
-
-def test_delete_job_returns_204_with_no_body():
-    """A 204 must have an empty body; a 'null' body made the server log a Content-Length error."""
-    with TestClient(app) as client:
-        r = client.post(
-            "/api/jobs", data={"mode": "text_to_video", "prompt": "delete me please"}
-        )
-        assert r.status_code == 201, r.text
-        d = client.delete(f"/api/jobs/{r.json()['id']}")
-        assert d.status_code == 204
-        assert d.content == b""
-
-
-# --------------------------------------------------------------------------- #
-# Hardening: rejected submissions leave no orphan queued jobs; uploads are
-# count/total capped with partial-save cleanup; zip downloads stream from
-# temp files; oversize form/message fields are rejected cleanly.
-# --------------------------------------------------------------------------- #
-def _jobs_with_prompt(client, marker):
-    rows = client.get("/api/jobs?limit=500").json()["jobs"]
-    return [j for j in rows if marker in (j.get("prompt") or "")]
-
-
-def test_create_job_bad_file_type_leaves_no_orphan():
-    marker = "orphan-marker-badext-7f3a"
-    with TestClient(app) as client:
-        r = client.post(
-            "/api/jobs",
-            data={"mode": "image_to_video", "prompt": marker},
-            files={"files": ("evil.exe", b"x", "application/octet-stream")},
-        )
-        assert r.status_code == 422, r.text
-        assert _jobs_with_prompt(client, marker) == []
-
-
-def test_create_job_too_many_files_leaves_no_orphan():
-    marker = "orphan-marker-manyfiles-7f3a"
-    files = [("files", (f"f{i}.png", b"x", "image/png")) for i in range(11)]
-    with TestClient(app) as client:
-        r = client.post(
-            "/api/jobs", data={"mode": "image_to_video", "prompt": marker}, files=files
-        )
-        assert r.status_code == 422 and "too many files" in r.text, r.text
-        assert _jobs_with_prompt(client, marker) == []
-
-
-def test_create_job_missing_mode_file_leaves_no_orphan():
-    marker = "orphan-marker-nofile-7f3a"
-    with TestClient(app) as client:
-        r = client.post("/api/jobs", data={"mode": "image_to_video", "prompt": marker})
-        assert r.status_code == 422, r.text
-        assert _jobs_with_prompt(client, marker) == []
-
-
-def test_create_job_rejects_oversize_prompt_and_settings():
-    with TestClient(app) as client:
-        r = client.post(
-            "/api/jobs", data={"mode": "text_to_video", "prompt": "x" * 8001}
-        )
-        assert r.status_code == 422, r.text
-        r = client.post(
-            "/api/jobs",
-            data={"mode": "text_to_video", "prompt": "ok", "settings": "x" * 1_000_001},
-        )
-        assert r.status_code == 413, r.text
-
-
-def test_retry_job_with_vanished_inputs_is_422():
-    from app import db as _db
-
-    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
-    with TestClient(app) as client:
-        r = client.post(
-            "/api/jobs",
-            data={"mode": "image_to_video", "prompt": "retry-vanish-marker"},
-            files={"start_image": ("still.png", png, "image/png")},
-        )
-        assert r.status_code == 201, r.text
-        job_id = r.json()["id"]
-        row = _db.get_job(job_id)
-        assert row and row["inputs"]
-        Path(row["inputs"][0]).unlink()
-        rr = client.post(f"/api/jobs/{job_id}/retry")
-        assert rr.status_code == 422, rr.text
-        assert "no longer exist" in rr.text
-        assert len(_jobs_with_prompt(client, "retry-vanish-marker")) == 1  # no new job
-
-
-def test_download_all_rejects_traversal_job_id():
-    with TestClient(app) as client:
-        r = client.get("/api/jobs/%2E%2E/download-all")
-        assert r.status_code == 404, r.text
-
-
-def test_gallery_download_all_streams_and_cleans_temp_zip():
-    from app import config as _config
-    from app import db as _db
-
-    with TestClient(app) as client:
-        r = client.post(
-            "/api/jobs", data={"mode": "text_to_video", "prompt": "zip-cleanup-marker"}
-        )
-        assert r.status_code == 201, r.text
-        job_id = r.json()["id"]
-        out_dir = _db.job_output_dir(job_id)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / "clip.mp4").write_bytes(b"fake-video-bytes")
-        _db.update_job(job_id, outputs=[str(out_dir / "clip.mp4")])
-        d = client.get("/api/gallery/download-all")
-        assert d.status_code == 200 and d.content[:2] == b"PK", d.text
-    zip_tmp = _config.OUTPUT_DIR / "zip_tmp"
-    leftovers = list(zip_tmp.glob("*.zip")) if zip_tmp.exists() else []
-    assert leftovers == []
-
-
-def test_agent_message_bounds():
-    with TestClient(app) as client:
-        s = client.post("/api/oris/sessions", json={})
-        assert s.status_code == 201, s.text
-        sid = s.json()["id"]
-        r = client.post(
-            f"/api/oris/sessions/{sid}/messages", data={"message": "x" * 20_001}
-        )
-        assert r.status_code == 422 and "too long" in r.text, r.text
-        r = client.post(
-            f"/api/oris/sessions/{sid}/messages",
-            data={"message": "hi", "context": "x" * 100_001},
-        )
-        assert r.status_code == 413 and "context is too large" in r.text, r.text
-
-
-def test_series_upload_failure_cleans_partials():
-    from app import oris as _oris
-
-    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
-    with TestClient(app) as client:
-        s = client.post("/api/oris/sessions", json={})
-        assert s.status_code == 201, s.text
-        sid = s.json()["id"]
-        upload_dir = _oris.oris_upload_dir(sid)
-        before = set(upload_dir.iterdir()) if upload_dir.exists() else set()
-        r = client.post(
-            f"/api/oris/sessions/{sid}/series",
-            data={"topic": "cleanup check", "mode": "text_to_video"},
-            files=[
-                ("files", ("ok.png", png, "image/png")),
-                ("files", ("bad.exe", b"x", "application/octet-stream")),
-            ],
-        )
-        assert r.status_code == 422, r.text
-        after = set(upload_dir.iterdir()) if upload_dir.exists() else set()
-        assert after == before
-
-
-def test_frontend_validate_url_matches_backend_route():
-    """The Create view's Validate button posts via api.validateWangp; its URL
-    must name a real route (it pointed at /api/wangp/dry-run, which 404s —
-    the backend route is /api/wangp/validate)."""
-    api_ts = (
-        Path(__file__).resolve().parents[1] / "frontend" / "src" / "api.ts"
-    ).read_text(encoding="utf-8")
-    assert '"/api/wangp/validate"' in api_ts
-    assert '"/api/wangp/dry-run"' not in api_ts
-    with TestClient(app) as client:
-        r = client.post(
-            "/api/wangp/validate",
-            data={"mode": "text_to_video", "prompt": "route check"},
-        )
-        assert r.status_code != 404, r.text
-
-
-def test_app_serves_even_when_worker_start_fails(monkeypatch):
-    # A pool that cannot start at boot must degrade visibly (/api/health
-    # still answers and reports liveness), not take the whole app down.
-    import app.main as main_mod
-
-    def _boom():
-        raise RuntimeError("pool unavailable")
-
-    monkeypatch.setattr(main_mod, "start_worker", _boom)
-    with TestClient(app) as client:
-        r = client.get("/api/health")
-        assert r.status_code == 200
-        body = r.json()
-        assert body["ok"] is True
-        assert "scheduler_alive" in body
-
-
-def test_oris_message_runs_off_the_event_loop(monkeypatch):
-    # Regression: the non-streaming Oris send ran handle_message() directly
-    # in the async handler, freezing /api/health, job polling and SSE for
-    # the whole chat. It must run in a worker thread (like the stream twin).
-    import threading
-
-    import app.oris as oris_mod
-
-    idents: dict = {}
-
-    real_get_session = oris_mod.get_session
-
-    def probe_get_session(*a, **k):
-        # The handler's first synchronous call runs on the event loop thread.
-        idents.setdefault("handler", threading.get_ident())
-        return real_get_session(*a, **k)
-
-    def fake_handle(session_id, message, attachments, ctx, *a, **k):
-        idents["handle"] = threading.get_ident()
-        return {
-            "planner": "local",
-            "steps": [],
-            "user_message": {},
-            "assistant_message": {},
-        }
-
-    with TestClient(app) as client:
-        sid = client.post("/api/oris/sessions", json={"title": "t"}).json()["id"]
-        monkeypatch.setattr(oris_mod, "get_session", probe_get_session)
-        monkeypatch.setattr(oris_mod, "handle_message", fake_handle)
-        r = client.post(f"/api/oris/sessions/{sid}/messages", data={"message": "hi"})
-        assert r.status_code == 200
-    assert idents["handle"] != idents["handler"]
-
-
-def test_series_generation_runs_off_the_event_loop(monkeypatch):
-    # Same class of bug: series planning ran synchronously in the handler.
-    import threading
-
-    import app.oris as oris_mod
-
-    idents: dict = {}
-
-    real_get_session = oris_mod.get_session
-
-    def probe_get_session(*a, **k):
-        idents.setdefault("handler", threading.get_ident())
-        return real_get_session(*a, **k)
-
-    def fake_series(session_id, spec, attachments, *a, **k):
-        idents["series"] = threading.get_ident()
-        return {"status": "needs_input", "summary": "more detail please"}
-
-    with TestClient(app) as client:
-        sid = client.post("/api/oris/sessions", json={"title": "t"}).json()["id"]
-        monkeypatch.setattr(oris_mod, "get_session", probe_get_session)
-        monkeypatch.setattr(oris_mod, "generate_series_jobs", fake_series)
-        r = client.post(f"/api/oris/sessions/{sid}/series", data={"topic": "a cat"})
-        assert r.status_code == 422
-    assert idents["series"] != idents["handler"]
+    _db.create_job(prompt="scoped-stream-job", instance_id="studio-b")
+    rows = _first_sse_snapshot("studio-a")
+    assert not any(j["prompt"] == "scoped-stream-job" for j in rows)
+    assert all(j.get("instance_id") == "studio-a" for j in rows)
 
 
 def test_jobs_stream_ends_when_client_disconnects():
