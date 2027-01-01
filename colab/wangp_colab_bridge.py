@@ -43,6 +43,7 @@ import os
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -94,28 +95,68 @@ def _rewrite_settings_paths(settings: dict, in_dir: Path) -> dict:
     return settings
 
 
-def _stop_proc(proc) -> None:
-    """Terminate a WanGP process and reap it (kill if it ignores SIGTERM),
-    so a cancelled job never leaves a lingering wgp.py holding the GPU."""
-    if proc is None or proc.poll() is not None:
+def _proc_group_id(proc) -> int | None:
+    """The process group of a start_new_session child (= its pid), or None
+    where groups are unavailable. Retries briefly: setsid happens in the
+    child between fork and exec, so an immediate getpgid can still return
+    OUR group — signaling that would kill the bridge itself."""
+    getpgid = getattr(os, "getpgid", None)
+    if getpgid is None:
+        return None
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            pgid = getpgid(proc.pid)
+        except OSError:
+            return None
+        if pgid == proc.pid:
+            return pgid
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.01)
+
+
+def _signal_group(pgid: int | None, sig) -> None:
+    if pgid is None:
         return
     try:
-        proc.terminate()
-    except Exception:
-        pass
-    try:
-        proc.wait(timeout=10)
+        os.killpg(pgid, sig)
+    except OSError:
+        pass  # group already gone (or not ours to signal)
+
+
+def _stop_proc(proc, pgid: int | None = None) -> None:
+    """Terminate a WanGP process GROUP and reap the leader (SIGTERM the
+    group, SIGKILL whatever ignores it, then sweep stragglers), so a
+    cancelled/timed-out job never leaves lingering wgp.py children
+    holding the GPU. With pgid=None only the leader is signaled. Safe to
+    call on an already-dead leader when pgid is known: it just sweeps."""
+    if proc is None:
         return
-    except Exception:
-        pass
-    try:
-        proc.kill()
-    except Exception:
-        pass
-    try:
-        proc.wait(timeout=5)
-    except Exception:
-        pass
+    if proc.poll() is None:
+        if pgid is not None:
+            _signal_group(pgid, signal.SIGTERM)
+        else:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        try:
+            proc.wait(timeout=10)
+        except Exception:
+            if pgid is not None:
+                _signal_group(pgid, signal.SIGKILL)
+            else:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+    # Sweep group members that ignored SIGTERM or outlived the leader.
+    _signal_group(pgid, signal.SIGKILL)
 
 
 def _env_float(name: str, default: float) -> float:
@@ -279,7 +320,9 @@ def create_app(
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
+            start_new_session=True,  # own process group: stop reaches children
         )
+        pgid = _proc_group_id(proc)
         with lock:
             rec["proc"] = proc
         tail: deque[str] = deque(maxlen=30)
@@ -304,16 +347,20 @@ def create_app(
         try:
             while True:
                 if rec["cancel"].is_set():
-                    _stop_proc(proc)
+                    _stop_proc(proc, pgid)
                     raise InterruptedError("cancelled")
                 if job_timeout and time.monotonic() - started > job_timeout:
-                    _stop_proc(proc)
+                    _stop_proc(proc, pgid)
                     raise RuntimeError(
                         f"WanGP timed out after {int(job_timeout)}s: {_tail_text()}"
                     )
                 try:
                     line = line_q.get(timeout=0.2)
                 except queue.Empty:
+                    if proc.poll() is not None:
+                        # Leader exited but a child still holds the stdout
+                        # pipe open: EOF may never come — reap and sweep.
+                        break
                     continue
                 if line is None:
                     break
@@ -328,6 +375,7 @@ def create_app(
         finally:
             with lock:
                 rec["proc"] = None
+            _stop_proc(proc, pgid)  # sweep any group stragglers (no-op if gone)
         if rec["cancel"].is_set():
             raise InterruptedError("cancelled")
         if code != 0:
