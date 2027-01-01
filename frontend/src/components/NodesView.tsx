@@ -3,7 +3,7 @@ import { App as AntApp, Button, Drawer, Input, InputNumber, Popconfirm, Select, 
 import { motion, Reorder, useDragControls } from "framer-motion";
 import { ArrowDown, ArrowUp, GripVertical, Play, Plus, Save, Trash2 } from "lucide-react";
 import { api } from "../api";
-import { EmptyState } from "./ui";
+import { EmptyState, SkeletonCards } from "./ui";
 import type { NodeBlock, NodeBlockSpec, NodeCheck, NodeGraph, NodeKinds, NodeParamSpec, NodeRun } from "../types";
 
 type Block = NodeBlock & { id: string };
@@ -796,7 +796,7 @@ export default function NodesView({ onOpenJobs }: NodesViewProps) {
         className="nodes-drawer"
       >
         {kindsState === "loading" ? (
-          <EmptyState description="Loading blocks…" />
+          <SkeletonCards count={3} />
         ) : kindsState === "error" ? (
           <EmptyState description="Couldn't load blocks">
             <Button onClick={loadKinds}>Retry</Button>

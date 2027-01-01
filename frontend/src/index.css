@@ -238,6 +238,26 @@ body .ant-tag { border-radius: 999px; font-weight: 600; }
 }
 .empty-illo svg { display: block; }
 .ant-empty-description { color: var(--text-tertiary); font-size: 14px; }
+/* skeleton loading cards: shimmer bars on the real card geometry */
+.skeleton-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.skeleton-card {
+  border: 1px solid var(--border); border-radius: 18px;
+  background: var(--surface); box-shadow: var(--shadow-card);
+  padding: 16px;
+}
+.skeleton-media { aspect-ratio: 16 / 9; border-radius: 12px; margin-bottom: 14px; }
+.skeleton-line { height: 12px; border-radius: 6px; margin-bottom: 10px; }
+.skeleton-line-title { width: 45%; height: 14px; }
+.skeleton-line-short { width: 65%; margin-bottom: 2px; }
+.skeleton-media, .skeleton-line {
+  background: linear-gradient(100deg, var(--hover-bg) 30%, var(--border-soft) 50%, var(--hover-bg) 70%);
+  background-size: 220% 100%;
+  animation: skeleton-shimmer 1.5s ease-in-out infinite;
+}
+@keyframes skeleton-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -20% 0; }
+}
 
 /* ---------- credentials / wangp panels ---------- */
 .credential-steps { margin: 0 0 16px; padding-left: 20px; color: var(--text-secondary); font-size: 13.5px; line-height: 1.75; }
@@ -305,7 +325,23 @@ body .ant-btn-primary:not(:disabled):hover { filter: brightness(1.07); }
 body .ant-btn-primary:not(:disabled):active { filter: brightness(0.97); }
 body .ant-btn-primary:disabled { opacity: 0.55; box-shadow: none; }
 /* progress bars + switches carry the same signature fill */
-body .ant-progress-bg { background: var(--accent-gradient); }
+body .ant-progress-bg {
+  background-image: var(--accent-gradient),
+    linear-gradient(115deg, transparent 35%, rgba(255, 255, 255, 0.35) 50%, transparent 65%);
+  background-size: 100% 100%, 220% 100%;
+  animation: progress-sheen 1.8s ease-in-out infinite;
+}
+@keyframes progress-sheen {
+  from { background-position: 0 0, 220% 0; }
+  to { background-position: 0 0, -20% 0; }
+}
+.wv-job-card .ant-progress-text { color: var(--fill-primary); font-weight: 700; }
+.wv-job-stage { display: inline-flex; align-items: center; gap: 7px; }
+.wv-job-stage::before {
+  content: ""; width: 7px; height: 7px; flex: none;
+  border-radius: 50%; background: var(--fill-primary);
+  animation: status-dot-pulse 1.6s ease-in-out infinite;
+}
 body .ant-switch.ant-switch-checked { background: var(--accent-gradient); }
 body .ant-btn-default {
   background: var(--surface);
@@ -1104,6 +1140,7 @@ html, body { overflow-x: clip; }
   html { scroll-behavior: auto; }
   .nodes-item, .nodes-run { transition: none !important; }
   .console-cursor { animation: none; }
+  .ant-progress-bg, .skeleton-media, .skeleton-line, .wv-job-stage::before { animation: none; }
   body .ant-btn, .wv-job-card, .wv-gallery-card, .wv-prompt-card,
   .wv-chat-composer, .mobile-tabbar button, .page-tabs .ant-tabs-tab {
     transition: none;

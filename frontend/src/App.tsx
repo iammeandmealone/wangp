@@ -297,6 +297,7 @@ export default function App() {
               element={
                 <JobsView
                   jobs={core.jobs}
+                  loading={core.jobsLoading}
                   onRefresh={core.loadJobs}
                   onCancel={core.cancelJob}
                   onRetry={core.retryJob}
@@ -308,7 +309,7 @@ export default function App() {
             />
             <Route
               path="/gallery"
-              element={<GalleryView jobs={core.jobs} onGoCreate={() => navigate("/create")} />}
+              element={<GalleryView jobs={core.jobs} loading={core.jobsLoading} onGoCreate={() => navigate("/create")} />}
             />
             <Route path="/flow" element={<NodesView onOpenJobs={() => navigate("/jobs")} />} />
             <Route

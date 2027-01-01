@@ -260,3 +260,26 @@ export function EmptyState({
     </Empty>
   );
 }
+
+/** Shimmer placeholder cards while a list loads — same geometry as the
+ * real job/gallery cards, so the layout doesn't jump when data lands. */
+export function SkeletonCards({
+  count = 4,
+  media = false,
+}: {
+  count?: number;
+  media?: boolean;
+}) {
+  return (
+    <div className="skeleton-grid" aria-hidden="true">
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className="skeleton-card">
+          {media ? <div className="skeleton-media" /> : null}
+          <div className="skeleton-line skeleton-line-title" />
+          <div className="skeleton-line" />
+          <div className="skeleton-line skeleton-line-short" />
+        </div>
+      ))}
+    </div>
+  );
+}

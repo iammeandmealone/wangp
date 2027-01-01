@@ -93,7 +93,9 @@ def test_nodes_delete_flow_is_confirmed_and_busy_guarded():
 def test_nodes_block_drawer_distinguishes_loading_error_and_empty():
     nodes = _read("components/NodesView.tsx")
     assert "kindsState" in nodes and "loadKinds" in nodes
-    assert "Loading blocks" in nodes and "Couldn't load blocks" in nodes
+    assert (
+        "SkeletonCards" in nodes and "Couldn't load blocks" in nodes
+    )  # loading != error != empty
     assert "Blocks are loading" not in nodes  # the old forever-loading text
     assert "EmptyState" in nodes
     # flow switching / renaming freezes while a run is in flight
@@ -527,3 +529,4 @@ def test_studio_theme_dark_mode_wiring():
         and 'reducedMotion="user"' in main
     )
     assert ".wv-advanced.ant-collapse" in css  # Create flagship surfaces
+    assert ".skeleton-card" in css and "progress-sheen" in css  # loading + progress

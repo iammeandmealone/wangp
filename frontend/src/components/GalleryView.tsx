@@ -5,7 +5,7 @@ import { DownloadOutlined, ExpandOutlined } from "@ant-design/icons";
 import { Images } from "lucide-react";
 
 import { api } from "../api";
-import { CopyButton, EmptyState, LazyVideo, ModeFilterSelect, PromptSearchInput, VIDEO_FILE_RE, useSessionState } from "./ui";
+import { CopyButton, EmptyState, SkeletonCards, LazyVideo, ModeFilterSelect, PromptSearchInput, VIDEO_FILE_RE, useSessionState } from "./ui";
 import type { Job } from "../types";
 
 interface GalleryItem {
@@ -17,12 +17,13 @@ interface GalleryItem {
 
 interface GalleryViewProps {
   jobs?: Job[];
+  loading?: boolean;
   onGoCreate?: () => void;
 }
 
 const { Paragraph } = Typography;
 
-export default function GalleryView({ jobs = [], onGoCreate }: GalleryViewProps) {
+export default function GalleryView({ jobs = [], loading = false, onGoCreate }: GalleryViewProps) {
   // Filters survive navigating away and back (session storage).
   const [modeFilter, setModeFilter] = useSessionState("wangp:gallery:mode", "all");
   const [search, setSearch] = useSessionState("wangp:gallery:search", "");
@@ -65,7 +66,9 @@ export default function GalleryView({ jobs = [], onGoCreate }: GalleryViewProps)
           Download all (ZIP)
         </Button>
       </div>
-      {items.length === 0 ? (
+      {loading && jobs.length === 0 ? (
+          <SkeletonCards count={6} media />
+        ) : items.length === 0 ? (
         hasCompleted ? (
           <EmptyState icon={<Images size={32} />} description="No videos match your search or filters">
             <Button onClick={() => { setSearch(""); setModeFilter("all"); }}>Clear search &amp; filters</Button>
