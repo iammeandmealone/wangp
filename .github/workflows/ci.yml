@@ -43,9 +43,6 @@ jobs:
     runs-on: ubuntu-latest
     # A hung test must fail the job quickly, not hold a runner for hours.
     timeout-minutes: 25
-    # Python 3.10 is non-blocking: its runs hang for reasons not yet diagnosed
-    # (see PR #36). 3.11 still gates the merge. Remove this line once 3.10 is fixed.
-    continue-on-error: ${{ matrix.python-version == '3.10' }}
     # run.sh and the README promise Python 3.10+; test both ends of that range.
     strategy:
       fail-fast: false
@@ -67,7 +64,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements-dev.txt
       - name: Tests
-        if: matrix.python-version != '3.10'
         # --timeout: one stuck test fails with its name instead of hanging the job.
         # -v: the last test printed is where a hang happened. If the run is still
         # going after 15 minutes, SIGABRT makes faulthandler dump every thread's
@@ -75,31 +71,8 @@ jobs:
         env:
           PYTHONFAULTHANDLER: "1"
         run: timeout -s ABRT 900 python -m pytest tests/ -v --timeout=300
-      # Python 3.10 hangs in CI for an unknown reason. Run each test file in its
-      # own process with its own limit, so a hang is reported against its file
-      # and the other files still run. Failures are annotated on the run.
-      - name: Tests per file (Python 3.10 hang diagnosis)
-        if: matrix.python-version == '3.10'
-        env:
-          PYTHONFAULTHANDLER: "1"
-        run: |
-          fails=0
-          for f in tests/test_*.py; do
-            echo "::group::$f"
-            # GitHub runs steps with `bash -e`: capture the code with || so one
-            # failing or hung file does not end the loop before the others run.
-            rc=0
-            timeout -s ABRT 240 python -m pytest "$f" -v --timeout=200 || rc=$?
-            echo "::endgroup::"
-            if [ "$rc" -ne 0 ]; then
-              echo "::error::$f exited $rc (1 = test failure, 124/134 = hang)"
-              fails=$((fails + 1))
-            fi
-          done
-          echo "Files failing or hanging: $fails"
-          test "$fails" -eq 0
       - name: Surface failure summary (annotations)
-        if: failure() && matrix.python-version != '3.10'
+        if: failure()
         continue-on-error: true
         run: |
           python -m pytest tests/ -q --tb=line 2>&1 | grep -E "^(FAILED|ERROR)" | head -10 \
