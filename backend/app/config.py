@@ -189,6 +189,11 @@ MAX_JOB_UPLOAD_FILES = 10  # per job form submission (see main._save_form_upload
 MAX_MESSAGE_CHARS = _env_int("WANGP_MAX_MESSAGE_CHARS", 20000)  # one chat message
 MAX_CONTEXT_CHARS = _env_int("WANGP_MAX_CONTEXT_CHARS", 100000)  # chat context JSON
 
+# Refuse new uploads/renders when the data volume has less than this free. The
+# alternative is a renderer dying mid-encode and a half-written file being served
+# as if it were finished.
+MIN_FREE_DISK_MB = _env_int("WANGP_MIN_FREE_DISK_MB", 1024)
+
 # Per-instance request limits for the two routes that spend real money: a chat
 # message can be several LLM round-trips plus GPU jobs, and each queued job
 # occupies the GPU for minutes. 0 disables a limit; the window is 60 s.

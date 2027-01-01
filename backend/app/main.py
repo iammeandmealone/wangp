@@ -30,6 +30,7 @@ from . import (
     config,
     credentials,
     db,
+    diskguard,
     llm,
     media_check,
     oris,
@@ -404,6 +405,14 @@ def health(
             "counts": db.status_counts(clean_instance),
         },
         "scheduler_alive": scheduler_alive(),
+        "disk": {
+            "free_mb": diskguard.free_bytes(config.DATA_DIR) // (1024 * 1024),
+            "min_free_mb": config.MIN_FREE_DISK_MB,
+            "low": diskguard.shortfall(
+                config.DATA_DIR, config.MIN_FREE_DISK_MB * 1024 * 1024
+            )
+            > 0,
+        },
         # The client validates uploads and message lengths with these instead
         # of hardcoding its own copies (they are env-overridable server-side).
         "limits": {
@@ -561,6 +570,19 @@ def _instance_scope(x_instance_id: str | None) -> str:
     )
 
 
+def _require_disk_space(purpose: str = "this") -> None:
+    """507 when the data volume is below the configured reserve."""
+    missing = diskguard.shortfall(config.DATA_DIR, config.MIN_FREE_DISK_MB * 1024 * 1024)
+    if missing <= 0:
+        return
+    have = diskguard.free_bytes(config.DATA_DIR) // (1024 * 1024)
+    raise HTTPException(
+        507,
+        f"not enough space on the studio's disk for {purpose}: {have} MB free, "
+        f"need at least {config.MIN_FREE_DISK_MB} MB. Delete old jobs to free it.",
+    )
+
+
 def _rate_limit(scope: str, limit: int, instance: str) -> None:
     """429 (with Retry-After) when this studio has spent its allowance.
 
@@ -615,9 +637,10 @@ async def create_job(
 ):
     files = _form_files(files, start_image, end_image, ref_video)
     instance = _instance_scope(x_instance_id)
-    # Budget check before any upload is written: a rejected request must not
-    # leave files behind, and a retry loop must not fill the GPU queue.
+    # Budget and space checks before any upload is written: a rejected request
+    # must not leave files behind, and a retry loop must not fill the GPU queue.
     _rate_limit("job", config.JOB_RATE_LIMIT, instance)
+    _require_disk_space("this job")
     extra = _validated_extra_settings(mode, prompt, files, settings, negative_prompt)
 
     # Stage uploads first and create the job row only once they validate:

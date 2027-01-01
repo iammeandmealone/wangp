@@ -152,7 +152,7 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/health` | Public: `{ok, auth_required, instance_id}`. With the key (or the media-session cookie): the full diagnostics — `{mode, wangp_root, wangp_found, queue, limits, oris:{planner,tools}}` |
+| `GET /api/health` | Public: `{ok, auth_required, instance_id}`. With the key (or the media-session cookie): the full diagnostics — `{mode, wangp_root, wangp_found, queue, disk, limits, oris:{planner,tools}}` |
 | `GET /api/models` | Suggested `model_type` ids (free text in UI) |
 | `GET /api/presets` | Custom video model presets (optional `?mode=` filter) |
 | `POST /api/jobs` (multipart) | Budgeted per studio (`WANGP_JOB_RATE_LIMIT`, default 30/min → `429` + `Retry-After`); `mode` (`text_to_video`\|`image_to_video`\|`video_recreate`), `prompt`, `negative_prompt`, `model_type`, `resolution`, `video_length`, `num_inference_steps`, `seed`, `settings` (JSON passthrough), `files[]` |
@@ -542,7 +542,7 @@ recorded in the chat session. Jobs carry `series_id`/`series_title`/`shot_index`
 ## Files
 
 ```
-backend/app/{main,config,db,pipeline,queue_worker,oris,nodes,credentials,errors,oscript,presets,models_catalog,pipeline_bundle}.py  API, config, SQLite, pipeline adapters, GPU queue, Oris (+script), flow backend, credentials, errors, presets, model catalog, bundle installer  (+ antwan/agent shims)
+backend/app/{main,config,db,pipeline,queue_worker,oris,nodes,credentials,errors,oscript,presets,models_catalog,pipeline_bundle}.py  API, config, SQLite, pipeline adapters, GPU queue, Oris (+script), flow backend, credentials, errors, presets, model catalog, bundle installer, media_check, ratelimit, diskguard  (+ antwan/agent shims)
 frontend/src/{main,App,theme}.tsx + index.css                  Ant Design UI (antd + @ant-design/x): job form, live jobs, Oris chat (Vite → dist/)
 tests/                                                pytest suite: API/Oris/nodes/pipeline end-to-end (ffmpeg stand-in + real bridge over HTTP) + contract/doc guards
 colab/                                             WanGP_Colab.ipynb + wangp_colab_bridge.py (runs inside a Colab GPU runtime)

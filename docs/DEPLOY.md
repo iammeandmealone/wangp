@@ -19,6 +19,7 @@ Copy `.env.example` to `.env` on the host and set at least:
 | `WANGP_COLAB_URL` | yes for generation | Bridge URL from the notebook. |
 | `WANGP_COLAB_TOKEN` | yes for generation | Bridge token you chose in the notebook. |
 | `ORIS_LLM_API_KEY` | no | Oris's brain (with `ORIS_LLM_MODEL`/`ORIS_LLM_BASE_URL`). Without a model configured, chat only replies with setup help — nothing is planned or generated. |
+| `WANGP_MIN_FREE_DISK_MB` | no | Refuse new jobs when the data volume has less free space than this (default 1024; `0` disables). |
 | `WANGP_CHAT_RATE_LIMIT` | no | Chat messages per minute per studio instance (default 30, `0` = unlimited). Chat can be several LLM round-trips plus GPU jobs each. |
 | `WANGP_JOB_RATE_LIMIT` | no | Job creations per minute per studio instance (default 30, `0` = unlimited). Each job holds the GPU for minutes. |
 | `WANGP_ALLOW_OPEN` | no | Set to `1` to run without `WANGP_API_KEY` **only** on a private network. |
@@ -103,6 +104,15 @@ Restore is the same copy in reverse, with the container stopped. A DB-only
 restore is fine too, but the outputs it references must exist or those job cards
 disappear (`output_names` lists only files that are still on disk).
 
+**Disk.** Nothing is pruned on a timer: every job keeps its inputs and outputs
+until you delete it, so the volume only grows. When free space drops below
+`WANGP_MIN_FREE_DISK_MB` (default 1024) the studio refuses *new* work with a
+`507` and a message saying how much is free — which is deliberate: the
+alternative is a renderer dying mid-encode and a truncated mp4 being served as
+if it were finished. `/api/health` reports `disk: {free_mb, min_free_mb, low}`,
+so a monitor can alert before anyone sees a 507. Free space by deleting old jobs
+in the Gallery (that deletes their files too).
+
 **Upgrade and roll back.** `git pull && docker compose up -d --build`. Schema
 migrations run automatically on startup and are additive (new columns/tables,
 existing rows preserved), so the previous image can read a database that a newer
@@ -135,6 +145,7 @@ and per-instance, so it resets on restart and is not shared between replicas
 | UI says the key is wrong on every page | Key typed differently, or the TLS proxy strips `X-API-Key` | Re-enter it on Setup; check the proxy forwards custom headers |
 | Jobs stay `queued` and `queue.workers_alive` is 0 | The queue thread died (see logs) | Restart the container; the boot requeue rebuilds the queue |
 | Jobs fail with "bridge unreachable" / timeouts | Colab notebook restarted, so the bridge URL changed | Copy the new URL/token from the notebook into Setup (or `.env`) |
+| `507 not enough space on the studio's disk` | The data volume is under `WANGP_MIN_FREE_DISK_MB` | Delete old jobs (Gallery → delete removes the files), or move `DATA_DIR` to a bigger volume |
 | `429 too many chat/job requests` | The per-studio budget is spent | Wait `Retry-After` seconds, or raise `WANGP_CHAT_RATE_LIMIT`/`WANGP_JOB_RATE_LIMIT` (a stuck UI retry loop is the usual cause) |
 | Chat replies with setup instructions instead of planning | No `ORIS_LLM_*` model configured | Check `model.last_error` in `/api/health`, then set the key/model |
 | Gallery downloads a ZIP, but not everything | The selection exceeds the archive caps (400 files / 8 GiB) | Download in two batches |
