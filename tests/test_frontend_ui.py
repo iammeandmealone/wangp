@@ -536,3 +536,4 @@ def test_studio_theme_dark_mode_wiring():
     assert (
         "1px solid var(--border-soft)" in css and ".nodes-dock" in css
     )  # fair hairlines
+    assert ".wv-session-list .empty-illo" in css  # Oris layout
