@@ -568,3 +568,54 @@ def test_bridge_main_requires_token_or_warns(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["wangp_colab_bridge.py", "--token", "from-cli"])
     bridge.main()
     assert seen["token"] == "from-cli"  # explicit flag beats env
+
+
+def test_colab_pipeline_rejects_too_many_files_locally(monkeypatch, tmp_path):
+    # Fail-fast mirror of BRIDGE_MAX_FILES (10): against an unreachable
+    # bridge URL, the local cap error (not "unreachable") proves the
+    # rejection happens before any network or multipart work.
+    monkeypatch.setattr(config, "WANGP_COLAB_URL", "http://127.0.0.1:9")
+    monkeypatch.setattr(config, "WANGP_COLAB_TOKEN", "")
+    files = []
+    for i in range(11):
+        p = tmp_path / f"in{i}.png"
+        p.write_bytes(b"x")
+        files.append(p)
+    try:
+        ColabPipeline().run(
+            _job("text_to_video"),
+            files,
+            tmp_path / "out",
+            lambda p, s: None,
+            lambda: False,
+        )
+        raise AssertionError("expected PipelineError for 11 input files")
+    except PipelineError as e:
+        assert "11 input files" in str(e) and "10-file limit" in str(e)
+    # At the cap the local check passes and the run reaches the bridge.
+    try:
+        ColabPipeline().run(
+            _job("text_to_video"),
+            files[:10],
+            tmp_path / "out",
+            lambda p, s: None,
+            lambda: False,
+        )
+        raise AssertionError("expected PipelineError for unreachable bridge")
+    except PipelineError as e:
+        assert "unreachable" in str(e)
+
+
+def test_colab_pipeline_rejects_oversize_settings_locally(monkeypatch, tmp_path):
+    # Fail-fast mirror of BRIDGE_MAX_SETTINGS_CHARS (1_000_000): the
+    # settings are built + serialized locally, so the cap error fires
+    # before the health round-trip (URL is unreachable on purpose).
+    monkeypatch.setattr(config, "WANGP_COLAB_URL", "http://127.0.0.1:9")
+    monkeypatch.setattr(config, "WANGP_COLAB_TOKEN", "")
+    job = _job("text_to_video")
+    job["prompt"] = "x" * 1_100_000
+    try:
+        ColabPipeline().run(job, [], tmp_path / "out", lambda p, s: None, lambda: False)
+        raise AssertionError("expected PipelineError for oversize settings")
+    except PipelineError as e:
+        assert "settings are" in str(e) and "1000000-char limit" in str(e)

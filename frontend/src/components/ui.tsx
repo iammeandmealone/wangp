@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Empty, Input, Select, Tag, message } from "antd";
 import { CopyOutlined } from "@ant-design/icons";
+import { Clapperboard } from "lucide-react";
 
 /**
  * Shared studio UI primitives — the single source of truth for job modes,
@@ -238,17 +239,47 @@ export function LazyVideo({
   );
 }
 
-/** Consistent empty state: standard padding, optional action(s) as children. */
+/** Consistent empty state: branded gradient illustration (per-view glyph
+ * via `icon`), optional action(s) as children. */
 export function EmptyState({
   description,
+  icon,
   children,
 }: {
   description: string;
+  icon?: React.ReactNode;
   children?: React.ReactNode;
 }) {
   return (
-    <Empty description={description} style={{ padding: "48px 0" }}>
+    <Empty
+      description={description}
+      style={{ padding: "48px 0" }}
+      image={<div className="empty-illo">{icon ?? <Clapperboard size={32} />}</div>}
+    >
       {children}
     </Empty>
+  );
+}
+
+/** Shimmer placeholder cards while a list loads — same geometry as the
+ * real job/gallery cards, so the layout doesn't jump when data lands. */
+export function SkeletonCards({
+  count = 4,
+  media = false,
+}: {
+  count?: number;
+  media?: boolean;
+}) {
+  return (
+    <div className="skeleton-grid" aria-hidden="true">
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className="skeleton-card">
+          {media ? <div className="skeleton-media" /> : null}
+          <div className="skeleton-line skeleton-line-title" />
+          <div className="skeleton-line" />
+          <div className="skeleton-line skeleton-line-short" />
+        </div>
+      ))}
+    </div>
   );
 }

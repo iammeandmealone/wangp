@@ -93,7 +93,9 @@ def test_nodes_delete_flow_is_confirmed_and_busy_guarded():
 def test_nodes_block_drawer_distinguishes_loading_error_and_empty():
     nodes = _read("components/NodesView.tsx")
     assert "kindsState" in nodes and "loadKinds" in nodes
-    assert "Loading blocks" in nodes and "Couldn't load blocks" in nodes
+    assert (
+        "SkeletonCards" in nodes and "Couldn't load blocks" in nodes
+    )  # loading != error != empty
     assert "Blocks are loading" not in nodes  # the old forever-loading text
     assert "EmptyState" in nodes
     # flow switching / renaming freezes while a run is in flight
@@ -517,5 +519,22 @@ def test_studio_theme_dark_mode_wiring():
     assert (
         ".wv-prompt-card::before" in css and "var(--shadow-lift)" in css
     )  # card system
+    assert ".wv-setup-wrap .ant-card" in css and ".studio-copilot::before" in css
     assert "--accent-gradient:" in css and "var(--accent-gradient)" in css
     assert "linear-gradient(45deg" in css  # the single signature gradient
+    assert ".ant-modal-content" in css and "background-clip: text" in css
+    assert (
+        ".empty-illo" in css
+        and "MotionConfig" in main
+        and 'reducedMotion="user"' in main
+    )
+    assert ".wv-advanced.ant-collapse" in css  # Create flagship surfaces
+    assert ".skeleton-card" in css and "progress-sheen" in css  # loading + progress
+    assert "color-mix" in css and ".nodes-dock" in css  # workshop surfaces
+    assert ".wv-toolbar .ant-select .ant-select-selector" in css  # toolbar surfaces
+    assert ".wv-chat-box .wv-msg-body" in css  # borderless bubbles in panel
+    assert (
+        "1px solid var(--border-soft)" in css and ".nodes-dock" in css
+    )  # fair hairlines
+    assert ".wv-session-list .empty-illo" in css  # Oris layout
+    assert ".wv-setup-wrap .ant-input" in css  # form wells

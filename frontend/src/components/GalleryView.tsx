@@ -2,9 +2,10 @@ import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { Button, Card, Col, Modal, Row, Space, Typography } from "antd";
 import { DownloadOutlined, ExpandOutlined } from "@ant-design/icons";
+import { Images } from "lucide-react";
 
 import { api } from "../api";
-import { CopyButton, EmptyState, LazyVideo, ModeFilterSelect, PromptSearchInput, VIDEO_FILE_RE, useSessionState } from "./ui";
+import { CopyButton, EmptyState, SkeletonCards, LazyVideo, ModeFilterSelect, PromptSearchInput, VIDEO_FILE_RE, useSessionState } from "./ui";
 import type { Job } from "../types";
 
 interface GalleryItem {
@@ -16,12 +17,13 @@ interface GalleryItem {
 
 interface GalleryViewProps {
   jobs?: Job[];
+  loading?: boolean;
   onGoCreate?: () => void;
 }
 
 const { Paragraph } = Typography;
 
-export default function GalleryView({ jobs = [], onGoCreate }: GalleryViewProps) {
+export default function GalleryView({ jobs = [], loading = false, onGoCreate }: GalleryViewProps) {
   // Filters survive navigating away and back (session storage).
   const [modeFilter, setModeFilter] = useSessionState("wangp:gallery:mode", "all");
   const [search, setSearch] = useSessionState("wangp:gallery:search", "");
@@ -58,19 +60,21 @@ export default function GalleryView({ jobs = [], onGoCreate }: GalleryViewProps)
         <Space wrap>
           <ModeFilterSelect value={modeFilter} onChange={setModeFilter} />
           <PromptSearchInput value={search} onChange={setSearch} />
-          <span>{items.length} {items.length === 1 ? "video" : "videos"}</span>
+          <span className="wv-toolbar-count">{items.length} {items.length === 1 ? "video" : "videos"}</span>
         </Space>
         <Button icon={<DownloadOutlined />} href="/api/gallery/download-all" download="antwan-gallery.zip">
           Download all (ZIP)
         </Button>
       </div>
-      {items.length === 0 ? (
+      {loading && jobs.length === 0 ? (
+          <SkeletonCards count={6} media />
+        ) : items.length === 0 ? (
         hasCompleted ? (
-          <EmptyState description="No videos match your search or filters">
+          <EmptyState icon={<Images size={32} />} description="No videos match your search or filters">
             <Button onClick={() => { setSearch(""); setModeFilter("all"); }}>Clear search &amp; filters</Button>
           </EmptyState>
         ) : (
-          <EmptyState description="Completed videos will appear here">
+          <EmptyState icon={<Images size={32} />} description="Completed videos will appear here">
             <Button type="primary" onClick={onGoCreate}>Create a video</Button>
           </EmptyState>
         )

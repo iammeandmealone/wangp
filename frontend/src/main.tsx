@@ -4,6 +4,7 @@ import { BrowserRouter, useLocation } from "react-router";
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { API_ERROR_EVENT } from "./api";
 import { App as AntApp, ConfigProvider, theme } from "antd";
+import { MotionConfig } from "framer-motion";
 import { ThemeProvider, useStudioTheme } from "./theme";
 import "antd/dist/reset.css";
 import App from "./App";
@@ -104,7 +105,9 @@ function ThemedRoot() {
         <QueryClientProvider client={queryClient}>
           <BrowserRouter>
             <RoutedErrorBoundary>
-              <App />
+              <MotionConfig reducedMotion="user">
+                <App />
+              </MotionConfig>
             </RoutedErrorBoundary>
           </BrowserRouter>
         </QueryClientProvider>

@@ -599,7 +599,7 @@ export function useAntwanCore(message: MessageInstance) {
   }), [credStatus, health, jobs]);
 
   return {
-    health, credStatus, models, presets, templates, jobs, liveJobs, loadJobs,
+    health, credStatus, models, presets, templates, jobs, jobsLoading: jobsQ.isPending, liveJobs, loadJobs,
     instanceId, switchInstance,
     apiKey, updateApiKey,
     submitting: createJobM.isPending, validating: validateM.isPending,

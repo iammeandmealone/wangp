@@ -6,10 +6,11 @@ import {
 import {
   DeleteOutlined, DownloadOutlined, ReloadOutlined, StopOutlined,
 } from "@ant-design/icons";
+import { ListVideo } from "lucide-react";
 
 import { api } from "../api";
 import {
-  CopyButton, EmptyState, JOB_STATUS_OPTIONS, JobStatusTag, LazyVideo,
+  CopyButton, EmptyState, SkeletonCards, JOB_STATUS_OPTIONS, JobStatusTag, LazyVideo,
   ModeFilterSelect, PromptSearchInput, VIDEO_FILE_RE, modeLabel, useSessionState,
 } from "./ui";
 import type { Job } from "../types";
@@ -18,6 +19,7 @@ const { Text, Paragraph } = Typography;
 
 interface JobsViewProps {
   jobs?: Job[];
+  loading?: boolean;
   onRefresh?: () => void;
   onCancel?: (id: string) => void | Promise<void>;
   onRetry?: (id: string) => void | Promise<void>;
@@ -28,6 +30,7 @@ interface JobsViewProps {
 
 export default function JobsView({
   jobs = [],
+  loading = false,
   onRefresh,
   onCancel,
   onRetry,
@@ -101,8 +104,10 @@ export default function JobsView({
         <Button icon={<ReloadOutlined />} onClick={() => onRefresh?.()}>Refresh</Button>
       </div>
 
-      {filtered.length === 0 ? (
-        <EmptyState description={jobs.length === 0 ? "No videos yet" : "No jobs match your filter"}>
+      {loading && jobs.length === 0 ? (
+        <SkeletonCards count={4} />
+      ) : filtered.length === 0 ? (
+        <EmptyState icon={<ListVideo size={32} />} description={jobs.length === 0 ? "No videos yet" : "No jobs match your filter"}>
           {jobs.length === 0 ? (
             <Button type="primary" onClick={() => onGoCreate?.()}>Create your first video</Button>
           ) : (
