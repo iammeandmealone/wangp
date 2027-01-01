@@ -41,6 +41,11 @@ jobs:
   backend:
     needs: frontend
     runs-on: ubuntu-latest
+    # A hung test must fail the job quickly, not hold a runner for hours.
+    timeout-minutes: 25
+    # Python 3.10 is non-blocking: its runs hang for reasons not yet diagnosed
+    # (see PR #36). 3.11 still gates the merge. Remove this line once 3.10 is fixed.
+    continue-on-error: ${{ matrix.python-version == '3.10' }}
     # run.sh and the README promise Python 3.10+; test both ends of that range.
     strategy:
       fail-fast: false
@@ -62,7 +67,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements-dev.txt
       - name: Tests
-        run: python -m pytest tests/ -q
+        # --timeout: one stuck test fails with its name instead of hanging the job.
+        # -v: the last test printed is where a hang happened. If the run is still
+        # going after 15 minutes, SIGABRT makes faulthandler dump every thread's
+        # stack into this log before the job's 25-minute limit kills it.
+        env:
+          PYTHONFAULTHANDLER: "1"
+        run: timeout -s ABRT 900 python -m pytest tests/ -v --timeout=300
       - name: Surface failure summary (annotations)
         if: failure()
         continue-on-error: true

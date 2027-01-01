@@ -5,3 +5,4 @@ pytest
 # starlette's TestClient (used by tests/ via fastapi.testclient) imports
 # httpx2; plain httpx is only a deprecated fallback there.
 httpx2>=2.0
+pytest-timeout>=2.3
