@@ -577,3 +577,23 @@ def test_saas_billing_card():
 
     css = _read("index.css")
     assert ".billing-usage-track" in css
+
+
+def test_saas_admin_panel_and_history():
+    # Admin panel + usage-history bars: API methods, components, Setup mount.
+    api_src = _read("api.ts")
+    assert "/api/admin/users" in api_src and "/api/admin/overview" in api_src
+    assert "usage-history" in api_src
+
+    admin = _read("components/AdminView.tsx")
+    assert "Instance admin" in admin and "Grant Pro" in admin
+    assert "authHeaders" in admin  # silent probe: invisible to non-admins
+
+    card = _read("components/BillingCard.tsx")
+    assert "billing-history-bar" in card and "usageHistory" in card
+
+    setup = _read("components/SetupView.tsx")
+    assert "AdminView" in setup
+
+    css = _read("index.css")
+    assert ".admin-stat" in css and ".billing-history-bars" in css

@@ -169,6 +169,31 @@ export interface Subscription {
   };
 }
 
+export interface AdminUser {
+  id: number;
+  email: string;
+  is_admin: boolean;
+  is_disabled: boolean;
+  created_at?: string;
+  plan: string;
+  subscription_status: string;
+  jobs_today: number;
+}
+
+export interface AdminOverview {
+  users: number;
+  admins: number;
+  disabled: number;
+  pro_subscriptions: number;
+  jobs_today: number;
+}
+
+export interface UsageDay {
+  date: string;
+  jobs: number;
+  oris_messages: number;
+}
+
 export interface Health {
   ok?: boolean;
   queue?: {

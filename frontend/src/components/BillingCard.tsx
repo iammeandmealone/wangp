@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Button, Card, Tag, Typography } from "antd";
 import { api } from "../api";
-import type { Subscription } from "../types";
+import type { Subscription, UsageDay } from "../types";
 
 function UsageRow({ label, used, limit }: { label: string; used: number; limit: number }) {
   const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
@@ -27,6 +27,7 @@ function UsageRow({ label, used, limit }: { label: string; used: number; limit: 
  */
 export default function BillingCard() {
   const [sub, setSub] = useState<Subscription | null>(null);
+  const [history, setHistory] = useState<UsageDay[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -35,6 +36,7 @@ export default function BillingCard() {
       const health = await api.health();
       if (!health.user_auth_required) return;
       setSub(await api.subscription());
+      setHistory((await api.usageHistory(7)).days);
     } catch {
       /* Stay quiet: the login gate / App-level handling owns auth errors. */
     }
@@ -59,6 +61,7 @@ export default function BillingCard() {
   };
 
   const periodEnd = sub.period_end ? new Date(sub.period_end) : null;
+  const historyMax = history ? Math.max(1, ...history.map((d) => d.jobs)) : 1;
 
   return (
     <Card
@@ -92,6 +95,24 @@ export default function BillingCard() {
       {error && (
         <div className="login-error" role="alert" style={{ marginTop: 10 }}>
           {error}
+        </div>
+      )}
+
+      {history && history.length > 0 && (
+        <div className="billing-history">
+          <div className="billing-usage-head">
+            <span>Video jobs — last 7 days</span>
+          </div>
+          <div className="billing-history-bars">
+            {history.map((d) => (
+              <div
+                key={d.date}
+                className="billing-history-bar"
+                title={`${d.date}: ${d.jobs} jobs · ${d.oris_messages} Oris messages`}
+                style={{ height: `${Math.max(8, Math.round((d.jobs / historyMax) * 100))}%` }}
+              />
+            ))}
+          </div>
         </div>
       )}
 

@@ -29,9 +29,7 @@ def client():
 
 def _register(client, tag, password="password123"):
     email = f"{tag}-{uuid.uuid4().hex[:8]}@example.com"
-    r = client.post(
-        "/api/auth/register", json={"email": email, "password": password}
-    )
+    r = client.post("/api/auth/register", json={"email": email, "password": password})
     assert r.status_code == 201, r.text
     body = r.json()
     return body["user"], body["token"]
@@ -152,9 +150,7 @@ def test_expired_reset_token_rejected(client):
     user, _token = _register(client, "expired")
     raw = "manual-token-" + uuid.uuid4().hex
     past = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
-    db.store_password_reset(
-        user["id"], hashlib.sha256(raw.encode()).hexdigest(), past
-    )
+    db.store_password_reset(user["id"], hashlib.sha256(raw.encode()).hexdigest(), past)
     r = client.post(
         "/api/auth/reset-password",
         json={"token": raw, "password": "brand-new-password"},

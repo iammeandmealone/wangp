@@ -6,6 +6,7 @@ import { ApiOutlined, SendOutlined } from "@ant-design/icons";
 import { CopyButton } from "./ui";
 import { api } from "../api";
 import BillingCard from "./BillingCard";
+import AdminView from "./AdminView";
 import type { BridgeResult, LlmResult } from "../store/useAntwanCore";
 import type { Credentials, PipelineBundleStatus } from "../types";
 
@@ -432,6 +433,7 @@ export default function SetupView({
         </Card>
       )}
       <BillingCard />
+      <AdminView />
     </div>
   );
 }

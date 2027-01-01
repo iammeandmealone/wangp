@@ -1,8 +1,8 @@
 // Typed API client for the Antwan FastAPI backend.
 import type {
   Credentials, Health, Job, ModelInfo, NodeBlock, NodeCheck, NodeGraph, NodeRun,
-  NodeKinds, OrisSession, OrisTemplate, PipelineBundleStatus, PlanInfo, Preset,
-  Subscription, User,
+  AdminOverview, AdminUser, NodeKinds, OrisSession, OrisTemplate,
+  PipelineBundleStatus, PlanInfo, Preset, Subscription, UsageDay, User,
 } from "./types";
 
 const INSTANCE_STORAGE = "antwan.instanceId";
@@ -229,6 +229,19 @@ export const api = {
       body: JSON.stringify({ plan }),
     }),
   cancelBilling: () => apiJson<Subscription>("/api/billing/cancel", { method: "POST" }),
+  usageHistory: (days = 7) =>
+    apiJson<{ days: UsageDay[] }>(`/api/billing/usage-history?days=${days}`),
+  adminUsers: () => apiJson<{ users: AdminUser[] }>("/api/admin/users"),
+  adminOverview: () => apiJson<AdminOverview>("/api/admin/overview"),
+  adminSetPlan: (userId: number, plan: string) =>
+    apiJson<Subscription>(`/api/admin/users/${userId}/plan`, {
+      method: "POST",
+      body: JSON.stringify({ plan }),
+    }),
+  adminDisable: (userId: number) =>
+    apiJson<{ ok: boolean }>(`/api/admin/users/${userId}/disable`, { method: "POST" }),
+  adminEnable: (userId: number) =>
+    apiJson<{ ok: boolean }>(`/api/admin/users/${userId}/enable`, { method: "POST" }),
   models: () => apiJson<ModelInfo[] | { models?: ModelInfo[] }>("/api/models"),
   presets: () => apiJson<Preset[] | Record<string, unknown>>("/api/presets"),
   templates: () => apiJson<OrisTemplate[] | { templates?: OrisTemplate[] }>("/api/oris/templates"),
