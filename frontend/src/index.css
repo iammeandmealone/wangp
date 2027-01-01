@@ -156,12 +156,12 @@ body .ant-tag { border-radius: 999px; font-weight: 600; }
 .page-tabs .ant-tabs-nav::before { border-bottom: none; }
 .page-tabs .ant-tabs-tab { padding: 7px 16px; border-radius: 9px; margin: 0 2px; }
 .page-tabs .ant-tabs-tab-btn { color: var(--text-secondary); font-size: 15px; font-weight: 600; transition: color 0.15s ease; }
-.page-tabs .ant-tabs-tab:hover .ant-tabs-tab-btn { color: var(--text-primary); }
+.page-tabs .ant-tabs-tab:not(.ant-tabs-tab-active):hover .ant-tabs-tab-btn { color: var(--text-primary); }
 .page-tabs .ant-tabs-tab.ant-tabs-tab-active {
-  background: var(--surface);
-  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.10);
+  background: var(--accent-gradient);
+  box-shadow: var(--accent-shadow);
 }
-.page-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn { color: var(--text-primary); }
+.page-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn { color: var(--text-on-fill); }
 .page-tabs .ant-tabs-ink-bar { display: none; }
 
 /* ---------- create form ---------- */
@@ -200,7 +200,7 @@ body .ant-tag { border-radius: 999px; font-weight: 600; }
 .submit-btn {
   height: 50px !important;
   font-size: 16px !important; font-weight: 700 !important;
-  border-radius: 12px !important;
+  border-radius: 999px !important;
 }
 
 /* ---------- jobs ---------- */
@@ -1084,4 +1084,23 @@ html, body { overflow-x: clip; }
 @keyframes status-dot-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
+}
+
+/* ---------- coherence pass: pill controls + floating surfaces ---------- */
+/* every button is a pill now (primaries already were); the dashed upload
+   slots keep their gentler radius via higher-specificity rules above */
+body .ant-btn { border-radius: 999px; }
+/* floating surfaces join the card system */
+body .ant-modal-content { border-radius: 20px; box-shadow: var(--shadow-lift); }
+body .ant-dropdown-menu { border-radius: 16px; box-shadow: var(--shadow-lift); }
+body .ant-dropdown-menu-item { border-radius: 10px; }
+body .ant-popover-inner { border-radius: 16px; box-shadow: var(--shadow-lift); }
+body .ant-tooltip-inner { border-radius: 999px; padding: 5px 12px; }
+body .ant-message-notice-content { border-radius: 999px; box-shadow: var(--shadow-lift); }
+/* gradient wordmark */
+.studio-brand-name, .brand-name {
+  background: var(--accent-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
