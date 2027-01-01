@@ -1,6 +1,6 @@
 fastapi>=0.110
 uvicorn[standard]>=0.29
-python-multipart>=0.0.9
+python-multipart>=0.0.37
 pillow>=10.0
 imageio[ffmpeg]>=2.37
 # Test/development deps (pytest, httpx2 for starlette's TestClient) live in
