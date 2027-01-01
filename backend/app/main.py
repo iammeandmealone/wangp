@@ -33,6 +33,7 @@ from . import (
     llm,
     media_check,
     oris,
+    ratelimit,
     pipeline_bundle,
     presets,
 )
@@ -560,6 +561,24 @@ def _instance_scope(x_instance_id: str | None) -> str:
     )
 
 
+def _rate_limit(scope: str, limit: int, instance: str) -> None:
+    """429 (with Retry-After) when this studio has spent its allowance.
+
+    Only the routes that cost real money call this: chat messages (several LLM
+    round-trips and GPU jobs each) and job creation. A rejected request does no
+    work, so a runaway retry loop cannot drain a budget.
+    """
+    wait = ratelimit.check(f"{scope}:{instance}", limit)
+    if wait <= 0:
+        return
+    raise HTTPException(
+        429,
+        f"too many {scope.replace('_', '-')} requests for this studio: "
+        f"try again in {int(wait) + 1}s",
+        headers={"Retry-After": str(int(wait) + 1)},
+    )
+
+
 def _public_job(job: dict) -> dict:
     """Strip absolute server paths; expose basenames only."""
     out = {k: v for k, v in job.items() if k not in {"inputs", "outputs"}}
@@ -595,6 +614,10 @@ async def create_job(
     x_instance_id: str | None = Header(default=None),
 ):
     files = _form_files(files, start_image, end_image, ref_video)
+    instance = _instance_scope(x_instance_id)
+    # Budget check before any upload is written: a rejected request must not
+    # leave files behind, and a retry loop must not fill the GPU queue.
+    _rate_limit("job", config.JOB_RATE_LIMIT, instance)
     extra = _validated_extra_settings(mode, prompt, files, settings, negative_prompt)
 
     # Stage uploads first and create the job row only once they validate:
@@ -607,7 +630,7 @@ async def create_job(
         saved = await _save_form_uploads(files, staging)
         _require_mode_files(mode, saved)
         job = db.create_job(
-            instance_id=_instance_scope(x_instance_id),
+            instance_id=instance,
             mode=mode,
             prompt=prompt,
             negative_prompt=negative_prompt,
@@ -1031,9 +1054,11 @@ async def agent_send_message(
     context: str = Form("{}"),
     files: list[UploadFile] = File(default=[]),
     x_api_key: str | None = Header(default=None),
+    x_instance_id: str | None = Header(default=None),
 ):
     if not agent.get_session(session_id):
         raise HTTPException(404, "session not found")
+    _rate_limit("chat", config.CHAT_RATE_LIMIT, _instance_scope(x_instance_id))
     if not message.strip() and not files:
         raise HTTPException(422, "message is empty")
     if len(message) > config.MAX_MESSAGE_CHARS:
@@ -1071,12 +1096,14 @@ async def agent_send_message_stream(
     context: str = Form("{}"),
     files: list[UploadFile] = File(default=[]),
     x_api_key: str | None = Header(default=None),
+    x_instance_id: str | None = Header(default=None),
 ):
     """Streaming twin of agent_send_message: SSE `data:` frames as Oris works —
     {"type": "thought"|"tool"|"final"|"done"|"error", ...}. The blocking chat
     runs in a thread; its events bridge back via call_soon_threadsafe."""
     if not agent.get_session(session_id):
         raise HTTPException(404, "session not found")
+    _rate_limit("chat", config.CHAT_RATE_LIMIT, _instance_scope(x_instance_id))
     if not message.strip() and not files:
         raise HTTPException(422, "message is empty")
     if len(message) > config.MAX_MESSAGE_CHARS:

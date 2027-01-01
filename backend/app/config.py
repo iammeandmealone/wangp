@@ -189,6 +189,14 @@ MAX_JOB_UPLOAD_FILES = 10  # per job form submission (see main._save_form_upload
 MAX_MESSAGE_CHARS = _env_int("WANGP_MAX_MESSAGE_CHARS", 20000)  # one chat message
 MAX_CONTEXT_CHARS = _env_int("WANGP_MAX_CONTEXT_CHARS", 100000)  # chat context JSON
 
+# Per-instance request limits for the two routes that spend real money: a chat
+# message can be several LLM round-trips plus GPU jobs, and each queued job
+# occupies the GPU for minutes. 0 disables a limit; the window is 60 s.
+# Sized to be invisible in normal use (a human cannot type 30 prompts a minute)
+# while stopping a runaway retry loop or a scripted client.
+CHAT_RATE_LIMIT = _env_int("WANGP_CHAT_RATE_LIMIT", 30)  # /api/oris/.../messages
+JOB_RATE_LIMIT = _env_int("WANGP_JOB_RATE_LIMIT", 30)  # POST /api/jobs
+
 # Content-Security-Policy for everything this app serves (the SPA, the API, the
 # media routes). Measured against the real build rather than guessed:
 #   - the shell has one external module script and no inline <script>, and the

@@ -155,7 +155,7 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `GET /api/health` | Public: `{ok, auth_required, instance_id}`. With the key (or the media-session cookie): the full diagnostics — `{mode, wangp_root, wangp_found, queue, limits, oris:{planner,tools}}` |
 | `GET /api/models` | Suggested `model_type` ids (free text in UI) |
 | `GET /api/presets` | Custom video model presets (optional `?mode=` filter) |
-| `POST /api/jobs` (multipart) | `mode` (`text_to_video`\|`image_to_video`\|`video_recreate`), `prompt`, `negative_prompt`, `model_type`, `resolution`, `video_length`, `num_inference_steps`, `seed`, `settings` (JSON passthrough), `files[]` |
+| `POST /api/jobs` (multipart) | Budgeted per studio (`WANGP_JOB_RATE_LIMIT`, default 30/min → `429` + `Retry-After`); `mode` (`text_to_video`\|`image_to_video`\|`video_recreate`), `prompt`, `negative_prompt`, `model_type`, `resolution`, `video_length`, `num_inference_steps`, `seed`, `settings` (JSON passthrough), `files[]` |
 | `GET /api/jobs` / `GET /api/jobs/{id}` | Job list/detail incl. `progress`, `stage`, `status`, `output_names`; the list is scoped to `X-Instance-Id` (absent = `default`), and `POST /api/jobs` stamps the calling instance |
 | `POST /api/jobs/{id}/cancel` | Queued → cancelled; running → asks pipeline to stop |
 | `POST /api/jobs/{id}/retry` | New queued job with copied inputs |
@@ -239,7 +239,7 @@ Recreate without an attached video returns `needs_input` instead of guessing.
 |---|---|
 | `GET /api/oris/tools` | Model identity + workflow, tool defs, named templates, active planner |
 | `GET/POST /api/oris/sessions`, `GET/DELETE /api/oris/sessions/{id}` | Saved sessions (persisted in SQLite; former `antwan_*` tables auto-migrate) |
-| `POST /api/oris/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}` |
+| `POST /api/oris/sessions/{id}/messages` (multipart) | `message`, `context` (JSON defaults), `files[]` attachments → `{user_message, assistant_message, planner, steps[]}`. Budgeted per studio (`WANGP_CHAT_RATE_LIMIT`, default 30/min → `429` + `Retry-After`), shared with the streaming twin |
 | `POST /api/oris/sessions/{id}/series` (multipart) | Simple Series UI: `topic`, `shot_count`, `mode`, … → one queued job per shot (`series_id`, `shot_index`) |
 | `GET /api/oris/templates` | Named templates catalog (same data the chat tools use) for UI pickers |
 | `POST /api/oris/sessions/{id}/messages/stream` (multipart) | Streaming chat: SSE `thought`/`tool`/`final`/`done` frames live; the result is persisted identically |

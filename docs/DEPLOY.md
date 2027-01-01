@@ -19,6 +19,8 @@ Copy `.env.example` to `.env` on the host and set at least:
 | `WANGP_COLAB_URL` | yes for generation | Bridge URL from the notebook. |
 | `WANGP_COLAB_TOKEN` | yes for generation | Bridge token you chose in the notebook. |
 | `ORIS_LLM_API_KEY` | no | Oris's brain (with `ORIS_LLM_MODEL`/`ORIS_LLM_BASE_URL`). Without a model configured, chat only replies with setup help — nothing is planned or generated. |
+| `WANGP_CHAT_RATE_LIMIT` | no | Chat messages per minute per studio instance (default 30, `0` = unlimited). Chat can be several LLM round-trips plus GPU jobs each. |
+| `WANGP_JOB_RATE_LIMIT` | no | Job creations per minute per studio instance (default 30, `0` = unlimited). Each job holds the GPU for minutes. |
 | `WANGP_ALLOW_OPEN` | no | Set to `1` to run without `WANGP_API_KEY` **only** on a private network. |
 
 `WANGP_MODE` defaults to `colab`. The other modes (`cli`, `api`, `tela`) run
@@ -118,6 +120,13 @@ renderer write errors. Uploads that never became a job are swept at startup.
 share the queue and each one will try to re-run the other's in-flight jobs;
 scale the GPU side instead (more bridge capacity), not the studio.
 
+**Budgets.** Chat messages and job creation are rate limited per studio
+instance (`WANGP_CHAT_RATE_LIMIT`, `WANGP_JOB_RATE_LIMIT`, 30/min each; `0`
+disables). Over budget is a `429` with `Retry-After`, and the request does no
+work — no LLM call, no upload written, nothing queued. The counter is in-process
+and per-instance, so it resets on restart and is not shared between replicas
+(another reason to run one). Raise it for a scripted client, not for a human.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
@@ -126,6 +135,7 @@ scale the GPU side instead (more bridge capacity), not the studio.
 | UI says the key is wrong on every page | Key typed differently, or the TLS proxy strips `X-API-Key` | Re-enter it on Setup; check the proxy forwards custom headers |
 | Jobs stay `queued` and `queue.workers_alive` is 0 | The queue thread died (see logs) | Restart the container; the boot requeue rebuilds the queue |
 | Jobs fail with "bridge unreachable" / timeouts | Colab notebook restarted, so the bridge URL changed | Copy the new URL/token from the notebook into Setup (or `.env`) |
+| `429 too many chat/job requests` | The per-studio budget is spent | Wait `Retry-After` seconds, or raise `WANGP_CHAT_RATE_LIMIT`/`WANGP_JOB_RATE_LIMIT` (a stuck UI retry loop is the usual cause) |
 | Chat replies with setup instructions instead of planning | No `ORIS_LLM_*` model configured | Check `model.last_error` in `/api/health`, then set the key/model |
 | Gallery downloads a ZIP, but not everything | The selection exceeds the archive caps (400 files / 8 GiB) | Download in two batches |
 | Old renders vanish from the Gallery | Their files were deleted outside the app (or a partial restore) | Restore `data/outputs/` — rows without files are hidden by design |
