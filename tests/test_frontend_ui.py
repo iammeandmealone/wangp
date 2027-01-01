@@ -514,5 +514,8 @@ def test_studio_theme_dark_mode_wiring():
     assert "#ff2e63" in main and "#ff6b8a" in main
     assert "colorSuccess" in main and "#00b578" in main
     assert "--shadow-card:" in css and "var(--shadow-card)" in css
+    assert (
+        ".wv-prompt-card::before" in css and "var(--shadow-lift)" in css
+    )  # card system
     assert "--accent-gradient:" in css and "var(--accent-gradient)" in css
     assert "linear-gradient(45deg" in css  # the single signature gradient
