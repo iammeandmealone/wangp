@@ -37,8 +37,12 @@ const FONT_FAMILY =
 function studioTokens(dark: boolean) {
   return dark
     ? {
-        colorPrimary: "#fb7185",
-        colorLink: "#fda4af",
+        colorPrimary: "#ff6b8a",
+        colorLink: "#ff8fab",
+        colorSuccess: "#00b578",
+        colorWarning: "#ff9500",
+        colorError: "#ff3b30",
+        colorInfo: "#0a84ff",
         colorBgLayout: "#0b0b0b",
         colorBgContainer: "#161616",
         colorBgElevated: "#1e1e1e",
@@ -54,8 +58,12 @@ function studioTokens(dark: boolean) {
         fontFamily: FONT_FAMILY,
       }
     : {
-        colorPrimary: "#f43f5e",
-        colorLink: "#e11d48",
+        colorPrimary: "#ff2e63",
+        colorLink: "#e0115f",
+        colorSuccess: "#00b578",
+        colorWarning: "#ff9500",
+        colorError: "#ff3b30",
+        colorInfo: "#0a84ff",
         colorBgLayout: "#f6f6f4",
         colorBgContainer: "#ffffff",
         colorBgElevated: "#ffffff",
@@ -83,11 +91,11 @@ function ThemedRoot() {
         token: studioTokens(dark),
         components: {
           Card: { headerFontSize: 15 },
-          Segmented: { itemSelectedBg: dark ? "#fb7185" : "#f43f5e" },
+          Segmented: { itemSelectedBg: dark ? "#ff6b8a" : "#ff2e63" },
           Input: {
             activeShadow: dark
-              ? "0 0 0 3px rgba(251, 113, 133, 0.22)"
-              : "0 0 0 3px rgba(244, 63, 94, 0.16)",
+              ? "0 0 0 3px rgba(255, 107, 138, 0.24)"
+              : "0 0 0 3px rgba(255, 46, 99, 0.18)",
           },
         },
       }}
