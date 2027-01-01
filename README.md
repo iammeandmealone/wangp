@@ -135,7 +135,7 @@ Everything the site handles for you: file-type/size validation, per-job upload
 & output folders, a GPU job queue with a worker pool (`WANGP_WORKERS`, default 1 = serial because WanGP cannot run 2 generations on one
 GPU at once; raise to 2–8 only with multi-GPU/ample-VRAM/api hardware — the Colab bridge still serializes on its side), live progress (parsed from CLI `[step/total]` lines or API
 callbacks), cancel, retry (re-copies inputs), delete, streaming downloads,
-optional `X-API-Key` auth, and a health banner showing which pipeline is live.
+optional `X-API-Key` auth (one middleware guards every `/api/*` route except `/api/health`), and a health banner showing which pipeline is live.
 Pipeline hardening: CLI stdout is read on a thread, so cancel/timeout fire even
 if WanGP goes silent, and CLI failures carry WanGP's last output in the job
 error; Colab polling tolerates transient tunnel blips (6 retries) before
@@ -163,6 +163,7 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `POST /api/gallery/download-selected` | ZIP only the requested outputs (`{items:[{job_id, name}]}`; validated server-side, max 200) |
 | `GET /api/wangp` | Downloaded WanGP checkout status (root, found, mode info) |
 | `POST /api/wangp/validate` | Dry-run generation settings through the real downloaded WanGP (`--dry-run --offline`): same multipart fields as job creation, no job queued |
+| `POST /api/session` | Exchange the `X-API-Key` for an HttpOnly, SameSite=Strict cookie (digest only) so browser media URLs (`<video>`, downloads) load on a keyed studio. Every other `/api/*` route needs the header. |
 | `GET/POST /api/credentials` | Secret-free credential status / save Colab+LLM credentials from the website (key-gated; secrets stored server-side, never returned) |
 | `POST /api/credentials/test-colab` | Probe the saved Colab bridge health (no secrets returned) |
 | `POST /api/credentials/test-llm` | One tiny request to the configured LLM; reports whether it answered (never returns the key) |

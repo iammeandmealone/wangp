@@ -61,6 +61,20 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
+def sql_ident(name: str) -> str:
+    """Validate a column name before it is interpolated into SQL.
+
+    Values always go through `?` placeholders; only column names are built
+    into statement text, so each one is checked against a plain identifier
+    pattern. A stray or hostile key then fails loudly instead of reaching SQL."""
+    if not isinstance(name, str) or not _IDENT_RE.match(name):
+        raise ValueError(f"invalid column name: {name!r}")
+    return name
+
+
 def _db_key(path: Path):
     try:
         return (str(path.resolve()), path.stat().st_ino)
@@ -116,7 +130,7 @@ def _connect_and_migrate(conn: sqlite3.Connection) -> None:
         "instance_id": "TEXT NOT NULL DEFAULT 'default'",
     }.items():
         if col not in cols:
-            conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {ddl}")
+            conn.execute(f"ALTER TABLE jobs ADD COLUMN {sql_ident(col)} {ddl}")
     conn.executescript(_JOBS_INDEXES)
     return conn
 
@@ -163,7 +177,7 @@ def create_job(**kw) -> dict:
     values["inputs_json"] = json.dumps(values.pop("inputs"))
     values["outputs_json"] = json.dumps(values.pop("outputs"))
     values["settings_json"] = json.dumps(values.pop("settings"))
-    cols = ", ".join(values)
+    cols = ", ".join(sql_ident(c) for c in values)
     placeholders = ", ".join("?" for _ in values)
     with _lock, connect() as conn:
         conn.execute(
@@ -250,11 +264,24 @@ def update_job(job_id: str, **kw) -> None:
     if "settings" in kw:
         kw["settings_json"] = json.dumps(kw.pop("settings"))
     kw["updated_at"] = _now()
-    assignments = ", ".join(f"{k}=?" for k in kw)
+    assignments = ", ".join(f"{sql_ident(k)}=?" for k in kw)
     with _lock, connect() as conn:
         conn.execute(
             f"UPDATE jobs SET {assignments} WHERE id=?", (*kw.values(), job_id)
         )
+
+
+def cancel_queued_job(job_id: str) -> bool:
+    """Cancel only if the job is still queued. Conditional in SQL so a worker
+    that claims the job between a read and this write can't be overwritten
+    back to 'cancelled' while it runs. Returns False when it lost the race."""
+    with _lock, connect() as conn:
+        cur = conn.execute(
+            "UPDATE jobs SET status='cancelled', stage='Cancelled', progress=0, "
+            "updated_at=? WHERE id=? AND status='queued'",
+            (_now(), job_id),
+        )
+    return cur.rowcount > 0
 
 
 def next_queued_job() -> dict | None:
@@ -370,7 +397,7 @@ def save_graph(
                 sets["schedule_cron"] = schedule_cron
             if schedule_enabled is not None:
                 sets["schedule_enabled"] = 1 if schedule_enabled else 0
-            assignments = ", ".join(f"{k}=?" for k in sets)
+            assignments = ", ".join(f"{sql_ident(k)}=?" for k in sets)
             cur = conn.execute(
                 f"UPDATE node_graphs SET {assignments} WHERE id=? AND instance_id=?",
                 (*sets.values(), graph_id, instance_id),
@@ -494,7 +521,7 @@ def update_run(
         fields["output_json"] = _json(output)
     if error is not None:
         fields["error_json"] = _json(error)
-    assignments = ", ".join(f"{k}=?" for k in fields)
+    assignments = ", ".join(f"{sql_ident(k)}=?" for k in fields)
     with _lock, connect() as conn:
         _ensure_nodes_schema(conn)
         conn.execute(

@@ -66,12 +66,16 @@ def run_job(job: dict) -> None:
             raise Cancelled()
         # Soundtrack attached? Mix it onto the finished video (same output
         # filename) before recording the outputs — covers every adapter.
-        outputs = mix_soundtrack(input_paths, outputs, progress_cb)
+        notes: list[str] = []
+        outputs = mix_soundtrack(input_paths, outputs, progress_cb, notes)
+        # The job still succeeds (the video is delivered), but the user must
+        # see that the audio they attached is missing from it.
+        stage = f"Done ({notes[0]})" if notes else "Done"
         db.update_job(
             job_id,
             status="succeeded",
             progress=100,
-            stage="Done",
+            stage=stage,
             outputs=[str(p) for p in outputs],
         )
     except Cancelled:

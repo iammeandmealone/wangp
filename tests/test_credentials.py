@@ -249,3 +249,33 @@ def test_colab_bridge_test_distinguishes_non_json_reply(monkeypatch):
     # is not the same failure as the notebook being down
     assert out["ok"] is False and out["reachable"] is True
     assert "not valid JSON" in out["error"]
+
+
+def test_credentials_file_is_never_world_readable_during_write(monkeypatch, tmp_path):
+    """The secrets file must be 0600 from its first byte, not after a chmod.
+    Also covers a stale world-readable temp file left by an earlier crash."""
+    import os as _os
+
+    if _os.name != "posix":
+        pytest.skip("POSIX permission bits")
+    from app import credentials as creds
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    stale = tmp_path / "credentials.json.tmp"
+    stale.write_text("old")
+    _os.chmod(stale, 0o644)
+
+    modes_seen = []
+    real_open = _os.open
+
+    def spy_open(path, flags, mode=0o777, *a, **k):
+        fd = real_open(path, flags, mode, *a, **k)
+        if str(path).endswith("credentials.json.tmp"):
+            modes_seen.append(_os.stat(fd).st_mode & 0o777)
+        return fd
+
+    monkeypatch.setattr(creds.os, "open", spy_open)
+    creds._save_credentials({"llm_model": "gpt-4o", "colab_token": "tok"})
+
+    assert modes_seen and all(m == 0o600 for m in modes_seen)
+    assert (tmp_path / "credentials.json").stat().st_mode & 0o777 == 0o600

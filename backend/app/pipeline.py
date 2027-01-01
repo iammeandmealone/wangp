@@ -676,7 +676,7 @@ _AUDIO_INPUT_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}
 _MUXABLE_VIDEO_EXTS = {".mp4", ".mov", ".mkv"}
 
 
-def mix_soundtrack(input_paths, outputs, progress_cb=None) -> list[Path]:
+def mix_soundtrack(input_paths, outputs, progress_cb=None, notes=None) -> list[Path]:
     """Mix the job's first audio input onto its first video output, in place.
 
     A song/soundtrack attached to a job (Oris chat, Create form, Flow) rides
@@ -690,6 +690,10 @@ def mix_soundtrack(input_paths, outputs, progress_cb=None) -> list[Path]:
     Best-effort by design: no audio input, no muxable video output, a corrupt
     audio file, or a missing/broken ffmpeg all leave the outputs exactly as
     the adapter produced them. Mixing must never fail a completed job.
+
+    When an audio input was attached but could not be mixed, a short reason is
+    appended to `notes` (if given) so the caller can tell the user; the video is
+    still delivered, just silent. The ffmpeg stderr tail goes to the server log.
     """
     tmp: Path | None = None
     try:
@@ -739,14 +743,23 @@ def mix_soundtrack(input_paths, outputs, progress_cb=None) -> list[Path]:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
         if r.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
             tmp.unlink(missing_ok=True)
+            _note(notes, "soundtrack not mixed: ffmpeg failed", (r.stderr or "")[-2000:])
             return outputs
         os.replace(tmp, video)  # same name/path: the output keeps its name
         tmp = None
         return outputs
-    except Exception:
+    except Exception as exc:
         if tmp is not None:
             tmp.unlink(missing_ok=True)
+        _note(notes, "soundtrack not mixed: " + type(exc).__name__, repr(exc))
         return outputs
+
+
+def _note(notes, reason: str, detail: str = "") -> None:
+    """Record a non-fatal mixing problem for the job (and the server log)."""
+    if notes is not None:
+        notes.append(reason)
+    print(f"[soundtrack] {reason}\n{detail}", file=sys.stderr, flush=True)
 
 
 # --------------------------------------------------------------------------- #
