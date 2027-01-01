@@ -758,6 +758,14 @@ def mix_soundtrack(input_paths, outputs, progress_cb=None) -> list[Path]:
 #   POST /bridge/jobs/{id}/cancel
 #   GET  /bridge/jobs/{id}/outputs/{name}
 # --------------------------------------------------------------------------- #
+# Mirror the bridge's default caps (BRIDGE_MAX_FILES /
+# BRIDGE_MAX_SETTINGS_CHARS in colab/wangp_colab_bridge.py): fail fast
+# locally instead of after an upload. A bridge started with larger env
+# caps still enforces its own limits server-side.
+_COLAB_MAX_FILES = 10
+_COLAB_MAX_SETTINGS_CHARS = 1_000_000
+
+
 class ColabPipeline:
     @property
     def _base(self) -> str:
@@ -885,6 +893,12 @@ class ColabPipeline:
         # after receiving them — check the total here first so a clear error
         # beats a mid-upload HTTP 413 (and bounds the in-memory body).
         cap = int(getattr(config, "MAX_UPLOAD_MB", 512) or 512) * 1024 * 1024
+        if len(input_paths) > _COLAB_MAX_FILES:
+            raise PipelineError(
+                f"Colab job has {len(input_paths)} input files, over the "
+                f"{_COLAB_MAX_FILES}-file limit (BRIDGE_MAX_FILES) — the bridge "
+                "would reject this submission"
+            )
         total_in = 0
         for p in input_paths:
             try:
@@ -898,6 +912,20 @@ class ColabPipeline:
                 f"Colab job inputs total {total_in} bytes, over the {cap}-byte limit "
                 "(WANGP_MAX_UPLOAD_MB) — the bridge would reject this submission"
             )
+        # Settings carry basenames only: input files travel with the request
+        # and the bridge rewrites them to its local paths. Serialize once,
+        # here, so the bridge's settings-size cap also fails fast — before
+        # the health round-trip and before _multipart reads every input
+        # file into memory.
+        settings = build_settings(job, [Path(Path(p).name) for p in input_paths])
+        settings_json = json.dumps(settings)
+        if len(settings_json) > _COLAB_MAX_SETTINGS_CHARS:
+            raise PipelineError(
+                f"Colab job settings are {len(settings_json)} chars, over the "
+                f"{_COLAB_MAX_SETTINGS_CHARS}-char limit "
+                "(BRIDGE_MAX_SETTINGS_CHARS) — the bridge would reject "
+                "this submission"
+            )
         progress_cb(2, "Checking Colab bridge…")
         bridge_health = self._json("GET", "/bridge/health", timeout=15)
         if bridge_health.get("wan_found") is False:
@@ -906,10 +934,7 @@ class ColabPipeline:
                 f"(wan_root={bridge_health.get('wan_root')}) — run the notebook clone/install "
                 "cell, or restart the bridge with --wan-root /path/to/WanGP"
             )
-        # Settings carry basenames only: input files travel with the request
-        # and the bridge rewrites them to its local paths.
-        settings = build_settings(job, [Path(Path(p).name) for p in input_paths])
-        body, ctype = self._multipart(json.dumps(settings), list(input_paths))
+        body, ctype = self._multipart(settings_json, list(input_paths))
         progress_cb(3, "Submitting job to the Colab GPU bridge…")
         submitted = self._json("POST", "/bridge/jobs", body, ctype, timeout=300)
         bridge_id = str(submitted.get("job_id") or "")
