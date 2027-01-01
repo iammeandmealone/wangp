@@ -533,3 +533,6 @@ def test_studio_theme_dark_mode_wiring():
     assert "color-mix" in css and ".nodes-dock" in css  # workshop surfaces
     assert ".wv-toolbar .ant-select .ant-select-selector" in css  # toolbar surfaces
     assert ".wv-chat-box .wv-msg-body" in css  # borderless bubbles in panel
+    assert (
+        "1px solid var(--border-soft)" in css and ".nodes-dock" in css
+    )  # fair hairlines
