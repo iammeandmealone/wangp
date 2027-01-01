@@ -1,7 +1,8 @@
 // Typed API client for the Antwan FastAPI backend.
 import type {
   Credentials, Health, Job, ModelInfo, NodeBlock, NodeCheck, NodeGraph, NodeRun,
-  NodeKinds, OrisSession, OrisTemplate, PipelineBundleStatus, Preset, User,
+  NodeKinds, OrisSession, OrisTemplate, PipelineBundleStatus, PlanInfo, Preset,
+  Subscription, User,
 } from "./types";
 
 const INSTANCE_STORAGE = "antwan.instanceId";
@@ -220,6 +221,14 @@ export const api = {
     }),
   me: () => apiJson<{ user: User }>("/api/auth/me"),
   logout: () => apiJson<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+  plans: () => apiJson<{ plans: PlanInfo[] }>("/api/billing/plans"),
+  subscription: () => apiJson<Subscription>("/api/billing/subscription"),
+  subscribe: (plan: string) =>
+    apiJson<Subscription>("/api/billing/subscribe", {
+      method: "POST",
+      body: JSON.stringify({ plan }),
+    }),
+  cancelBilling: () => apiJson<Subscription>("/api/billing/cancel", { method: "POST" }),
   models: () => apiJson<ModelInfo[] | { models?: ModelInfo[] }>("/api/models"),
   presets: () => apiJson<Preset[] | Record<string, unknown>>("/api/presets"),
   templates: () => apiJson<OrisTemplate[] | { templates?: OrisTemplate[] }>("/api/oris/templates"),

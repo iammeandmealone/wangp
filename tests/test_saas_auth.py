@@ -93,13 +93,25 @@ def test_jobs_isolation_between_users(client):
     job_a = db.create_job(prompt="a-job", user_id=user_a["id"])
     job_b = db.create_job(prompt="b-job", user_id=user_b["id"])
 
-    ids_a = {j["id"] for j in client.get("/api/jobs", headers=_bearer(token_a)).json()["jobs"]}
-    ids_b = {j["id"] for j in client.get("/api/jobs", headers=_bearer(token_b)).json()["jobs"]}
+    ids_a = {
+        j["id"]
+        for j in client.get("/api/jobs", headers=_bearer(token_a)).json()["jobs"]
+    }
+    ids_b = {
+        j["id"]
+        for j in client.get("/api/jobs", headers=_bearer(token_b)).json()["jobs"]
+    }
     assert job_a["id"] in ids_a and job_b["id"] not in ids_a
     assert job_b["id"] in ids_b and job_a["id"] not in ids_b
 
-    assert client.get(f"/api/jobs/{job_a['id']}", headers=_bearer(token_b)).status_code == 404
-    assert client.get(f"/api/jobs/{job_a['id']}", headers=_bearer(token_a)).status_code == 200
+    assert (
+        client.get(f"/api/jobs/{job_a['id']}", headers=_bearer(token_b)).status_code
+        == 404
+    )
+    assert (
+        client.get(f"/api/jobs/{job_a['id']}", headers=_bearer(token_a)).status_code
+        == 200
+    )
 
 
 def test_created_job_is_stamped_with_owner(client):
@@ -123,10 +135,18 @@ def test_sessions_isolation(client):
     assert created.status_code == 201, created.text
     sid = created.json()["id"]
 
-    list_b = client.get("/api/oris/sessions", headers=_bearer(token_b)).json()["sessions"]
+    list_b = client.get("/api/oris/sessions", headers=_bearer(token_b)).json()[
+        "sessions"
+    ]
     assert sid not in {s["id"] for s in list_b}
-    assert client.get(f"/api/oris/sessions/{sid}", headers=_bearer(token_b)).status_code == 404
-    assert client.get(f"/api/oris/sessions/{sid}", headers=_bearer(token_a)).status_code == 200
+    assert (
+        client.get(f"/api/oris/sessions/{sid}", headers=_bearer(token_b)).status_code
+        == 404
+    )
+    assert (
+        client.get(f"/api/oris/sessions/{sid}", headers=_bearer(token_a)).status_code
+        == 200
+    )
 
 
 def test_require_auth_enforcement(client, monkeypatch):
@@ -150,7 +170,9 @@ def test_service_key_bypass_and_credentials_stay_service_only(client, monkeypatc
     monkeypatch.setattr(config, "API_KEY", "svc-secret")
     _, token = _make_user(client, "svc")
     # Service key reads everything.
-    assert client.get("/api/jobs", headers={"X-API-Key": "svc-secret"}).status_code == 200
+    assert (
+        client.get("/api/jobs", headers={"X-API-Key": "svc-secret"}).status_code == 200
+    )
     # A user token alone does NOT unlock platform endpoints (credentials).
     assert client.get("/api/credentials", headers=_bearer(token)).status_code == 401
     assert (

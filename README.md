@@ -170,6 +170,10 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `POST /api/auth/login` | Log in (email + password); returns `{token, user}` for `Authorization: Bearer …` |
 | `GET /api/auth/me` | Current user for the bearer token (401 when signed out) |
 | `POST /api/auth/logout` | Stateless logout acknowledgement (client discards its token) |
+| `GET /api/billing/plans` | SaaS plan catalog (label, price, daily/concurrent limits) |
+| `GET /api/billing/subscription` | Current user's plan, period, limits, and today's usage (401 when signed out) |
+| `POST /api/billing/subscribe` | Activate a plan (`{plan}`; stub checkout — no payment taken yet) |
+| `POST /api/billing/cancel` | Cancel at period end (paid plan stays active until then) |
 | `GET /api/pipeline-bundle/status` | Pipeline-bundle install state (idle/running/succeeded/failed) |
 | `POST /api/pipeline-bundle/install` | Start single-flight background download+verify+extract of the pipeline bundle (`{url}` override optional) |
 | `GET /api/nodes/kinds` | Flow-editor node-kind catalog + block cap |

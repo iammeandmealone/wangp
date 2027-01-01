@@ -141,6 +141,34 @@ export interface User {
   created_at?: string;
 }
 
+export interface PlanInfo {
+  key: string;
+  label: string;
+  price_usd: number;
+  jobs_per_day: number;
+  concurrent_jobs: number;
+  oris_messages_per_day: number;
+}
+
+export interface Subscription {
+  plan: string;
+  label: string;
+  price_usd: number;
+  status: string;
+  period_end?: string | null;
+  unlimited?: boolean;
+  limits: {
+    jobs_per_day: number;
+    concurrent_jobs: number;
+    oris_messages_per_day: number;
+  } | null;
+  usage: {
+    jobs_today: number;
+    oris_messages_today: number;
+    active_jobs: number;
+  };
+}
+
 export interface Health {
   ok?: boolean;
   queue?: {

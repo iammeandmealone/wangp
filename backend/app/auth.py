@@ -24,9 +24,7 @@ from contextvars import ContextVar
 from . import config, db
 
 current_user_id: ContextVar[int | None] = ContextVar("antwan_user_id", default=None)
-current_is_service: ContextVar[bool] = ContextVar(
-    "antwan_is_service", default=False
-)
+current_is_service: ContextVar[bool] = ContextVar("antwan_is_service", default=False)
 
 _ITERATIONS = 240_000
 _DUMMY_HASH: str | None = None  # built lazily; login timing equalization

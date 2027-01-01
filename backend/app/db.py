@@ -63,6 +63,11 @@ CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_jobs_series ON jobs(series_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_instance_created ON jobs(instance_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_jobs_user_created ON jobs(user_id, created_at);
+CREATE TABLE IF NOT EXISTS subscriptions (
+    user_id INTEGER PRIMARY KEY, plan TEXT NOT NULL DEFAULT 'free',
+    status TEXT NOT NULL DEFAULT 'free', period_end TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
 """
 
 
@@ -596,3 +601,48 @@ def fail_interrupted_runs() -> int:
             ),
         )
     return cur.rowcount
+
+
+def get_subscription(user_id: int) -> dict | None:
+    with _lock, connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM subscriptions WHERE user_id = ?", (user_id,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def upsert_subscription(
+    user_id: int, plan: str, status: str, period_end: str | None
+) -> dict | None:
+    now = _now()
+    with _lock, connect() as conn:
+        conn.execute(
+            "INSERT INTO subscriptions"
+            " (user_id, plan, status, period_end, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(user_id) DO UPDATE SET"
+            " plan = excluded.plan, status = excluded.status,"
+            " period_end = excluded.period_end, updated_at = excluded.updated_at",
+            (user_id, plan, status, period_end, now, now),
+        )
+        conn.commit()
+    return get_subscription(user_id)
+
+
+def count_jobs_since(user_id: int, since_iso: str) -> int:
+    with _lock, connect() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS n FROM jobs" " WHERE user_id = ? AND created_at >= ?",
+            (user_id, since_iso),
+        ).fetchone()
+    return int(row["n"]) if row else 0
+
+
+def count_active_jobs(user_id: int) -> int:
+    with _lock, connect() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS n FROM jobs"
+            " WHERE user_id = ? AND status IN ('queued', 'running')",
+            (user_id,),
+        ).fetchone()
+    return int(row["n"]) if row else 0

@@ -558,3 +558,22 @@ def test_saas_login_gate():
 
     css = _read("index.css")
     assert ".login-card" in css and ".studio-user-signout" in css
+
+
+def test_saas_billing_card():
+    # Billing UI: API methods, the health-gated card, and its Setup mount.
+    api_src = _read("api.ts")
+    assert "/api/billing/subscription" in api_src
+    assert "/api/billing/subscribe" in api_src
+    assert "cancelBilling" in api_src
+
+    card = _read("components/BillingCard.tsx")
+    assert "user_auth_required" in card  # hidden on single-tenant installs
+    assert "Upgrade to Pro" in card and "Cancel Pro" in card
+    assert "billing-usage-fill" in card
+
+    setup = _read("components/SetupView.tsx")
+    assert "BillingCard" in setup
+
+    css = _read("index.css")
+    assert ".billing-usage-track" in css

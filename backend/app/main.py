@@ -24,7 +24,17 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
-from . import auth, config, credentials, db, llm, oris, pipeline_bundle, presets
+from . import (
+    auth,
+    billing,
+    config,
+    credentials,
+    db,
+    llm,
+    oris,
+    pipeline_bundle,
+    presets,
+)
 
 # Website-entered credentials (data/credentials.json) override env defaults.
 credentials.apply_saved_credentials()
@@ -100,6 +110,17 @@ def _check_service_key(x_api_key: str | None) -> None:
     service key only — per-user tokens intentionally do not pass."""
     if config.API_KEY and x_api_key != config.API_KEY:
         raise HTTPException(status_code=401, detail="Missing/invalid X-API-Key")
+
+
+def _check_quota(kind: str, user_id: int) -> None:
+    """Plan limits for signed-in users (anonymous/service are unlimited)."""
+    try:
+        if kind == "job":
+            billing.check_job_quota(user_id)
+        else:
+            billing.check_oris_quota(user_id)
+    except billing.QuotaExceeded as exc:
+        raise HTTPException(429, str(exc))
 
 
 # --- shared job-form handling (create job + WanGP dry-run validate) -------- #
@@ -284,6 +305,37 @@ def auth_me():
 def auth_logout():
     # Stateless tokens: logout is client-side (discard the token).
     return {"ok": True}
+
+
+def _require_billing_user() -> int:
+    uid = auth.current_user_id.get()
+    if uid is None:
+        raise HTTPException(401, "not authenticated")
+    return uid
+
+
+@app.get("/api/billing/plans")
+def billing_plans():
+    return {"plans": [{"key": k, **v} for k, v in billing.PLANS.items()]}
+
+
+@app.get("/api/billing/subscription")
+def billing_get_subscription():
+    return billing.snapshot(_require_billing_user())
+
+
+@app.post("/api/billing/subscribe")
+def billing_subscribe(payload: dict = Body(default={})):
+    plan = str((payload or {}).get("plan") or "")
+    if plan not in billing.PLANS:
+        raise HTTPException(422, "unknown plan")
+    # Stub checkout: activates immediately; a real provider replaces this.
+    return billing.subscribe(_require_billing_user(), plan)
+
+
+@app.post("/api/billing/cancel")
+def billing_cancel():
+    return billing.cancel(_require_billing_user())
 
 
 @app.get("/api/presets")
@@ -471,6 +523,9 @@ async def create_job(
     x_api_key: str | None = Header(default=None),
 ):
     _check_key(x_api_key)
+    _uid = auth.current_user_id.get()
+    if _uid is not None:
+        _check_quota("job", _uid)
     files = _form_files(files, start_image, end_image, ref_video)
     extra = _validated_extra_settings(mode, prompt, files, settings, negative_prompt)
 
@@ -845,6 +900,9 @@ async def agent_send_message(
 ):
     _check_key(x_api_key)
     _visible_session(session_id)
+    _uid = auth.current_user_id.get()
+    if _uid is not None:
+        _check_quota("oris", _uid)
     if not message.strip() and not files:
         raise HTTPException(422, "message is empty")
     if len(message) > 20_000:
@@ -884,6 +942,9 @@ async def agent_send_message_stream(
     runs in a thread; its events bridge back via call_soon_threadsafe."""
     _check_key(x_api_key)
     _visible_session(session_id)
+    _uid = auth.current_user_id.get()
+    if _uid is not None:
+        _check_quota("oris", _uid)
     if not message.strip() and not files:
         raise HTTPException(422, "message is empty")
     if len(message) > 20_000:

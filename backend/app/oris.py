@@ -2560,3 +2560,17 @@ def handle_message(
         "planner": planner,
         "steps": results,
     }
+
+
+def count_user_messages_since(user_id: int, since_iso: str) -> int:
+    """User-role messages sent today across all of the user's sessions
+    (billing's Oris fair-use meter)."""
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS n FROM oris_messages"
+            " JOIN oris_sessions ON oris_sessions.id = oris_messages.session_id"
+            " WHERE oris_sessions.user_id = ? AND oris_messages.role = 'user'"
+            " AND oris_messages.created_at >= ?",
+            (user_id, since_iso),
+        ).fetchone()
+    return int(row["n"]) if row else 0

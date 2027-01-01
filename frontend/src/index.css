@@ -1365,3 +1365,32 @@ body .ant-message-notice-content { border-radius: 999px; box-shadow: var(--shado
   cursor: pointer;
 }
 .studio-user-signout:hover { background: var(--bg-layout); }
+
+/* --- SaaS billing card (Setup page; saas mode only) --- */
+.billing-usage-row { display: flex; flex-direction: column; gap: 5px; margin: 10px 0; }
+.billing-usage-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--text-secondary, inherit);
+}
+.billing-usage-track {
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--bg-layout);
+  border: 1px solid var(--border-soft, rgba(127, 127, 127, 0.18));
+}
+.billing-usage-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-gradient);
+  transition: width 0.3s ease;
+}
+.billing-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
