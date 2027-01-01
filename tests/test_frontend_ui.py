@@ -517,5 +517,6 @@ def test_studio_theme_dark_mode_wiring():
     assert (
         ".wv-prompt-card::before" in css and "var(--shadow-lift)" in css
     )  # card system
+    assert ".wv-setup-wrap .ant-card" in css and ".studio-copilot::before" in css
     assert "--accent-gradient:" in css and "var(--accent-gradient)" in css
     assert "linear-gradient(45deg" in css  # the single signature gradient
