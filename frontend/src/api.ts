@@ -224,6 +224,8 @@ export const api = {
   nodeStartRun: (id: string) => apiJson<NodeRun>(`/api/nodes/graphs/${encodeURIComponent(id)}/run`, { method: "POST" }),
   nodeRun: (id: string) => apiJson<NodeRun>(`/api/nodes/runs/${encodeURIComponent(id)}`),
   nodeOutputUrl: (id: string) => `/api/nodes/runs/${encodeURIComponent(id)}/output`,
+  /** Gallery ZIP for the current instance (a download link cannot send headers). */
+  galleryDownloadUrl: () => `/api/gallery/download-all?instance=${encodeURIComponent(getInstanceId())}`,
   /** Served file for one job output (jobs list exposes output basenames). */
   jobOutputUrl: (id: string, name: string) => `/api/jobs/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`,
   credentials: () => apiJson<Credentials>("/api/credentials"),

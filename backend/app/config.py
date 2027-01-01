@@ -127,6 +127,12 @@ TELA_CHECKPOINT_REF2VA = os.environ.get(
 # "Install pipeline bundle" button (backend/app/pipeline_bundle.py). Empty =
 # the user pastes a URL in Setup. Accepts https:// (and file:// for local).
 PIPELINE_BUNDLE_URL = os.environ.get("PIPELINE_BUNDLE_URL", "").strip()
+# Installing a bundle makes the server download a zip (and whatever the zip's
+# manifest lists) on a caller's behalf. http(s) URLs are allowed, but file://
+# URLs and hosts that resolve to a private/loopback/link-local address are not
+# unless this is set — a LAN mirror is a real deployment, a cloud metadata
+# endpoint is an SSRF. See docs/PIPELINE_BUNDLE.md.
+PIPELINE_BUNDLE_ALLOW_LOCAL = _env_int("PIPELINE_BUNDLE_ALLOW_LOCAL", 0) == 1
 
 # Oris LLM infrastructure (backend/app/llm.py) — Oris is Antwan's model:
 # ONE OpenAI-compatible API shape, a two-model chain (a good primary,

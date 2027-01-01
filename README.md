@@ -154,14 +154,14 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `GET /api/models` | Suggested `model_type` ids (free text in UI) |
 | `GET /api/presets` | Custom video model presets (optional `?mode=` filter) |
 | `POST /api/jobs` (multipart) | `mode` (`text_to_video`\|`image_to_video`\|`video_recreate`), `prompt`, `negative_prompt`, `model_type`, `resolution`, `video_length`, `num_inference_steps`, `seed`, `settings` (JSON passthrough), `files[]` |
-| `GET /api/jobs` / `GET /api/jobs/{id}` | Job list/detail incl. `progress`, `stage`, `status`, `output_names` |
+| `GET /api/jobs` / `GET /api/jobs/{id}` | Job list/detail incl. `progress`, `stage`, `status`, `output_names`; the list is scoped to `X-Instance-Id` (absent = `default`), and `POST /api/jobs` stamps the calling instance |
 | `POST /api/jobs/{id}/cancel` | Queued → cancelled; running → asks pipeline to stop |
 | `POST /api/jobs/{id}/retry` | New queued job with copied inputs |
 | `DELETE /api/jobs/{id}` | Removes job + its files (not while running) |
 | `GET /api/jobs/{id}/files/{name}` | Play/download an input or output (traversal-safe) |
 | `GET /api/jobs/{id}/download-all` | All outputs of a job as one ZIP |
 | `GET /api/jobs/stream` | Server-Sent Events live job feed (same public rows as `GET /api/jobs`, pushed on change) |
-| `GET /api/gallery/download-all` | Every job output in the gallery as one ZIP (job-prefixed names) |
+| `GET /api/gallery/download-all` | Job outputs as one ZIP (job-prefixed names). `?instance=` (or `X-Instance-Id`) scopes it to a workspace, no instance = the whole studio. Capped at 400 files / 8 GiB per archive (413 beyond) |
 | `POST /api/gallery/download-selected` | ZIP only the requested outputs (`{items:[{job_id, name}]}`; validated server-side, max 200) |
 | `GET /api/wangp` | Downloaded WanGP checkout status (root, found, mode info) |
 | `POST /api/wangp/validate` | Dry-run generation settings through the real downloaded WanGP (`--dry-run --offline`): same multipart fields as job creation, no job queued |

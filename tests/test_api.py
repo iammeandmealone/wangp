@@ -704,3 +704,115 @@ def test_series_generation_runs_off_the_event_loop(monkeypatch):
         r = client.post(f"/api/oris/sessions/{sid}/series", data={"topic": "a cat"})
         assert r.status_code == 422
     assert idents["series"] != idents["handler"]
+
+
+def test_created_job_belongs_to_the_calling_instance():
+    """A job created while a studio instance is selected must stay in it.
+
+    It used to be stamped "default" regardless of X-Instance-Id, so a job
+    created on any other instance was invisible in the list that had just
+    accepted it.
+    """
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs",
+            data={"mode": "text_to_video", "prompt": "instance job"},
+            headers={"X-Instance-Id": "studio-work"},
+        )
+        assert r.status_code == 201, r.text
+        job = r.json()
+        assert job["instance_id"] == "studio-work"
+        wait_for(client, job["id"])
+
+        listed = client.get(
+            "/api/jobs", headers={"X-Instance-Id": "studio-work"}
+        ).json()
+        assert any(j["id"] == job["id"] for j in listed["jobs"])
+        other = client.get("/api/jobs", headers={"X-Instance-Id": "studio-home"}).json()
+        assert not any(j["id"] == job["id"] for j in other["jobs"])
+        # No header = the "default" workspace, never everybody's jobs.
+        default = client.get("/api/jobs").json()
+        assert not any(j["id"] == job["id"] for j in default["jobs"])
+        assert all(j.get("instance_id") == "default" for j in default["jobs"])
+
+
+def test_retry_stays_in_the_original_jobs_instance():
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs",
+            data={"mode": "text_to_video", "prompt": "retry me"},
+            headers={"X-Instance-Id": "studio-work"},
+        )
+        job = r.json()
+        wait_for(client, job["id"])
+        retried = client.post(f"/api/jobs/{job['id']}/retry")
+        assert retried.status_code == 201, retried.text
+        assert retried.json()["instance_id"] == "studio-work"
+        wait_for(client, retried.json()["id"])
+
+
+def test_gallery_zip_is_scoped_to_the_named_instance(monkeypatch, tmp_path):
+    """The `<a download>` link can only pass ?instance=, not a header."""
+    import io
+    import zipfile
+
+    from app import db as _db
+
+    out = tmp_path / "clip.mp4"
+    out.write_bytes(b"not-really-a-video")
+    ids = {}
+    for scope in ("gallery-a", "gallery-b"):
+        job = _db.create_job(prompt=f"gallery {scope}", instance_id=scope)
+        _db.update_job(job["id"], outputs=[str(out)])
+        ids[scope] = job["id"][:8]
+    mine_a, mine_b = f"{ids['gallery-a']}/clip.mp4", f"{ids['gallery-b']}/clip.mp4"
+
+    def arcnames(response):
+        return zipfile.ZipFile(io.BytesIO(response.content)).namelist()
+
+    with TestClient(app) as client:
+        a = client.get("/api/gallery/download-all?instance=gallery-a")
+        assert a.status_code == 200
+        assert mine_a in arcnames(a) and mine_b not in arcnames(a)
+        b = client.get(
+            "/api/gallery/download-all", headers={"X-Instance-Id": "gallery-b"}
+        )
+        assert mine_b in arcnames(b) and mine_a not in arcnames(b)
+        # No instance named: the whole studio (the bare link's old behaviour).
+        everything = arcnames(client.get("/api/gallery/download-all"))
+        assert mine_a in everything and mine_b in everything
+
+
+def test_gallery_zip_refuses_a_selection_over_the_cap(monkeypatch, tmp_path):
+    from app import db as _db
+    from app import main as _main
+
+    monkeypatch.setattr(_main, "MAX_ZIP_ENTRIES", 1)
+    out = tmp_path / "clip.mp4"
+    out.write_bytes(b"x")
+    for _ in range(2):
+        job = _db.create_job(prompt="cap me")
+        _db.update_job(job["id"], outputs=[str(out)])
+
+    with TestClient(app) as client:
+        r = client.get("/api/gallery/download-all")
+        assert r.status_code == 413
+        assert "at most" in r.json()["detail"]
+        leftovers = (_main.config.OUTPUT_DIR / "zip_tmp").glob("*.zip")
+        assert not list(leftovers)  # a refused zip leaves no temp file
+
+
+def test_gallery_zip_refuses_a_selection_over_the_byte_cap(monkeypatch, tmp_path):
+    from app import db as _db
+    from app import main as _main
+
+    monkeypatch.setattr(_main, "MAX_ZIP_BYTES", 4)
+    out = tmp_path / "clip.mp4"
+    out.write_bytes(b"far more than four bytes")
+    job = _db.create_job(prompt="bytes cap")
+    _db.update_job(job["id"], outputs=[str(out)])
+
+    with TestClient(app) as client:
+        r = client.get("/api/gallery/download-all")
+        assert r.status_code == 413
+        assert "zip limit" in r.json()["detail"]

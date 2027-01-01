@@ -100,6 +100,10 @@ async def lifespan(_app: FastAPI):
     except Exception:  # best-effort housekeeping
         pass
     try:
+        pipeline_bundle.sweep_leftovers()
+    except Exception:  # a killed install must not block startup
+        pass
+    try:
         yield
     finally:
         stop_scheduler()
@@ -417,6 +421,20 @@ def credentials_test_llm(x_api_key: str | None = Header(default=None)):
     return llm.ping()
 
 
+def _instance_scope(x_instance_id: str | None) -> str:
+    """The studio "instance" (a UI partition, not a security boundary).
+
+    One rule for jobs and flows alike: a request without the header belongs to
+    ``default``. It used to mean "every instance" for job listings, which made
+    a header-less client see other workspaces and made job creation land in
+    ``default`` regardless of the instance the UI was showing.
+    """
+    return (
+        "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-")
+        or "default"
+    )
+
+
 def _public_job(job: dict) -> dict:
     """Strip absolute server paths; expose basenames only."""
     out = {k: v for k, v in job.items() if k not in {"inputs", "outputs"}}
@@ -449,6 +467,7 @@ async def create_job(
     end_image: UploadFile | None = File(default=None),
     ref_video: UploadFile | None = File(default=None),
     x_api_key: str | None = Header(default=None),
+    x_instance_id: str | None = Header(default=None),
 ):
     files = _form_files(files, start_image, end_image, ref_video)
     extra = _validated_extra_settings(mode, prompt, files, settings, negative_prompt)
@@ -463,6 +482,7 @@ async def create_job(
         saved = await _save_form_uploads(files, staging)
         _require_mode_files(mode, saved)
         job = db.create_job(
+            instance_id=_instance_scope(x_instance_id),
             mode=mode,
             prompt=prompt,
             negative_prompt=negative_prompt,
@@ -497,15 +517,14 @@ async def create_job(
 
 @app.get("/api/jobs")
 def list_jobs(limit: int = 100, x_instance_id: str | None = Header(default=None)):
-    inst = (
-        "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-")
-        or None
-    )
     # Only expose basenames for outputs/inputs in list view + a playable URL.
     return {
         "jobs": [
             _public_job(j)
-            for j in db.list_jobs(limit=max(1, min(limit, 500)), instance_id=inst)
+            for j in db.list_jobs(
+                limit=max(1, min(limit, 500)),
+                instance_id=_instance_scope(x_instance_id),
+            )
         ]
     }
 
@@ -518,16 +537,19 @@ async def stream_jobs(x_instance_id: str | None = Header(default=None)):
     The studio uses this for live progress/stage and completion alerts;
     the regular poller stays as the fallback when a proxy blocks SSE.
     """
-    inst = (
-        "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-")
-        or None
-    )
+    inst = _instance_scope(x_instance_id)
 
     async def events():
         last_sig = None
         while True:
             try:
-                rows = [_public_job(j) for j in db.list_jobs(200, instance_id=inst)]
+                # db is synchronous sqlite: run it on a thread, or every
+                # connected client stalls /api/health, uploads and chat once a
+                # second (this generator runs on the event loop).
+                rows = [
+                    _public_job(j)
+                    for j in await asyncio.to_thread(db.list_jobs, 200, inst)
+                ]
                 payload = json.dumps(rows, separators=(",", ":"), sort_keys=True)
                 sig = hashlib.sha256(payload.encode("utf-8")).hexdigest()
                 if sig != last_sig:
@@ -575,6 +597,10 @@ def retry_job(job_id: str, x_api_key: str | None = Header(default=None)):
         raise HTTPException(404, "job not found")
     # Copy uploads into the new job dir so the retry is self-contained.
     new = db.create_job(
+        # A retry belongs to the same workspace as the job it retries: without
+        # this the copy was stamped "default" and vanished from the instance
+        # the user was looking at.
+        instance_id=old.get("instance_id") or "default",
         mode=old["mode"],
         prompt=old["prompt"],
         negative_prompt=old["negative_prompt"],
@@ -637,13 +663,46 @@ def serve_file(job_id: str, filename: str):
     raise HTTPException(404, "file not found")
 
 
+# A gallery ZIP is built on disk before it is served, so it is bounded: without
+# a cap a full gallery of 4K renders fills the disk (and the temp file outlives
+# a client that hangs up mid-download).
+MAX_ZIP_ENTRIES = 400
+MAX_ZIP_BYTES = 8 * 1024**3  # 8 GiB of inputs
+
+
 def _zip_response(
-    entries, filename: str, extra_headers: dict | None = None
+    entries,
+    filename: str,
+    extra_headers: dict | None = None,
+    max_entries: int | None = None,
+    max_bytes: int | None = None,
 ) -> FileResponse:
     """Zip (path, arcname) entries into a temp file and stream it back.
     The previous BytesIO approach buffered the entire archive in RAM —
     with big outputs that could be gigabytes. The temp file is deleted
     once the response has been sent."""
+    entries = list(entries)
+    max_entries = MAX_ZIP_ENTRIES if max_entries is None else max_entries
+    max_bytes = MAX_ZIP_BYTES if max_bytes is None else max_bytes
+    if len(entries) > max_entries:
+        raise HTTPException(
+            413,
+            f"that selection has {len(entries)} files — the studio zips at most "
+            f"{max_entries} at a time. Download a smaller selection.",
+        )
+    total = 0
+    for fp, _arcname in entries:
+        try:
+            total += Path(fp).stat().st_size
+        except OSError:
+            continue
+        if total > max_bytes:
+            raise HTTPException(
+                413,
+                f"that selection is larger than the {max_bytes // 1024**3} GiB "
+                "zip limit. Download a smaller selection.",
+            )
+    _sweep_zip_tmp()  # don't stack yesterday's abandoned archives
     zip_dir = config.OUTPUT_DIR / "zip_tmp"
     zip_dir.mkdir(parents=True, exist_ok=True)
     tmp = zip_dir / f"{uuid.uuid4().hex}.zip"
@@ -660,10 +719,20 @@ def _zip_response(
 
 
 @app.get("/api/gallery/download-all")
-def download_gallery_all():
-    """Download every job output in the gallery as one ZIP (job-prefixed arcnames)."""
+def download_gallery_all(
+    instance: str | None = None,
+    x_instance_id: str | None = Header(default=None),
+):
+    """Download a gallery's outputs as one ZIP (job-prefixed arcnames).
+
+    Scoped to the studio instance when one is named (the header the app sends,
+    or ``?instance=`` for a plain `<a download>` link, which cannot set
+    headers). No instance named = the whole studio, which is what the bare link
+    has always done.
+    """
+    scope = _instance_scope(instance or x_instance_id) if (instance or x_instance_id) else None
     entries = []
-    for job in db.list_jobs(1000):
+    for job in db.list_jobs(1000, instance_id=scope):
         for raw in job.get("outputs") or []:
             fp = Path(raw)
             if fp.is_file():
@@ -936,13 +1005,6 @@ async def agent_send_message_stream(
 
 
 # --- Antwan Nodes: block graphs (Scratch-style) ------------------------------ #
-def _instance_scope(x_instance_id: str | None) -> str:
-    return (
-        "".join(ch for ch in (x_instance_id or "") if ch.isalnum() or ch in "_-")
-        or "default"
-    )
-
-
 @app.get("/api/nodes/kinds")
 def nodes_kinds():
     from . import nodes
