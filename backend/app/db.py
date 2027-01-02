@@ -841,11 +841,18 @@ def get_public_job(job_id: str) -> dict | None:
     return _row_to_job(row) if row else None
 
 
-def get_public_jobs(limit: int = 24) -> list[dict]:
+def get_public_jobs(limit: int = 24, model_type: str | None = None) -> list[dict]:
     with _lock, connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM jobs WHERE is_public = 1 AND status = 'succeeded'"
-            " ORDER BY created_at DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
+        if model_type:
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE is_public = 1 AND status = 'succeeded'"
+                " AND model_type = ? ORDER BY created_at DESC LIMIT ?",
+                (model_type, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE is_public = 1 AND status = 'succeeded'"
+                " ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
     return [_row_to_job(r) for r in rows]

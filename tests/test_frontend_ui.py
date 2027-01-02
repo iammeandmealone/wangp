@@ -693,3 +693,31 @@ def test_saas_showcase_and_pricing_ui():
 
     css = _read("index.css")
     assert ".showcase-wall-grid" in css and ".plan-card.featured" in css
+
+
+def test_saas_model_pages_ui():
+    # Public model directory + per-model landing pages (anonymous).
+    models_view = _read("components/ModelsView.tsx")
+    assert "Every model Antwan can run" in models_view
+    assert "model-card" in models_view
+
+    model_view = _read("components/ModelView.tsx")
+    assert "Made with" in model_view
+    assert "Model not found" in model_view
+    assert "publicJobs(12, modelType)" in model_view
+
+    app_src = _read("App.tsx")
+    assert 'pathname === "/models"' in app_src
+    assert 'pathname.startsWith("/models/")' in app_src
+
+    api_src = _read("api.ts")
+    assert "modelUrl" in api_src and "model_type=" in api_src
+
+    # Showcase shows the friendly title, not the raw id.
+    page = _read("components/ShowcaseView.tsx")
+    assert "model_name" in page and "modelUrl" in page
+    wall = _read("components/ShowcaseWall.tsx")
+    assert "model_name" in wall
+
+    css = _read("index.css")
+    assert ".model-card" in css and ".models-grid" in css

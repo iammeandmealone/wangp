@@ -211,6 +211,8 @@ export interface ShowcaseJob {
   prompt: string;
   mode: string;
   model_type: string;
+  /** Friendly catalog title ("MiniMax H3 FL2VA Pruned"); falls back to the raw id. */
+  model_name?: string;
   resolution: string;
   created_at: string;
   outputs: string[];

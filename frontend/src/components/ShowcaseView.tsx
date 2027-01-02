@@ -65,7 +65,11 @@ export default function ShowcaseView({ jobId }: { jobId: string }) {
               {job.prompt || "Untitled video"}
             </Typography.Title>
             <div className="showcase-meta">
-              {job.model_type && <Tag>{job.model_type}</Tag>}
+              {(job.model_name || job.model_type) && (
+                <a href={job.model_type ? api.modelUrl(job.model_type) : undefined}>
+                  <Tag>{job.model_name || job.model_type}</Tag>
+                </a>
+              )}
               {job.mode && <Tag>{job.mode}</Tag>}
               {job.resolution && <Tag>{job.resolution}</Tag>}
               <Typography.Text type="secondary">

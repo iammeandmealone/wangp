@@ -42,7 +42,7 @@ credentials.apply_saved_credentials()
 
 antwan = oris  # compat alias (app name; app.antwan/app.agent shims too)
 agent = oris  # compat alias
-from .models_catalog import DEFAULT_MODELS  # noqa: E402
+from .models_catalog import DEFAULT_MODELS, find_model  # noqa: E402
 from .pipeline import (  # noqa: E402
     PipelineError,
     tela_info,
@@ -621,9 +621,15 @@ def share_job(
 
 
 @app.get("/api/public/jobs")
-def list_public_showcase(limit: int = 24):
-    """Showcase wall: recent shared, finished jobs (anonymous)."""
-    jobs = db.get_public_jobs(max(1, min(limit, 48)))
+def list_public_showcase(limit: int = 24, model_type: str | None = None):
+    """Showcase wall: recent shared, finished jobs (anonymous).
+
+    `?model_type=` narrows the wall to one model's examples (model
+    landing pages); unknown ids simply yield an empty list.
+    """
+    jobs = db.get_public_jobs(
+        max(1, min(limit, 48)), model_type=(model_type or "").strip() or None
+    )
     return {"jobs": [_showcase_job(j) for j in jobs]}
 
 
@@ -797,11 +803,17 @@ def _public_job(job: dict) -> dict:
 def _showcase_job(job: dict) -> dict:
     """Public-safe showcase view: no paths, owner, or settings."""
     pub = _public_job(job)
+    model_type = pub.get("model_type") or ""
+    entry = find_model(model_type) if model_type else None
+    # Catalog names read "Friendly title — what it does"; the showcase
+    # shows the title, never the raw id (unknown ids pass through).
+    model_name = (entry["name"].split(" — ")[0] if entry else model_type) or ""
     return {
         "id": pub["id"],
         "prompt": pub.get("prompt") or "",
         "mode": pub.get("mode") or "",
-        "model_type": pub.get("model_type") or "",
+        "model_type": model_type,
+        "model_name": model_name,
         "resolution": pub.get("resolution") or "",
         "created_at": pub.get("created_at") or "",
         "outputs": pub.get("output_names") or [],

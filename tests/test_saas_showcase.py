@@ -140,6 +140,51 @@ def test_share_is_audited(client):
     events = client.get("/api/admin/audit?limit=50", headers=_auth(atoken)).json()[
         "events"
     ]
-    assert any(
-        e["action"] == "job.shared" and e["target"] == job["id"] for e in events
+    assert any(e["action"] == "job.shared" and e["target"] == job["id"] for e in events)
+
+
+def _finished_job_with_model(user_id, model_type, prompt="model job"):
+    job = db.create_job(
+        prompt=prompt,
+        mode="text_to_video",
+        user_id=user_id,
+        model_type=model_type,
     )
+    out_dir = db.job_output_dir(job["id"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    clip = out_dir / "clip.mp4"
+    clip.write_bytes(b"fake-mp4-bytes")
+    db.update_job(job["id"], outputs=[str(clip)], status="succeeded")
+    return db.get_job(job["id"])
+
+
+def test_public_wall_filters_by_model_with_friendly_name(client):
+    user, token = _register(client, "show-model")
+    h3 = _finished_job_with_model(user["id"], "minimax_h3_fl2va_pruned", "h3 clip")
+    wan = _finished_job_with_model(user["id"], "t2v_2_2", "wan clip")
+    _share(client, token, h3["id"])
+    _share(client, token, wan["id"])
+
+    filtered = client.get("/api/public/jobs?model_type=minimax_h3_fl2va_pruned").json()[
+        "jobs"
+    ]
+    assert [j["id"] for j in filtered] == [h3["id"]]
+    # Friendly catalog title for display; raw id still available for links.
+    assert filtered[0]["model_name"] == "MiniMax H3 FL2VA Pruned"
+    assert filtered[0]["model_type"] == "minimax_h3_fl2va_pruned"
+
+    detail = client.get(f"/api/public/jobs/{wan['id']}").json()
+    assert detail["model_name"] == "Wan 2.2 T2V"
+
+    # Unknown model ids filter to empty, never error.
+    assert client.get("/api/public/jobs?model_type=nope").json()["jobs"] == []
+
+
+def test_models_catalog_public_under_require_auth(client, monkeypatch):
+    monkeypatch.setattr(config, "REQUIRE_AUTH", True)
+    r = client.get("/api/models")
+    assert r.status_code == 200, r.text
+    ids = {m["model_type"] for m in r.json()["models"]}
+    assert "minimax_h3_fl2va_pruned" in ids
+    assert "t2v_2_2" in ids
+    assert client.get("/api/jobs").status_code == 401  # studio stays gated

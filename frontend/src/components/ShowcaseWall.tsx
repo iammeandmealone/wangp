@@ -30,6 +30,7 @@ export default function ShowcaseWall() {
             </div>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Button href="/models">Models</Button>
             <Button href="/pricing">Pricing</Button>
             <Button type="primary" href="/">
               Create a video
@@ -76,7 +77,7 @@ export default function ShowcaseWall() {
                   <div className="showcase-wall-meta">
                     <div className="showcase-wall-prompt">{j.prompt || "Untitled video"}</div>
                     <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
-                      {j.model_type && <Tag>{j.model_type}</Tag>}
+                      {(j.model_name || j.model_type) && <Tag>{j.model_name || j.model_type}</Tag>}
                       <Tag>{j.mode}</Tag>
                     </div>
                   </div>

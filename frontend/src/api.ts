@@ -298,13 +298,17 @@ export const api = {
   /** Served file for one job output (jobs list exposes output basenames). */
   jobOutputUrl: (id: string, name: string) => `/api/jobs/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`,
   publicJobUrl: (id: string) => `/s/${encodeURIComponent(id)}`,
+  modelUrl: (modelType: string) => `/models/${encodeURIComponent(modelType)}`,
   publicJobFileUrl: (id: string, name: string) => `/api/public/jobs/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`,
   setJobShare: (id: string, pub: boolean) =>
     apiJson<{ id: string; is_public: boolean }>(`/api/jobs/${encodeURIComponent(id)}/share`, {
       method: "POST",
       body: JSON.stringify({ public: pub }),
     }),
-  publicJobs: (limit = 24) => apiJson<{ jobs: ShowcaseJob[] }>(`/api/public/jobs?limit=${limit}`),
+  publicJobs: (limit = 24, modelType?: string) =>
+    apiJson<{ jobs: ShowcaseJob[] }>(
+      `/api/public/jobs?limit=${limit}${modelType ? `&model_type=${encodeURIComponent(modelType)}` : ""}`,
+    ),
   publicJob: (id: string) => apiJson<ShowcaseJob>(`/api/public/jobs/${encodeURIComponent(id)}`),
   credentials: () => apiJson<Credentials>("/api/credentials"),
   saveCredentials: (payload: Record<string, unknown>) =>
