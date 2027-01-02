@@ -18,8 +18,18 @@ import zipfile
 from pathlib import Path
 
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
-from fastapi import Body, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import (
+    Body,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
@@ -1630,6 +1640,71 @@ async def agent_generate_series(
         session_id, topic.strip(), result, attachments=attachments
     )
     return result
+
+
+# --- Search discovery: robots.txt + live sitemap -------------------------
+# Public pages (/, /offering, /showcase, /pricing, shared /s/<id>) are the
+# indexable surface; the studio shell and API stay out of search results.
+
+
+def _site_origin(request: Request) -> str:
+    """Absolute origin for sitemap/robots URLs (ANTWAN_SITE_URL wins)."""
+    return config.SITE_URL.rstrip("/") or str(request.base_url).rstrip("/")
+
+
+@app.get("/robots.txt")
+def robots_txt(request: Request):
+    origin = _site_origin(request)
+    lines = [
+        "User-agent: *",
+        "Allow: /",
+        "Disallow: /api/",
+        "Disallow: /oris",
+        "Disallow: /create",
+        "Disallow: /jobs",
+        "Disallow: /gallery",
+        "Disallow: /flow",
+        "Disallow: /setup",
+        "Disallow: /reset-password",
+        "Disallow: /verify-email",
+        f"Sitemap: {origin}/sitemap.xml",
+        "",
+    ]
+    return Response("\n".join(lines), media_type="text/plain")
+
+
+@app.get("/sitemap.xml")
+def sitemap_xml(request: Request):
+    from xml.sax.saxutils import escape as xml_escape
+
+    origin = _site_origin(request)
+    today = datetime.now(timezone.utc).date().isoformat()
+    entries: list[tuple[str, str, str | None, str]] = [
+        ("/", "1.0", "weekly", today),
+        ("/offering", "0.9", "weekly", today),
+        ("/showcase", "0.9", "daily", today),
+        ("/pricing", "0.8", "monthly", today),
+    ]
+    # Shared, finished videos (the only public per-item pages). Capped so
+    # a huge wall cannot bloat every crawl.
+    for job in db.get_public_jobs(500):
+        lastmod = (job.get("created_at") or today)[:10]
+        entries.append((f"/s/{job['id']}", "0.7", None, lastmod))
+    urls = []
+    for path, priority, changefreq, lastmod in entries:
+        loc = xml_escape(origin + path)
+        freq = f"<changefreq>{changefreq}</changefreq>" if changefreq else ""
+        urls.append(
+            f"  <url><loc>{loc}</loc><lastmod>{lastmod}</lastmod>"
+            f"{freq}<priority>{priority}</priority></url>"
+        )
+    body = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        + "\n".join(urls)
+        + "\n</urlset>\n"
+    )
+    return Response(body, media_type="application/xml")
 
 
 # Serve the static frontend at / (mounted last so /api/* wins)

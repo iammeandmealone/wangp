@@ -191,6 +191,8 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `GET /api/public/jobs` | Public showcase wall: recent shared, finished jobs (no auth) |
 | `GET /api/public/jobs/{job_id}` | Public view of one shared job (prompt, mode, model, output names) |
 | `GET /api/public/jobs/{job_id}/files/{filename}` | Public file download for a shared job |
+| `GET /robots.txt` | Crawl rules: public pages allowed, studio/API disallowed; points at the sitemap |
+| `GET /sitemap.xml` | Live sitemap: `/`, `/offering`, `/showcase`, `/pricing`, and every shared video page |
 | `GET /api/pipeline-bundle/status` | Pipeline-bundle install state (idle/running/succeeded/failed) |
 | `POST /api/pipeline-bundle/install` | Start single-flight background download+verify+extract of the pipeline bundle (`{url}` override optional) |
 | `GET /api/nodes/kinds` | Flow-editor node-kind catalog + block cap |
