@@ -16,7 +16,13 @@ import traceback
 from pathlib import Path
 
 from . import config, db
-from .pipeline import Cancelled, PipelineError, get_pipeline, mix_soundtrack
+from .pipeline import (
+    Cancelled,
+    PipelineError,
+    extract_poster,
+    get_pipeline,
+    mix_soundtrack,
+)
 
 _cancel_requested: set[str] = set()
 _threads: list[threading.Thread] = []
@@ -67,6 +73,10 @@ def run_job(job: dict) -> None:
         # Soundtrack attached? Mix it onto the finished video (same output
         # filename) before recording the outputs — covers every adapter.
         outputs = mix_soundtrack(input_paths, outputs, progress_cb)
+        # Poster thumbnails for completed videos (best-effort; extraction
+        # failures never fail the job).
+        for _output in outputs:
+            extract_poster(_output)
         db.update_job(
             job_id,
             status="succeeded",

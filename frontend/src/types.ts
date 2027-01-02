@@ -21,6 +21,8 @@ export interface Job {
   stage?: string;
   input_names?: string[];
   output_names?: string[];
+  /** Poster thumbnail per video basename (extracted at generation time). */
+  posters?: Record<string, string>;
   is_public?: boolean;
   settings_json?: string;
   series_id?: string;
@@ -218,6 +220,7 @@ export interface ShowcaseJob {
   resolution: string;
   created_at: string;
   outputs: string[];
+  poster?: string | null;
 }
 
 export interface Health {

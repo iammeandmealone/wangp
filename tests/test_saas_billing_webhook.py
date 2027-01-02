@@ -90,7 +90,12 @@ def test_stub_default_unchanged(client):
     assert snap["plan"] == "pro" and snap["status"] == "active"
     assert not snap.get("checkout_url")
     # No provider configured: the webhook route does not exist.
-    assert _webhook(client, {"type": "payment.succeeded", "user_id": user["id"]}).status_code == 404
+    assert (
+        _webhook(
+            client, {"type": "payment.succeeded", "user_id": user["id"]}
+        ).status_code
+        == 404
+    )
 
 
 def test_checkout_pending_then_webhook_activates(client, provider, monkeypatch):

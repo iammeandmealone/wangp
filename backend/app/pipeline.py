@@ -676,6 +676,58 @@ _AUDIO_INPUT_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}
 _MUXABLE_VIDEO_EXTS = {".mp4", ".mov", ".mkv"}
 
 
+_POSTER_VIDEO_EXTS = {".mp4", ".webm", ".mov", ".mkv"}
+
+
+def poster_path_for(video_path) -> Path:
+    """Thumbnail path for a video output: <stem>.jpg beside the video."""
+    return Path(video_path).with_suffix(".jpg")
+
+
+def extract_poster(video_path) -> Path | None:
+    """Best-effort thumbnail: one frame (t=1s, falling back to t=0) of a
+    finished video -> <stem>.jpg beside it. Never raises — a missing
+    poster is cosmetic (the UI just plays the video). Tiny placeholder
+    files are skipped without invoking ffmpeg at all."""
+    try:
+        video = Path(video_path)
+        if video.suffix.lower() not in _POSTER_VIDEO_EXTS or not video.is_file():
+            return None
+        poster = poster_path_for(video)
+        if poster.is_file() and poster.stat().st_size:
+            return poster  # already extracted (cached beside the video)
+        if video.stat().st_size < 4096:
+            return None
+        exe = _ffmpeg_exe()
+    except Exception:
+        return None
+    tmp = poster.with_name(poster.stem + ".tmp.jpg")
+    for seek in ("1", "0"):
+        try:
+            cmd = [
+                exe,
+                "-y",
+                "-i",
+                str(video),
+                "-ss",
+                seek,
+                "-frames:v",
+                "1",
+                "-q:v",
+                "3",
+                str(tmp),
+            ]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            if r.returncode == 0 and tmp.is_file() and tmp.stat().st_size:
+                os.replace(tmp, poster)
+                return poster
+        except Exception:
+            break
+        finally:
+            tmp.unlink(missing_ok=True)
+    return None
+
+
 def mix_soundtrack(input_paths, outputs, progress_cb=None) -> list[Path]:
     """Mix the job's first audio input onto its first video output, in place.
 

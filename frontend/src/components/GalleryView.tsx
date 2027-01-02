@@ -14,6 +14,7 @@ interface GalleryItem {
   prompt: string;
   jobId: string;
   isPublic: boolean;
+  poster?: string;
 }
 
 interface GalleryViewProps {
@@ -45,7 +46,7 @@ export default function GalleryView({ jobs = [], loading = false, onGoCreate }: 
       // The jobs list exposes output basenames (output_names); files are served per job.
       for (const name of j.output_names || []) {
         if (!VIDEO_FILE_RE.test(name)) continue;
-        out.push({ key: `${j.id}-${name}`, url: api.jobOutputUrl(j.id, name), prompt: j.prompt || "", jobId: j.id, isPublic: Boolean(j.is_public) });
+        out.push({ key: `${j.id}-${name}`, url: api.jobOutputUrl(j.id, name), prompt: j.prompt || "", jobId: j.id, isPublic: Boolean(j.is_public), poster: j.posters && j.posters[name] ? api.jobOutputUrl(j.id, j.posters[name]) : undefined });
       }
     }
     return out;
@@ -102,7 +103,7 @@ export default function GalleryView({ jobs = [], loading = false, onGoCreate }: 
               transition={{ duration: 0.18, delay: Math.min(idx * 0.03, 0.18) }}
             >
             <Card className="wv-gallery-card" bodyStyle={{ padding: 12 }}>
-              <LazyVideo src={item.url} className="wv-video-preview" />
+              <LazyVideo src={item.url} className="wv-video-preview" poster={item.poster} />
               <Paragraph ellipsis={{ rows: 2 }} style={{ margin: "8px 0" }}>
                 {item.prompt || "Untitled video"}
               </Paragraph>
@@ -147,6 +148,7 @@ export default function GalleryView({ jobs = [], loading = false, onGoCreate }: 
           <div>
             <video
               src={previewItem.url}
+              poster={previewItem.poster}
               controls
               autoPlay
               className="wv-video-preview"

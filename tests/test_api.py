@@ -199,7 +199,12 @@ def test_download_all_zips_outputs():
         z = client.get(f"/api/jobs/{job['id']}/download-all")
         assert z.status_code == 200 and "zip" in z.headers["content-type"]
         names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
-        assert names == job["output_names"]
+        # Every recorded output is in the ZIP; the auto-extracted poster
+        # thumbnail (<stem>.jpg beside the video) may ride along — it is
+        # part of the output folder download-all archives.
+        assert set(job["output_names"]) <= set(names)
+        extras = set(names) - set(job["output_names"])
+        assert extras <= set(job.get("posters", {}).values())
         assert client.get("/api/jobs/nope/download-all").status_code == 404
 
 

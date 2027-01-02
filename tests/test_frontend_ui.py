@@ -734,3 +734,15 @@ def test_billing_checkout_handoff_ui():
     assert "window.location.assign" in card
     assert "Checkout pending" in card
     assert "checkout_url" in _read("types.ts")
+
+
+def test_poster_wiring_ui():
+    # Posters flow: extraction beside the video -> api -> LazyVideo poster.
+    ui = _read("components/ui.tsx")
+    assert "poster?: string" in ui and "poster={poster}" in ui
+    gallery = _read("components/GalleryView.tsx")
+    assert "poster={item.poster}" in gallery and "j.posters" in gallery
+    wall = _read("components/ShowcaseWall.tsx")
+    assert "poster={j.poster" in wall
+    page = _read("components/ShowcaseView.tsx")
+    assert "poster={job.poster" in page

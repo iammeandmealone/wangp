@@ -57,6 +57,7 @@ export default function ShowcaseView({ jobId }: { jobId: string }) {
               <video
                 className="showcase-video"
                 src={api.publicJobFileUrl(job.id, video)}
+                poster={job.poster ? api.publicJobFileUrl(job.id, job.poster) : undefined}
                 controls
                 autoPlay
                 muted

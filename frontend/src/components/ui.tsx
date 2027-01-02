@@ -202,9 +202,11 @@ export function useSessionState(key: string, initial: string): [string, (v: stri
 export function LazyVideo({
   src,
   className,
+  poster,
 }: {
   src: string;
   className?: string;
+  poster?: string;
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [inView, setInView] = useState(false);
@@ -231,6 +233,7 @@ export function LazyVideo({
     <div ref={wrapRef}>
       <video
         src={inView ? src : undefined}
+        poster={poster}
         controls
         preload="metadata"
         className={className}

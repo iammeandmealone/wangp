@@ -190,7 +190,7 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `GET /api/admin/audit` | Admin: recent security/account events, newest first (`?limit=` up to 500) |
 | `POST /api/jobs/{job_id}/share` | Owner: make a finished job public/private (`{public}`) for showcase links |
 | `GET /api/public/jobs` | Public showcase wall: recent shared, finished jobs (no auth) |
-| `GET /api/public/jobs/{job_id}` | Public view of one shared job (prompt, mode, model, output names) |
+| `GET /api/public/jobs/{job_id}` | Public view of one shared job (prompt, friendly model name, output names, poster thumbnail when extracted) |
 | `GET /api/public/jobs/{job_id}/files/{filename}` | Public file download for a shared job |
 | `GET /robots.txt` | Crawl rules: public pages allowed, studio/API disallowed; points at the sitemap |
 | `GET /sitemap.xml` | Live sitemap: `/`, `/offering`, `/showcase`, `/pricing`, and every shared video page |

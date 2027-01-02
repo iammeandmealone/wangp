@@ -846,6 +846,21 @@ def _public_job(job: dict) -> dict:
     out["output_names"] = [
         Path(p).name for p in job.get("outputs", []) if Path(p).is_file()
     ]
+    # Poster thumbnails (<video-stem>.jpg/.png/.webp beside the video),
+    # keyed by video basename so the UI pairs them without guessing.
+    posters: dict[str, str] = {}
+    for p in job.get("outputs", []):
+        path = Path(p)
+        if path.suffix.lower() not in {".mp4", ".webm", ".mov", ".mkv"}:
+            continue
+        if not path.is_file():
+            continue
+        for ext in (".jpg", ".jpeg", ".png", ".webp"):
+            candidate = path.with_suffix(ext)
+            if candidate.is_file():
+                posters[path.name] = candidate.name
+                break
+    out["posters"] = posters
     return out
 
 
@@ -857,6 +872,12 @@ def _showcase_job(job: dict) -> dict:
     # Catalog names read "Friendly title — what it does"; the showcase
     # shows the title, never the raw id (unknown ids pass through).
     model_name = (entry["name"].split(" — ")[0] if entry else model_type) or ""
+    outputs = pub.get("output_names") or []
+    posters = pub.get("posters") or {}
+    first_video = next(
+        (n for n in outputs if n.lower().endswith((".mp4", ".webm", ".mov"))),
+        None,
+    )
     return {
         "id": pub["id"],
         "prompt": pub.get("prompt") or "",
@@ -865,7 +886,8 @@ def _showcase_job(job: dict) -> dict:
         "model_name": model_name,
         "resolution": pub.get("resolution") or "",
         "created_at": pub.get("created_at") or "",
-        "outputs": pub.get("output_names") or [],
+        "outputs": outputs,
+        "poster": posters.get(first_video) if first_video else None,
     }
 
 
@@ -1773,6 +1795,7 @@ _SOCIAL_GENERIC = {
     "type": "website",
     "video": None,
     "video_type": None,
+    "image": None,
     "ld": None,
 }
 
@@ -1803,6 +1826,11 @@ def _social_meta_for(path: str, origin: str) -> dict | None:
                 300,
             )
             meta["type"] = "video.other"
+            if view.get("poster"):
+                meta["image"] = (
+                    f"{origin}/api/public/jobs/{job['id']}/files/"
+                    f"{quote(view['poster'])}"
+                )
             for name in view["outputs"]:
                 if name.lower().endswith((".mp4", ".webm", ".mov")):
                     url = f"{origin}/api/public/jobs/{job['id']}/files/{quote(name)}"
@@ -1816,6 +1844,8 @@ def _social_meta_for(path: str, origin: str) -> dict | None:
                         "uploadDate": view.get("created_at") or "",
                         "contentUrl": url,
                     }
+                    if meta.get("image"):
+                        meta["ld"]["thumbnailUrl"] = meta["image"]
                     break
         return meta
     if path == "/offering":
@@ -1888,15 +1918,20 @@ def _inject_social_meta(html_text: str, meta: dict, origin: str, path: str) -> s
             tags.append(
                 f'<meta property="og:video:type" content="{esc(meta["video_type"])}">'
             )
-    tags.append(
-        '<meta name="twitter:card" content="'
-        + ("player" if meta.get("video") else "summary")
-        + '">'
+    if meta.get("image"):
+        tags.append(f'<meta property="og:image" content="{esc(meta["image"])}">')
+    card = (
+        "player"
+        if meta.get("video")
+        else ("summary_large_image" if meta.get("image") else "summary")
     )
+    tags.append(f'<meta name="twitter:card" content="{card}">')
     tags.append(f'<meta name="twitter:title" content="{title_e}">')
     tags.append(
         f'<meta name="twitter:description" content="{esc(meta["description"])}">'
     )
+    if meta.get("image"):
+        tags.append(f'<meta name="twitter:image" content="{esc(meta["image"])}">')
     if meta.get("video"):
         v = esc(meta["video"])
         tags.append(f'<meta name="twitter:player" content="{v}">')

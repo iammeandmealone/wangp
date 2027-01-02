@@ -64,6 +64,7 @@ export default function ShowcaseWall() {
                   {video && (
                     <video
                       src={api.publicJobFileUrl(j.id, video)}
+                      poster={j.poster ? api.publicJobFileUrl(j.id, j.poster) : undefined}
                       muted
                       loop
                       playsInline
