@@ -112,7 +112,9 @@ def test_required_verified_blocks_login(client, monkeypatch):
     )
     assert blocked.status_code == 401
     token = auth_mod.create_verification_token(user["id"])
-    assert client.post("/api/auth/verify-email", json={"token": token}).status_code == 200
+    assert (
+        client.post("/api/auth/verify-email", json={"token": token}).status_code == 200
+    )
     ok = client.post(
         "/api/auth/login", json={"email": email, "password": "password123"}
     )
@@ -128,7 +130,10 @@ def test_resend_only_for_unverified(client, fake_smtp, smtp_on):
     assert len(fake_smtp.instances) == 2
 
     link_token, _msg = _mail_token(fake_smtp, 0)
-    assert client.post("/api/auth/verify-email", json={"token": link_token}).status_code == 200
+    assert (
+        client.post("/api/auth/verify-email", json={"token": link_token}).status_code
+        == 200
+    )
 
     again = client.post("/api/auth/resend-verification", json={"email": email})
     assert again.status_code == 200

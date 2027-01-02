@@ -138,6 +138,11 @@ def _check_admin(x_api_key: str | None) -> None:
     raise HTTPException(403, "admin access required")
 
 
+def _check_rate(route: str, email: str) -> None:
+    if auth.rate_limited(route, email):
+        raise HTTPException(429, "too many attempts — try again in a minute")
+
+
 # --- shared job-form handling (create job + WanGP dry-run validate) -------- #
 JOB_MODES = {"text_to_video", "image_to_video", "video_recreate"}  # video-only product
 _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
@@ -283,6 +288,7 @@ def health(x_instance_id: str | None = Header(default="default")):
 def auth_register(payload: dict = Body(default={})):
     email = str((payload or {}).get("email") or "").strip()
     password = str((payload or {}).get("password") or "")
+    _check_rate("register", email)
     if email.count("@") != 1 or len(email) < 3 or " " in email:
         raise HTTPException(422, "invalid email")
     if len(password) < 8:
@@ -302,9 +308,9 @@ def auth_register(payload: dict = Body(default={})):
 @app.post("/api/auth/login")
 def auth_login(payload: dict = Body(default={})):
     payload = payload or {}
-    user = auth.authenticate(
-        str(payload.get("email") or ""), str(payload.get("password") or "")
-    )
+    email = str(payload.get("email") or "")
+    _check_rate("login", email)
+    user = auth.authenticate(email, str(payload.get("password") or ""))
     if not user:
         raise HTTPException(401, "invalid email or password")
     return {"token": auth.issue_token(user["id"]), "user": auth.public_user(user)}
@@ -324,6 +330,7 @@ def auth_forgot_password(payload: dict = Body(default={})):
     # Always 200: the response must not reveal whether the email exists.
     # The token is minted + stored hashed; mailer sends it when SMTP is set.
     email = str((payload or {}).get("email") or "")
+    _check_rate("forgot-password", email)
     token = auth.create_reset_token(email)
     if token:
         mailer.send_password_reset(email, token)
@@ -353,6 +360,7 @@ def auth_resend_verification(payload: dict = Body(default={})):
     # Always 200 (no enumeration); mail is sent only when the account
     # exists, is enabled, and is not yet verified.
     email = str((payload or {}).get("email") or "")
+    _check_rate("resend-verification", email)
     token = auth.verification_token_for_email(email)
     if token:
         mailer.send_verification_email(email, token)

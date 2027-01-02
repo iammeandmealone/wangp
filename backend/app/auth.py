@@ -79,22 +79,44 @@ def _sign(payload: str) -> str:
 
 
 def issue_token(user_id: int) -> str:
-    exp = int(time.time()) + int(config.AUTH_TOKEN_TTL_SECONDS)
-    payload = f"v1.{user_id}.{exp}"
+    now = int(time.time())
+    exp = now + int(config.AUTH_TOKEN_TTL_SECONDS)
+    payload = f"v2.{user_id}.{now}.{exp}"
     return f"{payload}.{_sign(payload)}"
 
 
-def verify_token(token: str) -> int | None:
+def parse_token(token: str) -> tuple[int, int | None] | None:
+    """(user_id, issued_at|None) for a valid token; v1 tokens (pre-iat)
+    parse with issued_at None and are accepted for backwards compatibility."""
     try:
-        version, uid, exp, sig = token.split(".", 3)
-        if version != "v1":
+        parts = token.split(".")
+        if parts[0] == "v2":
+            _version, uid, iat, exp, sig = parts
+            payload = f"v2.{uid}.{iat}.{exp}"
+            issued_at: int | None = int(iat)
+        elif parts[0] == "v1":
+            _version, uid, exp, sig = parts
+            payload = f"v1.{uid}.{exp}"
+            issued_at = None
+        else:
             return None
-        payload = f"v1.{uid}.{exp}"
         if not hmac.compare_digest(sig, _sign(payload)):
             return None
         if int(exp) < int(time.time()):
             return None
-        return int(uid)
+        return int(uid), issued_at
+    except Exception:
+        return None
+
+
+def verify_token(token: str) -> int | None:
+    parsed = parse_token(token)
+    return parsed[0] if parsed else None
+
+
+def _iso_to_ts(value: str) -> float | None:
+    try:
+        return datetime.fromisoformat(value).timestamp()
     except Exception:
         return None
 
@@ -174,6 +196,37 @@ def verification_token_for_email(email: str) -> str | None:
     return create_verification_token(user["id"])
 
 
+# Brute-force throttle for the public auth endpoints: per-route,
+# per-account sliding window over (route, email). In-process only —
+# correct for the single-instance deployment shape; a multi-instance
+# deployment should move this to shared storage.
+RATE_WINDOW_SECONDS = 60
+RATE_LIMITS = {
+    "login": 10,
+    "register": 5,
+    "forgot-password": 5,
+    "resend-verification": 5,
+}
+_rate_hits: dict[str, list[float]] = {}
+
+
+def rate_limited(route: str, email: str) -> bool:
+    """True when this (route, email) exceeded its per-minute budget.
+    Every check counts as an attempt, success or failure."""
+    limit = RATE_LIMITS.get(route)
+    if not limit:
+        return False
+    bucket = f"{route}:{(email or '').strip().lower()}"
+    now = time.time()
+    hits = [t for t in _rate_hits.get(bucket, []) if t > now - RATE_WINDOW_SECONDS]
+    if len(hits) >= limit:
+        _rate_hits[bucket] = hits
+        return True
+    hits.append(now)
+    _rate_hits[bucket] = hits
+    return False
+
+
 # Paths reachable without identity even when REQUIRE_AUTH is on.
 PUBLIC_PATHS = frozenset(
     {
@@ -210,14 +263,23 @@ class SaaSAuthMiddleware:
             headers.get("x-api-key", "") == config.API_KEY
         )
         user_id = None
+        issued_at = None
         if not is_service:
             authz = headers.get("authorization", "")
             if authz.lower().startswith("bearer "):
-                user_id = verify_token(authz[7:].strip())
+                parsed = parse_token(authz[7:].strip())
+                if parsed:
+                    user_id, issued_at = parsed
         if user_id is not None:
             user = db.user_by_id(user_id)
             if not user or user.get("is_disabled"):
                 user_id = None  # deleted/disabled: token stops working now
+            elif issued_at is not None and user.get("password_changed_at"):
+                # Tokens minted before the last password change are revoked
+                # (second granularity: same-second tokens survive).
+                changed = _iso_to_ts(user["password_changed_at"])
+                if changed is not None and issued_at < int(changed):
+                    user_id = None
         if (
             config.REQUIRE_AUTH
             and path.startswith("/api/")

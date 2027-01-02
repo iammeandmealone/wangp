@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS users (
     is_admin INTEGER NOT NULL DEFAULT 0,
     is_disabled INTEGER NOT NULL DEFAULT 0,
     is_verified INTEGER NOT NULL DEFAULT 0,
+    password_changed_at TEXT,
     created_at TEXT NOT NULL
 );
 """
@@ -152,6 +153,8 @@ def _connect_and_migrate(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0"
         )
+    if "password_changed_at" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN password_changed_at TEXT")
     return conn
 
 
@@ -683,10 +686,13 @@ def set_user_disabled(user_id: int, disabled: bool) -> None:
 
 
 def set_password_hash(user_id: int, password_hash: str) -> None:
+    # Stamping password_changed_at lets the auth middleware revoke every
+    # token issued before this change (see auth.parse_token v2 iat).
     with _lock, connect() as conn:
         conn.execute(
-            "UPDATE users SET password_hash = ? WHERE id = ?",
-            (password_hash, user_id),
+            "UPDATE users SET password_hash = ?, password_changed_at = ?"
+            " WHERE id = ?",
+            (password_hash, _now(), user_id),
         )
         conn.commit()
 

@@ -166,8 +166,8 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `GET/POST /api/credentials` | Secret-free credential status / save Colab+LLM credentials from the website (key-gated; secrets stored server-side, never returned) |
 | `POST /api/credentials/test-colab` | Probe the saved Colab bridge health (no secrets returned) |
 | `POST /api/credentials/test-llm` | One tiny request to the configured LLM; reports whether it answered (never returns the key) |
-| `POST /api/auth/register` | Create a SaaS account (email + password, min 8 chars; the first account becomes admin); returns `{token, user}` |
-| `POST /api/auth/login` | Log in (email + password); returns `{token, user}` for `Authorization: Bearer …` |
+| `POST /api/auth/register` | Create a SaaS account (email + password, min 8 chars; the first account becomes admin; rate-limited per email); returns `{token, user}` |
+| `POST /api/auth/login` | Log in (email + password; rate-limited per email); returns `{token, user}` for `Authorization: Bearer …` |
 | `GET /api/auth/me` | Current user for the bearer token (401 when signed out) |
 | `POST /api/auth/logout` | Stateless logout acknowledgement (client discards its token) |
 | `GET /api/billing/plans` | SaaS plan catalog (label, price, daily/concurrent limits) |
