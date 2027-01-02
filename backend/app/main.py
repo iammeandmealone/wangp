@@ -1642,9 +1642,176 @@ async def agent_generate_series(
 from starlette.exceptions import HTTPException as _StarletteHTTPException  # noqa: E402
 
 
+# --- Social-share meta for public pages -----------------------------------
+# Link unfurlers (X/Discord/Telegram/WhatsApp) and search crawlers do not
+# run JavaScript, so public pages get their OpenGraph/Twitter/JSON-LD tags
+# injected into index.html on the server. Studio routes are untouched.
+
+_SOCIAL_GENERIC = {
+    "title": "Antwan — AI video studio",
+    "description": (
+        "Create, recreate and edit videos with Wan 2.2, MiniMax H3, LTX "
+        "and more — on your own GPU or a free Colab GPU. No per-second "
+        "credit meter."
+    ),
+    "type": "website",
+    "video": None,
+    "video_type": None,
+    "ld": None,
+}
+
+
+def _meta_text(value: str, limit: int) -> str:
+    text = " ".join(str(value or "").split())  # one line, no control junk
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _social_meta_for(path: str, origin: str) -> dict | None:
+    """Meta for a public page path ("/s/…", "/models…", …); None elsewhere.
+
+    Only shared, finished jobs contribute video/prompt data — an unshared
+    or unknown id falls back to the generic site card (no leaks).
+    """
+    from urllib.parse import quote
+
+    if path.startswith("/s/"):
+        meta = dict(_SOCIAL_GENERIC)
+        job = db.get_public_job(path[3:])
+        if job:
+            view = _showcase_job(job)
+            prompt = _meta_text(view["prompt"] or "Untitled video", 120)
+            model = view.get("model_name") or "Antwan"
+            meta["title"] = f"{prompt} — made with {model}"
+            meta["description"] = _meta_text(
+                f"{view['prompt']} Made with {model} in Antwan, the AI video studio.",
+                300,
+            )
+            meta["type"] = "video.other"
+            for name in view["outputs"]:
+                if name.lower().endswith((".mp4", ".webm", ".mov")):
+                    url = f"{origin}/api/public/jobs/{job['id']}/files/{quote(name)}"
+                    meta["video"] = url
+                    meta["video_type"] = mimetypes.guess_type(name)[0] or "video/mp4"
+                    meta["ld"] = {
+                        "@context": "https://schema.org",
+                        "@type": "VideoObject",
+                        "name": prompt,
+                        "description": meta["description"],
+                        "uploadDate": view.get("created_at") or "",
+                        "contentUrl": url,
+                    }
+                    break
+        return meta
+    if path == "/models" or path.startswith("/models/"):
+        meta = dict(_SOCIAL_GENERIC)
+        meta["title"] = "Models — Antwan"
+        meta["description"] = (
+            "Every model Antwan can run: Wan 2.2, MiniMax H3, LTX 2.5, "
+            "Bernini, VACE and more — text-to-video, image-to-video and "
+            "video recreate on your own GPU or a free Colab GPU."
+        )
+        entry = (
+            find_model(path[len("/models/") :]) if path.startswith("/models/") else None
+        )
+        if entry:
+            title, _, blurb = entry["name"].partition(" — ")
+            meta["title"] = f"{title} — Antwan model"
+            if blurb:
+                meta["description"] = _meta_text(
+                    f"{blurb}. Run {title} free in Antwan — no per-second credits.",
+                    300,
+                )
+        return meta
+    if path == "/showcase":
+        meta = dict(_SOCIAL_GENERIC)
+        meta["title"] = "Showcase — Made with Antwan"
+        meta["description"] = (
+            "Fresh videos created and shared by the Antwan community — "
+            "hover to preview, open to watch."
+        )
+        return meta
+    if path == "/pricing":
+        meta = dict(_SOCIAL_GENERIC)
+        meta["title"] = "Pricing — Antwan"
+        meta["description"] = (
+            "Free tier plus Pro, counted in videos per day — no "
+            "per-second credit meter. Self-hosted installs run on your "
+            "own GPU for free."
+        )
+        return meta
+    return None
+
+
+def _inject_social_meta(html_text: str, meta: dict, origin: str, path: str) -> str:
+    """Swap the document title + OG/Twitter tags and add VideoObject JSON-LD.
+
+    All user-controlled strings are attribute-escaped; any failure leaves
+    the original HTML untouched (the caller falls back to plain serving).
+    """
+    import html as _html
+
+    def esc(v: str) -> str:
+        return _html.escape(_meta_text(v, 600), quote=True)
+
+    title_e = esc(meta["title"])
+    html_text = re.sub(
+        r"<title>.*?</title>",
+        f"<title>{title_e}</title>",
+        html_text,
+        count=1,
+        flags=re.S,
+    )
+    # Drop any static defaults so the injected set is the only voice.
+    html_text = re.sub(r'<meta[^>]*property="og:[^>]*>', "", html_text, flags=re.I)
+    html_text = re.sub(
+        r'<meta[^>]*name="(?:twitter|description)[^>]*>', "", html_text, flags=re.I
+    )
+    tags = [
+        f'<meta name="description" content="{esc(meta["description"])}">',
+        f'<meta property="og:type" content="{esc(meta["type"])}">',
+        f'<meta property="og:title" content="{title_e}">',
+        f'<meta property="og:description" content="{esc(meta["description"])}">',
+        f'<meta property="og:url" content="{esc(origin + path)}">',
+        '<meta property="og:site_name" content="Antwan">',
+    ]
+    if meta.get("video"):
+        v = esc(meta["video"])
+        tags.append(f'<meta property="og:video" content="{v}">')
+        tags.append(f'<meta property="og:video:secure_url" content="{v}">')
+        if meta.get("video_type"):
+            tags.append(
+                f'<meta property="og:video:type" content="{esc(meta["video_type"])}">'
+            )
+    tags.append(
+        '<meta name="twitter:card" content="'
+        + ("player" if meta.get("video") else "summary")
+        + '">'
+    )
+    tags.append(f'<meta name="twitter:title" content="{title_e}">')
+    tags.append(
+        f'<meta name="twitter:description" content="{esc(meta["description"])}">'
+    )
+    if meta.get("video"):
+        v = esc(meta["video"])
+        tags.append(f'<meta name="twitter:player" content="{v}">')
+        tags.append(f'<meta name="twitter:player:stream" content="{v}">')
+        if meta.get("video_type"):
+            tags.append(
+                f'<meta name="twitter:player:stream:content_type" '
+                f'content="{esc(meta["video_type"])}">'
+            )
+    if meta.get("ld"):
+        ld = json.dumps(meta["ld"], ensure_ascii=False).replace("</", "<\\/")
+        tags.append(f'<script type="application/ld+json">{ld}</script>')
+    block = "\n".join(tags)
+    return html_text.replace("</head>", f"{block}\n</head>", 1)
+
+
 class _SPAFiles(StaticFiles):
     """Serve the built React app. Client routes (/jobs, /flow, ...) fall back to
-    index.html; unknown /api paths and asset-looking paths stay real 404s."""
+    index.html; unknown /api paths and asset-looking paths stay real 404s.
+    Public pages (/s/…, /models…, /showcase, /pricing) additionally get
+    server-injected social meta so link unfurlers see real previews."""
 
     async def get_response(self, path: str, scope):  # type: ignore[override]
         try:
@@ -1652,6 +1819,24 @@ class _SPAFiles(StaticFiles):
         except _StarletteHTTPException as exc:
             if exc.status_code != 404 or path.startswith("api") or Path(path).suffix:
                 raise
+            page_path = "/" + path.lstrip("/")
+            try:
+                headers = {
+                    k.decode("latin-1").lower(): v.decode("latin-1")
+                    for k, v in scope.get("headers", [])
+                }
+                origin = config.SITE_URL.rstrip("/") or (
+                    f"{scope.get('scheme', 'http')}://{headers.get('host', 'localhost')}"
+                )
+                meta = _social_meta_for(page_path, origin)
+                if meta is not None:
+                    html_text = (FRONTEND_DIR / "index.html").read_text(
+                        encoding="utf-8"
+                    )
+                    body = _inject_social_meta(html_text, meta, origin, page_path)
+                    return Response(body, media_type="text/html")
+            except Exception:
+                pass  # meta is best-effort: never break page serving
             return await super().get_response("index.html", scope)
 
 

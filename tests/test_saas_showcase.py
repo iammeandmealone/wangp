@@ -168,10 +168,14 @@ def test_public_wall_filters_by_model_with_friendly_name(client):
     filtered = client.get("/api/public/jobs?model_type=minimax_h3_fl2va_pruned").json()[
         "jobs"
     ]
-    assert [j["id"] for j in filtered] == [h3["id"]]
+    # Membership, not exact equality: the shared test DB may hold other
+    # tests' shared jobs with the same model.
+    ids = {j["id"] for j in filtered}
+    assert h3["id"] in ids and wan["id"] not in ids
+    entry = next(j for j in filtered if j["id"] == h3["id"])
     # Friendly catalog title for display; raw id still available for links.
-    assert filtered[0]["model_name"] == "MiniMax H3 FL2VA Pruned"
-    assert filtered[0]["model_type"] == "minimax_h3_fl2va_pruned"
+    assert entry["model_name"] == "MiniMax H3 FL2VA Pruned"
+    assert entry["model_type"] == "minimax_h3_fl2va_pruned"
 
     detail = client.get(f"/api/public/jobs/{wan['id']}").json()
     assert detail["model_name"] == "Wan 2.2 T2V"
