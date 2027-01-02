@@ -632,3 +632,18 @@ def test_saas_email_verification_ui():
 
     app_src = _read("App.tsx")
     assert "/verify-email" in app_src and "VerifyEmailView" in app_src
+
+
+def test_saas_account_card():
+    # Account self-management card: API methods, component, Setup mount.
+    api_src = _read("api.ts")
+    assert "/api/auth/change-password" in api_src
+    assert "/api/auth/change-email" in api_src
+
+    card = _read("components/AccountCard.tsx")
+    assert "Change password" in card and "Change email" in card
+    assert "user_auth_required" in card  # hidden on single-tenant installs
+    assert "setToken" in card  # adopts the fresh token after password change
+
+    setup = _read("components/SetupView.tsx")
+    assert "AccountCard" in setup

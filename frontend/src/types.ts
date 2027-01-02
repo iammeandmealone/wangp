@@ -137,6 +137,7 @@ export interface Credentials {
 export interface User {
   id: number;
   email: string;
+  is_verified?: boolean;
   is_admin?: boolean;
   created_at?: string;
 }

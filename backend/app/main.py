@@ -367,10 +367,61 @@ def auth_resend_verification(payload: dict = Body(default={})):
     return {"ok": True}
 
 
+@app.post("/api/auth/change-password")
+def auth_change_password(payload: dict = Body(default={})):
+    user = _current_user()
+    _check_rate("change-password", user["email"])
+    payload = payload or {}
+    if not auth.verify_password(
+        str(payload.get("current_password") or ""), user["password_hash"]
+    ):
+        raise HTTPException(401, "current password is incorrect")
+    new_password = str(payload.get("new_password") or "")
+    if len(new_password) < 8:
+        raise HTTPException(422, "password must be at least 8 characters")
+    # Stamps password_changed_at (revoking older tokens), so the caller
+    # gets a fresh token to stay signed in.
+    db.set_password_hash(user["id"], auth.hash_password(new_password))
+    return {
+        "token": auth.issue_token(user["id"]),
+        "user": auth.public_user(db.user_by_id(user["id"])),
+    }
+
+
+@app.post("/api/auth/change-email")
+def auth_change_email(payload: dict = Body(default={})):
+    user = _current_user()
+    _check_rate("change-email", user["email"])
+    payload = payload or {}
+    if not auth.verify_password(
+        str(payload.get("current_password") or ""), user["password_hash"]
+    ):
+        raise HTTPException(401, "current password is incorrect")
+    new_email = str(payload.get("new_email") or "").strip()
+    if new_email.count("@") != 1 or len(new_email) < 3 or " " in new_email:
+        raise HTTPException(422, "invalid email")
+    existing = db.user_by_email(new_email)
+    if existing and existing["id"] != user["id"]:
+        raise HTTPException(409, "email already registered")
+    db.set_user_email(user["id"], new_email)  # resets is_verified
+    token = auth.create_verification_token(user["id"])
+    if token:
+        mailer.send_verification_email(new_email, token)
+    return {"user": auth.public_user(db.user_by_id(user["id"]))}
+
+
 @app.post("/api/auth/logout")
 def auth_logout():
     # Stateless tokens: logout is client-side (discard the token).
     return {"ok": True}
+
+
+def _current_user() -> dict:
+    uid = auth.current_user_id.get()
+    user = db.user_by_id(uid) if uid is not None else None
+    if not user:
+        raise HTTPException(401, "not authenticated")
+    return user
 
 
 def _require_billing_user() -> int:

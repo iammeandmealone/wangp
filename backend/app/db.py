@@ -772,3 +772,14 @@ def consume_verification_token(token_hash: str) -> int | None:
         )
         conn.commit()
     return int(row["user_id"])
+
+
+def set_user_email(user_id: int, email: str) -> None:
+    """Change email and reset verification: the new address must prove
+    ownership via the verification flow before it counts as verified."""
+    with _lock, connect() as conn:
+        conn.execute(
+            "UPDATE users SET email = ?, is_verified = 0 WHERE id = ?",
+            (email, user_id),
+        )
+        conn.commit()

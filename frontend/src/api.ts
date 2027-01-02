@@ -221,6 +221,16 @@ export const api = {
     }),
   me: () => apiJson<{ user: User }>("/api/auth/me"),
   logout: () => apiJson<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    apiJson<{ token: string; user: User }>("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    }),
+  changeEmail: (currentPassword: string, newEmail: string) =>
+    apiJson<{ user: User }>("/api/auth/change-email", {
+      method: "POST",
+      body: JSON.stringify({ current_password: currentPassword, new_email: newEmail }),
+    }),
   verifyEmail: (token: string) =>
     apiJson<{ ok: boolean }>("/api/auth/verify-email", {
       method: "POST",

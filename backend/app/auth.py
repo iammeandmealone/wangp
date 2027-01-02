@@ -206,6 +206,8 @@ RATE_LIMITS = {
     "register": 5,
     "forgot-password": 5,
     "resend-verification": 5,
+    "change-password": 5,
+    "change-email": 5,
 }
 _rate_hits: dict[str, list[float]] = {}
 

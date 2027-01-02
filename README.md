@@ -178,6 +178,8 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `POST /api/auth/reset-password` | Complete a reset with the single-use token (min 8-char password) |
 | `POST /api/auth/verify-email` | Confirm an email with the single-use token from the signup mail (24h) |
 | `POST /api/auth/resend-verification` | Resend the verification email (always 200; only unverified accounts are mailed) |
+| `POST /api/auth/change-password` | Change password with the current one (revokes other sessions; returns a fresh token) |
+| `POST /api/auth/change-email` | Change email with the current password (resets verification; mails the new address) |
 | `GET /api/billing/usage-history` | Last N days (default 7, max 90) of per-day job + Oris message counts for the current user |
 | `GET /api/admin/users` | Admin: all accounts with plan + today's jobs (admin token or service key) |
 | `GET /api/admin/overview` | Admin: instance totals (users, admins, disabled, Pro subscriptions, jobs today) |

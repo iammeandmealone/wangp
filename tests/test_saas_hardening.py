@@ -105,6 +105,4 @@ def test_v1_token_still_accepted(client):
     assert client.get("/api/auth/me", headers=_auth(v1)).status_code == 200
     # Tampered v2 payloads are still rejected.
     _u2, token2, _e2 = _register(client, "v2tamper")
-    assert (
-        client.get("/api/auth/me", headers=_auth(token2 + "x")).status_code == 401
-    )
+    assert client.get("/api/auth/me", headers=_auth(token2 + "x")).status_code == 401
