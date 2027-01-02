@@ -647,3 +647,15 @@ def test_saas_account_card():
 
     setup = _read("components/SetupView.tsx")
     assert "AccountCard" in setup
+
+
+def test_saas_audit_feed_ui():
+    # Audit feed: API method, AdminView section, row styling.
+    api_src = _read("api.ts")
+    assert "/api/admin/audit" in api_src and "adminAudit" in api_src
+
+    admin = _read("components/AdminView.tsx")
+    assert "Recent activity" in admin and "admin-audit-row" in admin
+
+    css = _read("index.css")
+    assert ".admin-audit-row" in css

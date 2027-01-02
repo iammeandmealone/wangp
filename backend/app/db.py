@@ -79,6 +79,13 @@ CREATE TABLE IF NOT EXISTS email_verifications (
     token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
     expires_at TEXT NOT NULL, used_at TEXT
 );
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
+    actor_email TEXT NOT NULL DEFAULT '', action TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at);
 """
 
 
@@ -783,3 +790,29 @@ def set_user_email(user_id: int, email: str) -> None:
             (email, user_id),
         )
         conn.commit()
+
+
+def record_audit(
+    user_id: int | None,
+    actor_email: str,
+    action: str,
+    target: str = "",
+    detail: str = "",
+) -> None:
+    with _lock, connect() as conn:
+        conn.execute(
+            "INSERT INTO audit_log"
+            " (user_id, actor_email, action, target, detail, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (user_id, actor_email, action, target, detail, _now()),
+        )
+        conn.commit()
+
+
+def list_audit(limit: int = 100) -> list[dict]:
+    """Newest-first security/account events for the admin surface."""
+    with _lock, connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+    return [dict(r) for r in rows]

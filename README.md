@@ -186,6 +186,7 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `POST /api/admin/users/{user_id}/plan` | Admin: grant a plan to a user (`{plan}`) |
 | `POST /api/admin/users/{user_id}/disable` | Admin: disable an account (login and existing tokens stop working immediately) |
 | `POST /api/admin/users/{user_id}/enable` | Admin: re-enable a disabled account |
+| `GET /api/admin/audit` | Admin: recent security/account events, newest first (`?limit=` up to 500) |
 | `GET /api/pipeline-bundle/status` | Pipeline-bundle install state (idle/running/succeeded/failed) |
 | `POST /api/pipeline-bundle/install` | Start single-flight background download+verify+extract of the pipeline bundle (`{url}` override optional) |
 | `GET /api/nodes/kinds` | Flow-editor node-kind catalog + block cap |

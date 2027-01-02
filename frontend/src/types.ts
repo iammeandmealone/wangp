@@ -195,6 +195,16 @@ export interface UsageDay {
   oris_messages: number;
 }
 
+export interface AuditEvent {
+  id: number;
+  user_id: number | null;
+  actor_email: string;
+  action: string;
+  target: string;
+  detail: string;
+  created_at: string;
+}
+
 export interface Health {
   ok?: boolean;
   queue?: {

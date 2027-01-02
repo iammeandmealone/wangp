@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Button, Card, Popconfirm, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { api, authHeaders } from "../api";
-import type { AdminOverview, AdminUser } from "../types";
+import type { AdminOverview, AdminUser, AuditEvent } from "../types";
 
 /**
  * Instance admin panel (Setup page, below Billing). Invisible to
@@ -13,6 +13,7 @@ import type { AdminOverview, AdminUser } from "../types";
 export default function AdminView() {
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [audit, setAudit] = useState<AuditEvent[]>([]);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState("");
 
@@ -20,9 +21,10 @@ export default function AdminView() {
     try {
       const probe = await fetch("/api/admin/users", { headers: authHeaders() });
       if (!probe.ok) return; // non-admin / signed out: stay invisible
-      const [u, o] = await Promise.all([api.adminUsers(), api.adminOverview()]);
+      const [u, o, a] = await Promise.all([api.adminUsers(), api.adminOverview(), api.adminAudit(20)]);
       setUsers(u.users);
       setOverview(o);
+      setAudit(a.events);
     } catch {
       /* silent: see probe comment */
     }
@@ -141,6 +143,24 @@ export default function AdminView() {
         pagination={false}
         size="small"
       />
+      {audit.length > 0 && (
+        <>
+          <Typography.Title level={5} style={{ margin: "18px 0 8px" }}>
+            Recent activity
+          </Typography.Title>
+          <div className="admin-audit">
+            {audit.map((e) => (
+              <div key={e.id} className="admin-audit-row">
+                <span className="admin-audit-time">{new Date(e.created_at).toLocaleString()}</span>
+                <span className="admin-audit-action">{e.action}</span>
+                <span>{e.actor_email}</span>
+                {e.target && <span>→ {e.target}</span>}
+                {e.detail && <span>({e.detail})</span>}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
       <Typography.Text type="secondary">
         Grant Pro activates the plan immediately (no payment taken).
       </Typography.Text>

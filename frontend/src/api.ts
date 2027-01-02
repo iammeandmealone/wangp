@@ -1,7 +1,7 @@
 // Typed API client for the Antwan FastAPI backend.
 import type {
   Credentials, Health, Job, ModelInfo, NodeBlock, NodeCheck, NodeGraph, NodeRun,
-  AdminOverview, AdminUser, NodeKinds, OrisSession, OrisTemplate,
+  AdminOverview, AdminUser, AuditEvent, NodeKinds, OrisSession, OrisTemplate,
   PipelineBundleStatus, PlanInfo, Preset, Subscription, UsageDay, User,
 } from "./types";
 
@@ -272,6 +272,8 @@ export const api = {
     apiJson<{ ok: boolean }>(`/api/admin/users/${userId}/disable`, { method: "POST" }),
   adminEnable: (userId: number) =>
     apiJson<{ ok: boolean }>(`/api/admin/users/${userId}/enable`, { method: "POST" }),
+  adminAudit: (limit = 20) =>
+    apiJson<{ events: AuditEvent[] }>(`/api/admin/audit?limit=${limit}`),
   models: () => apiJson<ModelInfo[] | { models?: ModelInfo[] }>("/api/models"),
   presets: () => apiJson<Preset[] | Record<string, unknown>>("/api/presets"),
   templates: () => apiJson<OrisTemplate[] | { templates?: OrisTemplate[] }>("/api/oris/templates"),

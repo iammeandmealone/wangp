@@ -143,6 +143,28 @@ def _check_rate(route: str, email: str) -> None:
         raise HTTPException(429, "too many attempts — try again in a minute")
 
 
+def _audit(
+    user: dict | None,
+    action: str,
+    target: str = "",
+    detail: str = "",
+    actor_email: str = "",
+) -> None:
+    """Append a security/account event (admin-visible via /api/admin/audit)."""
+    db.record_audit(
+        user["id"] if user else None,
+        actor_email or (user or {}).get("email", ""),
+        action,
+        target,
+        detail,
+    )
+
+
+def _admin_actor() -> dict | None:
+    uid = auth.current_user_id.get()
+    return db.user_by_id(uid) if uid is not None else None
+
+
 # --- shared job-form handling (create job + WanGP dry-run validate) -------- #
 JOB_MODES = {"text_to_video", "image_to_video", "video_recreate"}  # video-only product
 _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
@@ -302,6 +324,7 @@ def auth_register(payload: dict = Body(default={})):
     token = auth.create_verification_token(user["id"])
     if token:
         mailer.send_verification_email(email, token)
+    _audit(user, "auth.register")
     return {"token": auth.issue_token(user["id"]), "user": auth.public_user(user)}
 
 
@@ -312,7 +335,9 @@ def auth_login(payload: dict = Body(default={})):
     _check_rate("login", email)
     user = auth.authenticate(email, str(payload.get("password") or ""))
     if not user:
+        _audit(None, "auth.login_failed", actor_email=email)
         raise HTTPException(401, "invalid email or password")
+    _audit(user, "auth.login")
     return {"token": auth.issue_token(user["id"]), "user": auth.public_user(user)}
 
 
@@ -334,6 +359,7 @@ def auth_forgot_password(payload: dict = Body(default={})):
     token = auth.create_reset_token(email)
     if token:
         mailer.send_password_reset(email, token)
+        _audit(db.user_by_email(email), "auth.password_reset_requested")
     return {"ok": True}
 
 
@@ -343,15 +369,19 @@ def auth_reset_password(payload: dict = Body(default={})):
     password = str(payload.get("password") or "")
     if len(password) < 8:
         raise HTTPException(422, "password must be at least 8 characters")
-    if not auth.consume_reset_token(str(payload.get("token") or ""), password):
+    uid = auth.consume_reset_token(str(payload.get("token") or ""), password)
+    if uid is None:
         raise HTTPException(400, "invalid or expired reset token")
+    _audit(db.user_by_id(uid), "auth.password_reset")
     return {"ok": True}
 
 
 @app.post("/api/auth/verify-email")
 def auth_verify_email(payload: dict = Body(default={})):
-    if not auth.consume_verification_token(str((payload or {}).get("token") or "")):
+    uid = auth.consume_verification_token(str((payload or {}).get("token") or ""))
+    if uid is None:
         raise HTTPException(400, "invalid or expired verification token")
+    _audit(db.user_by_id(uid), "auth.email_verified")
     return {"ok": True}
 
 
@@ -382,6 +412,7 @@ def auth_change_password(payload: dict = Body(default={})):
     # Stamps password_changed_at (revoking older tokens), so the caller
     # gets a fresh token to stay signed in.
     db.set_password_hash(user["id"], auth.hash_password(new_password))
+    _audit(user, "auth.password_changed")
     return {
         "token": auth.issue_token(user["id"]),
         "user": auth.public_user(db.user_by_id(user["id"])),
@@ -407,6 +438,7 @@ def auth_change_email(payload: dict = Body(default={})):
     token = auth.create_verification_token(user["id"])
     if token:
         mailer.send_verification_email(new_email, token)
+    _audit(user, "auth.email_changed", target=new_email, detail=f"from {user['email']}")
     return {"user": auth.public_user(db.user_by_id(user["id"]))}
 
 
@@ -447,12 +479,18 @@ def billing_subscribe(payload: dict = Body(default={})):
     if plan not in billing.PLANS:
         raise HTTPException(422, "unknown plan")
     # Stub checkout: activates immediately; a real provider replaces this.
-    return billing.subscribe(_require_billing_user(), plan)
+    uid = _require_billing_user()
+    snapshot = billing.subscribe(uid, plan)
+    _audit(db.user_by_id(uid), "billing.subscribe", target=plan)
+    return snapshot
 
 
 @app.post("/api/billing/cancel")
 def billing_cancel():
-    return billing.cancel(_require_billing_user())
+    uid = _require_billing_user()
+    snapshot = billing.cancel(uid)
+    _audit(db.user_by_id(uid), "billing.cancel", target=snapshot.get("plan", ""))
+    return snapshot
 
 
 @app.get("/api/billing/usage-history")
@@ -510,6 +548,14 @@ def admin_set_plan(
         raise HTTPException(422, "unknown plan")
     if not db.user_by_id(user_id):
         raise HTTPException(404, "user not found")
+    _actor = _admin_actor()
+    _audit(
+        _actor,
+        "admin.plan_grant",
+        target=(db.user_by_id(user_id) or {}).get("email", ""),
+        detail=plan,
+        actor_email="service-key" if _actor is None else "",
+    )
     return billing.subscribe(user_id, plan)  # admin grant: same activation
 
 
@@ -519,6 +565,13 @@ def admin_disable_user(user_id: int, x_api_key: str | None = Header(default=None
     if not db.user_by_id(user_id):
         raise HTTPException(404, "user not found")
     db.set_user_disabled(user_id, True)
+    _actor = _admin_actor()
+    _audit(
+        _actor,
+        "admin.user_disabled",
+        target=(db.user_by_id(user_id) or {}).get("email", ""),
+        actor_email="service-key" if _actor is None else "",
+    )
     return {"ok": True, "user_id": user_id, "is_disabled": True}
 
 
@@ -528,7 +581,20 @@ def admin_enable_user(user_id: int, x_api_key: str | None = Header(default=None)
     if not db.user_by_id(user_id):
         raise HTTPException(404, "user not found")
     db.set_user_disabled(user_id, False)
+    _actor = _admin_actor()
+    _audit(
+        _actor,
+        "admin.user_enabled",
+        target=(db.user_by_id(user_id) or {}).get("email", ""),
+        actor_email="service-key" if _actor is None else "",
+    )
     return {"ok": True, "user_id": user_id, "is_disabled": False}
+
+
+@app.get("/api/admin/audit")
+def admin_get_audit(limit: int = 100, x_api_key: str | None = Header(default=None)):
+    _check_admin(x_api_key)
+    return {"events": db.list_audit(max(1, min(limit, 500)))}
 
 
 @app.get("/api/presets")

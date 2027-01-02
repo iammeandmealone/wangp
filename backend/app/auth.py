@@ -152,13 +152,14 @@ def create_reset_token(email: str) -> str | None:
     return token
 
 
-def consume_reset_token(token: str, new_password: str) -> bool:
-    """Set a new password if the token is live; the token is single-use."""
+def consume_reset_token(token: str, new_password: str) -> int | None:
+    """Set a new password if the token is live; the token is single-use.
+    Returns the user_id (truthy) or None — callers audit the actor."""
     uid = db.consume_password_reset(_hash_reset_token(token or ""))
     if uid is None:
-        return False
+        return None
     db.set_password_hash(uid, hash_password(new_password))
-    return True
+    return uid
 
 
 VERIFY_TTL_SECONDS = 24 * 3600
@@ -177,13 +178,14 @@ def create_verification_token(user_id: int) -> str | None:
     return token
 
 
-def consume_verification_token(token: str) -> bool:
-    """Mark the token's user verified if the token is live; single-use."""
+def consume_verification_token(token: str) -> int | None:
+    """Mark the token's user verified if the token is live; single-use.
+    Returns the user_id (truthy) or None — callers audit the actor."""
     uid = db.consume_verification_token(_hash_reset_token(token or ""))
     if uid is None:
-        return False
+        return None
     db.set_user_verified(uid)
-    return True
+    return uid
 
 
 def verification_token_for_email(email: str) -> str | None:
