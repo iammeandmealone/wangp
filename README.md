@@ -412,6 +412,7 @@ export WANGP_PYTHON=python3                 # interpreter with WanGP deps (its i
 # export WANGP_API_KEY=change-me-long-random-string   # recommended if exposed
 # export ANTWAN_REQUIRE_AUTH=1             # SaaS core: per-user accounts required on /api
 # export ANTWAN_REQUIRE_VERIFIED_EMAIL=1   # optional: block login until the email is verified
+# export ANTWAN_ALLOW_REGISTRATION=0       # hosted: close sign-ups (first account still bootstraps)
 # export ANTWAN_AUTH_SECRET=long-random-string  # signs user tokens (required in prod when auth is on)
 # export WANGP_SMTP_HOST=smtp.example.com WANGP_SMTP_FROM=no-reply@example.com  # password-reset mail
 # export ANTWAN_SITE_URL=https://studio.example.com  # public base for reset links

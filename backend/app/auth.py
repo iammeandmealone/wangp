@@ -121,6 +121,13 @@ def _iso_to_ts(value: str) -> float | None:
         return None
 
 
+def registration_open() -> bool:
+    """Sign-ups allowed unless ANTWAN_ALLOW_REGISTRATION=0 — except the
+    bootstrap case: with zero accounts, the first registration (instance
+    admin) is always allowed so a fresh instance is never locked out."""
+    return bool(config.ALLOW_REGISTRATION) or db.count_users() == 0
+
+
 def public_user(user: dict) -> dict:
     return {
         "id": user["id"],

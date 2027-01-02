@@ -13,6 +13,11 @@ services:
     environment:
       WANGP_MODE: ${WANGP_MODE:-colab}
       DATA_DIR: /app/data
+    # SaaS mode (per-user accounts) — set in .env; env_file passes them in:
+    # ANTWAN_REQUIRE_AUTH=1
+    # ANTWAN_AUTH_SECRET=<long random string>
+    # ANTWAN_ALLOW_REGISTRATION=0
+    # ANTWAN_SITE_URL=https://your-studio.example.com
     volumes:
       - antwan-data:/app/data
     healthcheck:

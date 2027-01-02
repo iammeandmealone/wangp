@@ -291,6 +291,7 @@ def health(x_instance_id: str | None = Header(default="default")):
         "tela": tela_info(),
         "auth_required": bool(config.API_KEY),
         "user_auth_required": bool(config.REQUIRE_AUTH),
+        "registration_open": auth.registration_open(),
         "queue": {
             "worker_alive": worker_alive(),
             "workers": config.WORKERS,
@@ -311,6 +312,8 @@ def auth_register(payload: dict = Body(default={})):
     email = str((payload or {}).get("email") or "").strip()
     password = str((payload or {}).get("password") or "")
     _check_rate("register", email)
+    if not auth.registration_open():
+        raise HTTPException(403, "registration is closed")
     if email.count("@") != 1 or len(email) < 3 or " " in email:
         raise HTTPException(422, "invalid email")
     if len(password) < 8:

@@ -659,3 +659,9 @@ def test_saas_audit_feed_ui():
 
     css = _read("index.css")
     assert ".admin-audit-row" in css
+
+
+def test_saas_registration_gate_ui():
+    # Login gate hides the Create-account tab when registration is closed.
+    login = _read("components/LoginView.tsx")
+    assert "registration_open" in login and "regOpen" in login

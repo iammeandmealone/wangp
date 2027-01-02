@@ -56,18 +56,19 @@ def test_auth_lifecycle_events_recorded(client):
     admin_token, _admin = _admin_token()
 
     # Failed login is recorded against the attempted email (no user_id).
-    client.post(
-        "/api/auth/login", json={"email": email, "password": "wrong-password"}
-    )
-    client.post(
-        "/api/auth/login", json={"email": email, "password": "password123"}
-    )
+    client.post("/api/auth/login", json={"email": email, "password": "wrong-password"})
+    client.post("/api/auth/login", json={"email": email, "password": "password123"})
     email_token = auth_mod.create_verification_token(_user["id"])
     client.post("/api/auth/verify-email", json={"token": email_token})
 
     events = [e for e in _events(client, admin_token) if e["actor_email"] == email]
     actions = {e["action"] for e in events}
-    assert {"auth.register", "auth.login_failed", "auth.login", "auth.email_verified"} <= actions
+    assert {
+        "auth.register",
+        "auth.login_failed",
+        "auth.login",
+        "auth.email_verified",
+    } <= actions
     failed = next(e for e in events if e["action"] == "auth.login_failed")
     assert failed["user_id"] is None
 
@@ -76,10 +77,12 @@ def test_billing_and_admin_events_recorded(client):
     user, token, email = _register(client, "audit-bill")
     admin_token, admin = _admin_token()
 
+    client.post("/api/billing/subscribe", json={"plan": "pro"}, headers=_auth(token))
     client.post(
-        "/api/billing/subscribe", json={"plan": "pro"}, headers=_auth(token)
+        f"/api/admin/users/{user['id']}/plan",
+        json={"plan": "pro"},
+        headers=_auth(admin_token),
     )
-    client.post(f"/api/admin/users/{user['id']}/plan", json={"plan": "pro"}, headers=_auth(admin_token))
     client.post(f"/api/admin/users/{user['id']}/disable", headers=_auth(admin_token))
 
     events = _events(client, admin_token)

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Button, Input, Typography } from "antd";
 import { Lock, Mail, UserRound } from "lucide-react";
 import { api, setToken } from "../api";
@@ -16,6 +16,15 @@ export default function LoginView({ onSuccess }: { onSuccess: (user: User) => vo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
+  const [regOpen, setRegOpen] = useState(true);
+  useEffect(() => {
+    api
+      .health()
+      .then((h) => {
+        if (h.registration_open === false) setRegOpen(false);
+      })
+      .catch(() => {});
+  }, []);
 
   const submit = async () => {
     setBusy(true);
@@ -83,15 +92,17 @@ export default function LoginView({ onSuccess }: { onSuccess: (user: User) => vo
           >
             <UserRound size={14} /> Sign in
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "register"}
-            className={`login-mode-btn ${mode === "register" ? "active" : ""}`}
-            onClick={() => { setMode("register"); setError(""); }}
-          >
-            Create account
-          </button>
+          {regOpen && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "register"}
+              className={`login-mode-btn ${mode === "register" ? "active" : ""}`}
+              onClick={() => { setMode("register"); setError(""); }}
+            >
+              Create account
+            </button>
+          )}
         </div>
 
         <label className="login-field">

@@ -191,6 +191,11 @@ REQUIRE_AUTH = os.environ.get("ANTWAN_REQUIRE_AUTH", "").strip().lower() in (
 REQUIRE_VERIFIED_EMAIL = os.environ.get(
     "ANTWAN_REQUIRE_VERIFIED_EMAIL", ""
 ).strip().lower() in ("1", "true", "yes", "on")
+# Sign-ups can be closed on hosted instances (the first account can always
+# bootstrap when the table is empty; see auth.registration_open).
+ALLOW_REGISTRATION = os.environ.get(
+    "ANTWAN_ALLOW_REGISTRATION", "1"
+).strip().lower() not in ("0", "false", "no", "off")
 # HMAC secret for user tokens. Falls back to the service API key, then a
 # dev-only constant — set ANTWAN_AUTH_SECRET in any real deployment
 # (rotating it invalidates outstanding user tokens).
