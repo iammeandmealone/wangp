@@ -52,7 +52,13 @@ export default function BillingCard() {
     setBusy(true);
     setError("");
     try {
-      setSub(await fn());
+      const result = await fn();
+      setSub(result);
+      // Provider mode: the plan activates only after the provider's
+      // webhook confirms payment — send the user to its checkout.
+      if (result.checkout_url) {
+        window.location.assign(result.checkout_url);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Billing action failed.");
     } finally {
@@ -116,6 +122,11 @@ export default function BillingCard() {
         </div>
       )}
 
+      {sub.status === "pending" && (
+        <Typography.Text type="warning" style={{ display: "block", marginBottom: 8 }}>
+          Checkout pending — Pro activates as soon as payment confirms.
+        </Typography.Text>
+      )}
       <div className="billing-actions">
         {sub.plan !== "pro" && !sub.unlimited && (
           <Button type="primary" loading={busy} onClick={() => void act(() => api.subscribe("pro"))}>

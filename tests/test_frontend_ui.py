@@ -724,3 +724,13 @@ def test_offering_page_ui():
 
     css = _read("index.css")
     assert ".offering-card" in css and ".model-card" not in css
+
+
+def test_billing_checkout_handoff_ui():
+    # Provider mode: subscribe returns a checkout_url and the card sends
+    # the user there; pending checkouts explain themselves.
+    card = _read("components/BillingCard.tsx")
+    assert "checkout_url" in card
+    assert "window.location.assign" in card
+    assert "Checkout pending" in card
+    assert "checkout_url" in _read("types.ts")

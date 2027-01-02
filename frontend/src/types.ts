@@ -158,6 +158,8 @@ export interface Subscription {
   price_usd: number;
   status: string;
   period_end?: string | null;
+  /** Provider checkout hand-off (present when a real provider is configured). */
+  checkout_url?: string;
   unlimited?: boolean;
   limits: {
     jobs_per_day: number;

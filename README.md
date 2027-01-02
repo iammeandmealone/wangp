@@ -172,8 +172,9 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `POST /api/auth/logout` | Stateless logout acknowledgement (client discards its token) |
 | `GET /api/billing/plans` | SaaS plan catalog (label, price, daily/concurrent limits) |
 | `GET /api/billing/subscription` | Current user's plan, period, limits, and today's usage (401 when signed out) |
-| `POST /api/billing/subscribe` | Activate a plan (`{plan}`; stub checkout — no payment taken yet) |
+| `POST /api/billing/subscribe` | Start a plan (`{plan}`; instant stub activation by default, or — with a provider configured — a pending checkout returning `checkout_url`) |
 | `POST /api/billing/cancel` | Cancel at period end (paid plan stays active until then) |
+| `POST /api/billing/webhook` | Provider events, HMAC-signed (`X-Billing-Signature: sha256=<hex>`): `payment.succeeded` activates, `payment.failed` drops a pending checkout, `subscription.canceled` cancels at period end (404 while no provider is configured) |
 | `POST /api/auth/forgot-password` | Start a password reset (always 200, no account enumeration; emails the link when SMTP is configured) |
 | `POST /api/auth/reset-password` | Complete a reset with the single-use token (min 8-char password) |
 | `POST /api/auth/verify-email` | Confirm an email with the single-use token from the signup mail (24h) |

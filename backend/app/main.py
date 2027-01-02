@@ -491,8 +491,14 @@ def billing_subscribe(payload: dict = Body(default={})):
     plan = str((payload or {}).get("plan") or "")
     if plan not in billing.PLANS:
         raise HTTPException(422, "unknown plan")
-    # Stub checkout: activates immediately; a real provider replaces this.
     uid = _require_billing_user()
+    if billing.provider_configured():
+        # Real provider: pending row + checkout hand-off; the signed
+        # webhook activates the plan once payment clears.
+        result = billing.start_checkout(uid, plan)
+        _audit(db.user_by_id(uid), "billing.checkout_started", target=plan)
+        return result
+    # Stub checkout (no provider configured): activates immediately.
     snapshot = billing.subscribe(uid, plan)
     _audit(db.user_by_id(uid), "billing.subscribe", target=plan)
     return snapshot
@@ -504,6 +510,45 @@ def billing_cancel():
     snapshot = billing.cancel(uid)
     _audit(db.user_by_id(uid), "billing.cancel", target=snapshot.get("plan", ""))
     return snapshot
+
+
+@app.post("/api/billing/webhook")
+async def billing_webhook(request: Request):
+    """Provider events, HMAC-signed (X-Billing-Signature: sha256=<hex>).
+
+    The signature is the auth — there is no user token on provider calls.
+    404 while no provider is configured (secret unset), 401 on a bad
+    signature, 400/422 on malformed events.
+    """
+    if not billing.provider_configured():
+        raise HTTPException(404, "billing webhooks are not configured")
+    body = await request.body()
+    if not billing.verify_webhook_signature(
+        body, request.headers.get("X-Billing-Signature", "")
+    ):
+        raise HTTPException(401, "invalid webhook signature")
+    try:
+        event = json.loads(body or b"{}")
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(422, "invalid JSON body") from None
+    if not isinstance(event, dict):
+        raise HTTPException(422, "webhook event must be a JSON object")
+    try:
+        result = billing.apply_webhook(event)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    action = {
+        "payment.succeeded": "billing.payment_succeeded",
+        "payment.failed": "billing.payment_failed",
+        "subscription.canceled": "billing.subscription_canceled",
+    }.get(result["type"])
+    if action:
+        _audit(
+            db.user_by_id(result["user_id"]),
+            action,
+            target=result.get("plan") or "",
+        )
+    return {"ok": True, "event": result["type"], "ignored": bool(result.get("ignored"))}
 
 
 @app.get("/api/billing/usage-history")

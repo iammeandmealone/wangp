@@ -4,12 +4,16 @@ Deliberately dependency-light (db + oris counts only) so main.py stays a
 thin wiring layer: endpoints call these helpers, and quota checks raise
 QuotaExceeded, which main maps to HTTP 429.
 
-Payment is a STUB: subscribe() activates the plan immediately (30-day
-period). Wiring a real payment provider replaces the internals of
-subscribe()/cancel() while keeping the same subscription-row semantics:
+Payment is provider-neutral and off by default: without
+ANTWAN_BILLING_WEBHOOK_SECRET configured, subscribe() is a stub that
+activates immediately (30-day period) — dev/self-host behavior. With a
+provider configured, subscribe() via start_checkout() records a
+``pending`` row and returns a checkout URL; the provider's signed
+webhook (apply_webhook) then confirms (``payment.succeeded`` -> active),
+drops failed checkouts (``payment.failed`` -> expired), or cancels at
+period end (``subscription.canceled``). Row semantics otherwise stay:
 ``active`` until ``period_end``; ``canceled`` keeps the paid plan until
-``period_end`` and then drops to free; an expired ``active`` row also
-reads as free via effective().
+``period_end`` then drops to free; expired/pending rows read as free.
 
 Enforcement scope: checks only bite when a user identity is present
 (auth.current_user_id). Anonymous / service-key / auth-off callers are
@@ -19,6 +23,8 @@ Instance admins are unlimited on their own instance.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 from datetime import datetime, timedelta, timezone
 
 from . import db, oris
@@ -153,6 +159,106 @@ def cancel(user_id: int) -> dict:
     if sub and sub.get("status") == "active":
         db.upsert_subscription(user_id, sub["plan"], "canceled", sub.get("period_end"))
     return snapshot(user_id)
+
+
+def provider_configured() -> bool:
+    """True when a real payment provider is wired (webhook secret set)."""
+    from . import config
+
+    return bool(config.BILLING_WEBHOOK_SECRET)
+
+
+def start_checkout(user_id: int, plan: str) -> dict:
+    """Begin a subscription. Stub mode (no provider): activate now, exactly
+    like subscribe(). Provider mode: record a pending row and return the
+    snapshot plus ``checkout_url`` (template with {user_id}/{plan}
+    substituted, "" when no template is configured) — activation waits
+    for the provider's signed webhook."""
+    if plan not in PLANS:
+        raise ValueError(f"unknown plan: {plan!r}")
+    if not provider_configured():
+        return subscribe(user_id, plan)
+    from . import config
+
+    db.upsert_subscription(user_id, plan, "pending", None)
+    snap = snapshot(user_id)
+    template = config.PAYMENT_CHECKOUT_URL
+    snap["checkout_url"] = (
+        template.replace("{user_id}", str(user_id)).replace("{plan}", plan)
+        if template
+        else ""
+    )
+    return snap
+
+
+def confirm_payment(user_id: int, plan: str) -> dict:
+    """Provider confirmed payment: activate the plan for one period."""
+    return subscribe(user_id, plan)
+
+
+def verify_webhook_signature(body: bytes, signature: str) -> bool:
+    """Constant-time check of X-Billing-Signature: sha256=<hmac-sha256 hex
+    of the raw request body, keyed with ANTWAN_BILLING_WEBHOOK_SECRET>."""
+    from . import config
+
+    secret = config.BILLING_WEBHOOK_SECRET
+    if not secret:
+        return False
+    expected = hmac.new(secret.encode(), body or b"", hashlib.sha256).hexdigest()
+    given = (signature or "").removeprefix("sha256=").strip().lower()
+    return bool(given) and hmac.compare_digest(expected, given)
+
+
+def apply_webhook(event: dict) -> dict:
+    """Apply one provider event: {type, user_id, plan}.
+
+    payment.succeeded  -> activate the plan (confirm_payment)
+    payment.failed     -> a pending checkout becomes expired (free again)
+    subscription.canceled -> cancel at period end (existing semantics)
+    anything else      -> ignored, reported back to the caller.
+    Raises ValueError on malformed events (missing/unknown user or plan).
+    """
+    etype = str(event.get("type") or "")
+    try:
+        user_id = int(event.get("user_id"))
+    except (TypeError, ValueError):
+        raise ValueError("webhook event missing user_id") from None
+    if not db.user_by_id(user_id):
+        raise ValueError("webhook event for unknown user_id")
+    plan = str(event.get("plan") or "")
+    if etype == "payment.succeeded":
+        if plan not in PLANS:
+            raise ValueError(f"unknown plan: {plan!r}")
+        return {
+            "type": etype,
+            "user_id": user_id,
+            "plan": plan,
+            "snapshot": confirm_payment(user_id, plan),
+        }
+    if etype == "payment.failed":
+        sub = db.get_subscription(user_id)
+        if sub and sub.get("status") == "pending":
+            db.upsert_subscription(user_id, sub["plan"], "expired", None)
+        return {
+            "type": etype,
+            "user_id": user_id,
+            "plan": plan or (sub or {}).get("plan", ""),
+            "snapshot": snapshot(user_id),
+        }
+    if etype == "subscription.canceled":
+        return {
+            "type": etype,
+            "user_id": user_id,
+            "plan": plan,
+            "snapshot": cancel(user_id),
+        }
+    return {
+        "type": etype,
+        "user_id": user_id,
+        "plan": plan,
+        "snapshot": snapshot(user_id),
+        "ignored": True,
+    }
 
 
 def usage_history(user_id: int, days: int = 7) -> list[dict]:

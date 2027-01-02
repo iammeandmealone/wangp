@@ -209,6 +209,15 @@ AUTH_TOKEN_TTL_SECONDS = 30 * 24 * 3600
 # forgot-password still mints tokens, but no mail is sent. SITE_URL is
 # the public base used to build reset links in outgoing mail.
 SITE_URL = os.environ.get("ANTWAN_SITE_URL", "").strip()
+# Billing provider (optional, provider-neutral). Unset secret = stub mode:
+# subscribe() activates instantly (dev/self-host, unchanged behavior). With
+# ANTWAN_BILLING_WEBHOOK_SECRET set, subscribe records a "pending" row and
+# returns a checkout URL (ANTWAN_PAYMENT_CHECKOUT_URL template with
+# {user_id}/{plan} substituted); the provider then confirms by POSTing
+# HMAC-signed events to /api/billing/webhook (header
+# X-Billing-Signature: sha256=<hex hmac-sha256 of the raw body>).
+BILLING_WEBHOOK_SECRET = os.environ.get("ANTWAN_BILLING_WEBHOOK_SECRET", "").strip()
+PAYMENT_CHECKOUT_URL = os.environ.get("ANTWAN_PAYMENT_CHECKOUT_URL", "").strip()
 SMTP_HOST = os.environ.get("WANGP_SMTP_HOST", "").strip()
 SMTP_PORT = _env_int("WANGP_SMTP_PORT", 587)
 SMTP_USER = os.environ.get("WANGP_SMTP_USER", "").strip()

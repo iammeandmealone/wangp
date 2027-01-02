@@ -250,6 +250,7 @@ PUBLIC_PATHS = frozenset(
         "/api/auth/verify-email",
         "/api/auth/resend-verification",
         "/api/billing/plans",
+        "/api/billing/webhook",
     }
 )
 

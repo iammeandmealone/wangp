@@ -24,6 +24,7 @@ Copy `.env.example` to `.env` on the host and set at least:
 | `ANTWAN_AUTH_SECRET` | **yes for SaaS** | Signs user tokens. The entrypoint refuses SaaS mode when neither it nor `WANGP_API_KEY` is set. Rotating it signs everyone out. |
 | `ANTWAN_ALLOW_REGISTRATION` | no | Set `0` to close sign-ups on a hosted instance (the first account can always bootstrap). |
 | `ANTWAN_REQUIRE_VERIFIED_EMAIL` | no | Block login until the email is verified (needs SMTP below). |
+| `ANTWAN_BILLING_WEBHOOK_SECRET` + `ANTWAN_PAYMENT_CHECKOUT_URL` | no | Real payments (provider-neutral): subscribe hands the user to your provider's checkout (template with `{user_id}`/`{plan}`), and the plan activates when the provider POSTs a signed event to `/api/billing/webhook` (`X-Billing-Signature: sha256=<hmac-sha256 hex of body>`). Unset = instant stub activation for dev/self-host. |
 | `WANGP_SMTP_*`, `ANTWAN_SITE_URL` | no | Password-reset / verification email. `ANTWAN_SITE_URL` is the public origin used in those links. |
 
 `WANGP_MODE` defaults to `colab`. The other modes (`cli`, `api`, `tela`) run
