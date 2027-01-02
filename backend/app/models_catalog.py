@@ -10,6 +10,8 @@ from __future__ import annotations
 # Model ids verified against WanGP's official docs/MODELS.md (modeltype: links,
 # checked 2026-12-28 against wangp.ai / deepbeepmeep/WanGP). The UI also allows
 # free text, and WANGP_MODE=api merges get_default_settings() for the chosen model.
+NATIVE_MODEL_TYPE = "antwan_native_v1"  # Antwan's own from-scratch model
+
 DEFAULT_MODELS = [
     # --- Video recreate / edit (official "Video editing and outpainting" row) ---
     {
@@ -83,6 +85,12 @@ DEFAULT_MODELS = [
         "name": "Kandinsky 6 Lite Distilled 3B — small, text or start image, 5s/832x480 start",
         "mode": "text_to_video",
     },
+    # --- Antwan's own model (the only one on this list that is ours) ---
+    {
+        "model_type": NATIVE_MODEL_TYPE,
+        "name": "Antwan Native v1 — OUR experimental from-scratch model (tiny block world, CPU, trained in-code)",
+        "mode": "text_to_video",
+    },
 ]
 
 
@@ -108,6 +116,12 @@ MODEL_ALIASES = [
     (("wan ti2v", "ti2v"), "ti2v_2_2"),
     (("wan i2v", "i2v"), "i2v_2_2"),
     (("wan t2v", "wan 2.2 t2v", "wan"), "t2v_2_2"),
+    # Antwan's own model — checked AFTER upstream aliases so e.g. "wan"
+    # still means Wan; only explicit asks land here.
+    (
+        ("antwan native", "our own model", "our model", "antwan model"),
+        NATIVE_MODEL_TYPE,
+    ),
 ]
 
 

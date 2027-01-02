@@ -52,7 +52,7 @@ def test_failed_job_stores_the_friendly_message(monkeypatch):
             raise ValueError("stack trace text /opt/wangp/x.py")
 
     stored = {}
-    monkeypatch.setattr(qw, "get_pipeline", lambda: Boom())
+    monkeypatch.setattr(qw, "get_pipeline", lambda job=None: Boom())
     monkeypatch.setattr(qw.db, "update_job", lambda jid, **kw: stored.update(kw))
     monkeypatch.setattr(qw, "_is_cancelled", lambda jid: False)
     qw.run_job({"id": "j1", "inputs": []})
@@ -80,7 +80,7 @@ def test_run_job_early_failure_marks_failed_not_stuck(monkeypatch, tmp_path):
             ran.append(True)
             return []
 
-    monkeypatch.setattr(qw, "get_pipeline", lambda: FakePipeline())
+    monkeypatch.setattr(qw, "get_pipeline", lambda job=None: FakePipeline())
     qw.run_job({"id": "job-early", "inputs": []})  # must not raise
     assert ran == []  # pipeline never started
     assert updates[-1].get("status") == "failed"
@@ -97,7 +97,7 @@ def test_run_job_success_path_marks_succeeded(monkeypatch, tmp_path):
             progress_cb(50, "Working")
             return [tmp_path / "out.mp4"]
 
-    monkeypatch.setattr(qw, "get_pipeline", lambda: FakePipeline())
+    monkeypatch.setattr(qw, "get_pipeline", lambda job=None: FakePipeline())
     qw.run_job({"id": "job-ok", "inputs": []})
     assert updates[-1]["status"] == "succeeded"
     assert updates[-1]["outputs"] == [str(tmp_path / "out.mp4")]
@@ -173,7 +173,7 @@ def test_worker_pool_runs_jobs_concurrently(tmp_path, monkeypatch):
                 state["now"] -= 1
             return []
 
-    monkeypatch.setattr(qw, "get_pipeline", lambda: SlowPipe())
+    monkeypatch.setattr(qw, "get_pipeline", lambda job=None: SlowPipe())
     ids = [db.create_job(mode="text_to_video", prompt=f"s{i}")["id"] for i in range(6)]
     qw.start_worker()
     try:
@@ -242,7 +242,7 @@ def test_run_job_mixes_attached_song_into_the_output(monkeypatch, tmp_path):
         def run(self, job, inputs, out_dir, progress_cb, is_cancelled):
             return [video]
 
-    monkeypatch.setattr(qw, "get_pipeline", lambda: FakePipeline())
+    monkeypatch.setattr(qw, "get_pipeline", lambda job=None: FakePipeline())
     qw.run_job({"id": "job-song", "inputs": [str(audio)]})
     assert updates[-1]["status"] == "succeeded"
     assert updates[-1]["outputs"] == [str(video)]  # name unchanged

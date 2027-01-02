@@ -1324,7 +1324,72 @@ _PIPELINES = {
 }
 
 
-def get_pipeline():
+class NativePipeline:
+    """Antwan Native: our own from-scratch model (backend/app/native_model.py).
+
+    Selected per job by model_type (see get_pipeline), regardless of the
+    instance WANGP_MODE — selecting "Antwan Native v1" in Create always
+    runs our model on CPU; every other model_type follows the configured
+    WanGP/tela mode. Honest scope: a tiny synthetic world (one block),
+    seeded by the prompt/job seed — deterministic per seed.
+    """
+
+    def run(self, job, input_paths, output_dir: Path, progress_cb, is_cancelled):
+        from . import native_model
+        from .models_catalog import NATIVE_MODEL_TYPE
+
+        if (job.get("model_type") or "") != NATIVE_MODEL_TYPE:
+            raise PipelineError("NativePipeline selected for a non-native job")
+        output_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            seed = int(job.get("seed") if job.get("seed") is not None else -1)
+        except (TypeError, ValueError):
+            seed = -1
+        if seed < 0:
+            seed = native_model.seed_for_prompt(job.get("prompt") or "")
+        try:
+            n_frames = int(job.get("video_length") or 81)
+        except (TypeError, ValueError):
+            n_frames = 81
+        n_frames = max(12, min(n_frames, 240))
+        width, height = 832, 480
+        try:
+            w_raw, h_raw = str(job.get("resolution") or "").lower().split("x", 1)
+            width = max(64, int(w_raw) // 2 * 2)
+            height = max(64, int(h_raw) // 2 * 2)
+        except (TypeError, ValueError):
+            pass
+
+        def _progress(pct: int) -> None:
+            progress_cb(3 + int(int(pct) * 0.9), "Antwan Native")
+
+        try:
+            frames = native_model.generate_frames(
+                seed, n_frames, _progress, is_cancelled
+            )
+        except RuntimeError as exc:
+            if is_cancelled():
+                raise Cancelled() from exc
+            raise PipelineError(f"Antwan Native generation failed: {exc}") from exc
+        if is_cancelled():
+            raise Cancelled()
+        progress_cb(95, "Rendering video")
+        out = output_dir / f"antwan_native_{seed}.mp4"
+        native_model.render_mp4(frames, out, width, height)
+        return [out]
+
+
+def get_pipeline(job=None):
+    """Pipeline for a job (or the instance default when job is None).
+
+    Antwan's own model (model_type=antwan_native_v1) always routes to
+    NativePipeline regardless of WANGP_MODE; everything else follows the
+    configured mode (cli|api|colab|tela)."""
+    if job is not None:
+        from .models_catalog import NATIVE_MODEL_TYPE
+
+        if (job.get("model_type") or "") == NATIVE_MODEL_TYPE:
+            return NativePipeline()
     cls = _PIPELINES.get(config.WANGP_MODE)
     if cls is None:
         raise PipelineError(

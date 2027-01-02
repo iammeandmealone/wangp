@@ -10,6 +10,9 @@ Modes (WANGP_MODE) — AI only (real WanGP models; no procedural renders):
           Google Colab GPU runtime; set WANGP_COLAB_URL (+ token). The
           runtime can be provisioned by hand in the Colab UI, via the
           official Colab CLI, or the official Colab API — see README.
+Per-job exception: model_type=antwan_native_v1 (Antwan Native, our own
+from-scratch CPU model — backend/app/native_model.py) runs regardless of
+WANGP_MODE; it is the one model in the catalog that is ours.
 See README.md "Which pipeline should you use?" for trade-offs.
 """
 

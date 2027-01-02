@@ -65,7 +65,7 @@ def run_job(job: dict) -> None:
         db.update_job(job_id, status="running", progress=1, stage="Starting", error="")
         input_paths = [Path(p) for p in job.get("inputs", []) if Path(p).exists()]
         output_dir = db.job_output_dir(job_id)
-        outputs = get_pipeline().run(
+        outputs = get_pipeline(job).run(
             job, input_paths, output_dir, progress_cb, lambda: _is_cancelled(job_id)
         )
         if _is_cancelled(job_id):

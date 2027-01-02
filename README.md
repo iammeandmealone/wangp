@@ -38,6 +38,7 @@ and reflected in this site:
   `minimax_h3_control_pruned`, `minimax_h3_ref2va_pruned`, `viggle_remake_edit`,
   `scail2_14B`, `vace_lynx_14B`, `animate2` — these are the defaults in `/api/models`.
   General: `t2v_2_2`, `i2v_2_2`, `ti2v_2_2`, `ltx2_25_22B_distilled`, `minimax_h3_fl2va_pruned`, `k6_lite_distill`.
+  Plus **ours**: `antwan_native_v1` (Antwan Native — from-scratch CPU model, see pipeline table).
 - **Verified settings keys** (official `docs/SETTINGS.md`): `video_guide` (+`video_guide2/3`)
   with `video_prompt_type` flags is the **control/recreate** path; `image_start`/`image_end`
   need `image_prompt_type` flags `S`/`E`; `image_refs` for reference images.
@@ -71,6 +72,7 @@ This website wraps the first two; the third is documented for agents/tools:
 | **C. MCP server** (alternative) | `python wgp.py --mcp --mcp-transport streamable-http --mcp-port 8000 --mcp-api-version 2.1` | Great for LLM agents (Claude etc.) calling generation as tools. | Extra protocol/dependency for a normal website; async needs `--mcp-async`. |
 | **Colab GPU bridge** ✅ (`WANGP_MODE=colab`) | A bridge (`colab/wangp_colab_bridge.py`) runs WanGP's CLI inside a Google Colab GPU runtime; this site submits settings+files, polls, and downloads outputs over HTTP | Real AI models on a rented/free Colab GPU without owning one; runtime itself can be started in the Colab UI, via the official Colab CLI, or provisioned via the official Colab API/MCP | You supply the Google account/OAuth + keep the session alive; tunnel URL changes per run; models re-download per fresh runtime |
 | **tela** (`WANGP_MODE=tela`) | The external sfumato-ai/tela binary (`tela render ... -o out.mp4`), MiniMax-H3 first-class; any model_type accepted with an explicit checkpoint (upstream tela only ships H3 weights) | Weights stream from SSD under a `--vram-budget`, so giant MiniMax-H3 jobs fit in ~3-6 GB VRAM; no Python/PyTorch at runtime | Separate binary + tens of GB of checkpoints to install (`tela pull`), release fatbins skip T4/A100, not yet proven on a real GPU end-to-end (adapter + stub tests only; see `docs/TELA.md`) |
+| **Antwan Native** (per-job, `model_type=antwan_native_v1`) | **Our own model, built from scratch in this repo** (`backend/app/native_model.py`): a tiny block-world video model trained in-code on CPU (ridge dynamics fitted at first use on 600 generated clips — no weights file, no GPU, deterministic per prompt/seed). Selected in Create like any model; honest v1 scope: one soft block bouncing in a 16×16 world, colorized and upscaled. Every other model above belongs to its maker and runs via WanGP/tela. |
 | — Gradio UI directly | `python wgp.py --listen --server-port 7860` | Zero code. | It's a desktop tool UI, not a product site: no per-user jobs API, upload/queue handling is manual. Fine for local use, wrong thing to build a business site on. |
 
 **Recommendation:** A (CLI) for a deployed website — each job is a subprocess

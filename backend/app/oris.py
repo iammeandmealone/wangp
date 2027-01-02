@@ -880,7 +880,8 @@ class OrisModel:
             + ", ".join(t["name"] for t in NAMED_TEMPLATES)
             + ". "
             + (memory_ctx + " " if memory_ctx else "")
-            + "Model ids available: bernini, vace_14B, minimax_h3_control_pruned, t2v_2_2, i2v_2_2, "
+            + "Model ids available: antwan_native_v1 (ours, experimental), bernini, vace_14B, "
+            "minimax_h3_control_pruned, t2v_2_2, i2v_2_2, "
             "ltx2_25_22B_distilled. Keep steps valid; never invent job ids."
         )
         convo = [{"role": "system", "content": system}]

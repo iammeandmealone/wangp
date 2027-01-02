@@ -40,11 +40,21 @@ def test_extract_poster_real_video(tmp_path):
     video = tmp_path / "clip.mp4"
     gen = subprocess.run(
         [
-            exe, "-y", "-f", "lavfi",
-            "-i", "testsrc=duration=2:size=320x240:rate=10",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video),
+            exe,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=2:size=320x240:rate=10",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(video),
         ],
-        capture_output=True, text=True, timeout=60,
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
     if gen.returncode != 0 or not video.is_file():
         pytest.skip("ffmpeg lavfi/x264 generation unavailable")
@@ -101,7 +111,9 @@ def test_posters_exposed_by_apis(client):
     db.set_job_public(with_poster["id"], True)
     db.set_job_public(without["id"], True)
 
-    jobs = {j["id"]: j for j in client.get("/api/jobs", headers=_auth(token)).json()["jobs"]}
+    jobs = {
+        j["id"]: j for j in client.get("/api/jobs", headers=_auth(token)).json()["jobs"]
+    }
     assert jobs[with_poster["id"]].get("posters") == {"clip.mp4": "clip.jpg"}
     assert jobs[without["id"]].get("posters") == {}
 
