@@ -277,7 +277,9 @@ def test_colab_notebook_is_the_easy_path():
     assert "tailscale funnel" in whole.lower() and "wangp-colab" in whole
     assert "8443" in whole and "10000" in whole  # Funnel ports for Ollama / hosted site
     # optional tela install cell (GPU-gated; weights pull is opt-in)
-    assert "# 7) OPTIONAL: tela" in whole and "PULL_WEIGHTS" in whole
+    assert "# 7) OPTIONAL (runs after READY" in whole and "PULL_WEIGHTS" in whole
+    # optional tela comes after the READY cell, so it can never delay READY
+    assert whole.index("# 8) Verify locally") < whole.index("# 7) OPTIONAL (runs after READY")
     assert "raw.githubusercontent.com/sfumato-ai/tela" in whole
     # tela's installer is pinned to a commit and checked before it runs, never "main"
     assert "/main/install.sh" not in whole
