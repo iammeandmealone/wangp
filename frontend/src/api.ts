@@ -221,6 +221,16 @@ export const api = {
     }),
   me: () => apiJson<{ user: User }>("/api/auth/me"),
   logout: () => apiJson<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+  forgotPassword: (email: string) =>
+    apiJson<{ ok: boolean }>("/api/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (token: string, password: string) =>
+    apiJson<{ ok: boolean }>("/api/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ token, password }),
+    }),
   plans: () => apiJson<{ plans: PlanInfo[] }>("/api/billing/plans"),
   subscription: () => apiJson<Subscription>("/api/billing/subscription"),
   subscribe: (plan: string) =>

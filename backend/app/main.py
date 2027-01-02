@@ -31,6 +31,7 @@ from . import (
     credentials,
     db,
     llm,
+    mailer,
     oris,
     pipeline_bundle,
     presets,
@@ -318,8 +319,11 @@ def auth_me():
 @app.post("/api/auth/forgot-password")
 def auth_forgot_password(payload: dict = Body(default={})):
     # Always 200: the response must not reveal whether the email exists.
-    # Delivery (email) is not wired yet; the token is minted + stored hashed.
-    auth.create_reset_token(str((payload or {}).get("email") or ""))
+    # The token is minted + stored hashed; mailer sends it when SMTP is set.
+    email = str((payload or {}).get("email") or "")
+    token = auth.create_reset_token(email)
+    if token:
+        mailer.send_password_reset(email, token)
     return {"ok": True}
 
 

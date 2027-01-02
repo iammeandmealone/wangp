@@ -174,7 +174,7 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `GET /api/billing/subscription` | Current user's plan, period, limits, and today's usage (401 when signed out) |
 | `POST /api/billing/subscribe` | Activate a plan (`{plan}`; stub checkout — no payment taken yet) |
 | `POST /api/billing/cancel` | Cancel at period end (paid plan stays active until then) |
-| `POST /api/auth/forgot-password` | Start a password reset (always 200, no account enumeration; email delivery not wired yet) |
+| `POST /api/auth/forgot-password` | Start a password reset (always 200, no account enumeration; emails the link when SMTP is configured) |
 | `POST /api/auth/reset-password` | Complete a reset with the single-use token (min 8-char password) |
 | `GET /api/billing/usage-history` | Last N days (default 7, max 90) of per-day job + Oris message counts for the current user |
 | `GET /api/admin/users` | Admin: all accounts with plan + today's jobs (admin token or service key) |
@@ -407,6 +407,8 @@ export WANGP_PYTHON=python3                 # interpreter with WanGP deps (its i
 # export WANGP_API_KEY=change-me-long-random-string   # recommended if exposed
 # export ANTWAN_REQUIRE_AUTH=1             # SaaS core: per-user accounts required on /api
 # export ANTWAN_AUTH_SECRET=long-random-string  # signs user tokens (required in prod when auth is on)
+# export WANGP_SMTP_HOST=smtp.example.com WANGP_SMTP_FROM=no-reply@example.com  # password-reset mail
+# export ANTWAN_SITE_URL=https://studio.example.com  # public base for reset links
 
 pip install -r backend/requirements.txt
 cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000

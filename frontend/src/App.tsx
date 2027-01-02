@@ -14,6 +14,7 @@ import OrisView from "./components/OrisView";
 import SetupView from "./components/SetupView";
 import NodesView from "./components/NodesView";
 import LoginView from "./components/LoginView";
+import ResetPasswordView from "./components/ResetPasswordView";
 
 /** A job (or a prompt from Oris) loaded into Create; _nonce re-fires the prefill. */
 type ReuseJob = Partial<Job> & { _nonce?: number };
@@ -153,6 +154,10 @@ export default function App() {
     const ok = await core.submitJob(formData);
     if (ok) navigate("/jobs");
   };
+
+  if (pathname === "/reset-password") {
+    return <ResetPasswordView />;
+  }
 
   if (saasRequired && !currentUser) {
     return <LoginView onSuccess={setCurrentUser} />;

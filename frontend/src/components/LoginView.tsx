@@ -10,16 +10,22 @@ import type { User } from "../types";
  * the single-tenant default never sees it.
  */
 export default function LoginView({ onSuccess }: { onSuccess: (user: User) => void }) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [sent, setSent] = useState(false);
 
   const submit = async () => {
     setBusy(true);
     setError("");
     try {
+      if (mode === "forgot") {
+        await api.forgotPassword(email.trim());
+        setSent(true);
+        return;
+      }
       const res =
         mode === "login"
           ? await api.login(email.trim(), password)
@@ -50,12 +56,14 @@ export default function LoginView({ onSuccess }: { onSuccess: (user: User) => vo
           </div>
         </div>
         <Typography.Title level={3} style={{ margin: "4px 0 2px" }}>
-          {mode === "login" ? "Welcome back" : "Create your account"}
+          {mode === "login" ? "Welcome back" : mode === "forgot" ? "Reset your password" : "Create your account"}
         </Typography.Title>
         <Typography.Text type="secondary">
           {mode === "login"
             ? "Sign in to your studio."
-            : "Your jobs and chats stay private to your account."}
+            : mode === "forgot"
+              ? "Enter your email and we'll send you a reset link."
+              : "Your jobs and chats stay private to your account."}
         </Typography.Text>
 
         <div className="login-mode-switch" role="tablist" aria-label="Sign in or create account">
@@ -91,17 +99,28 @@ export default function LoginView({ onSuccess }: { onSuccess: (user: User) => vo
             required
           />
         </label>
-        <label className="login-field">
-          <span>Password</span>
-          <Input.Password
-            autoComplete={mode === "login" ? "current-password" : "new-password"}
-            placeholder={mode === "login" ? "Your password" : "At least 8 characters"}
-            prefix={<Lock size={15} />}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-        </label>
+        {mode !== "forgot" && (
+          <label className="login-field">
+            <span>Password</span>
+            <Input.Password
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
+              placeholder={mode === "login" ? "Your password" : "At least 8 characters"}
+              prefix={<Lock size={15} />}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+          </label>
+        )}
+        {mode === "login" && (
+          <button
+            type="button"
+            className="login-forgot-link"
+            onClick={() => { setMode("forgot"); setError(""); setSent(false); }}
+          >
+            Forgot password?
+          </button>
+        )}
 
         {error && (
           <div className="login-error" role="alert">
@@ -109,9 +128,34 @@ export default function LoginView({ onSuccess }: { onSuccess: (user: User) => vo
           </div>
         )}
 
-        <Button type="primary" htmlType="submit" block loading={busy} disabled={!email.trim() || !password}>
-          {mode === "login" ? "Sign in" : "Create account"}
-        </Button>
+        {mode === "forgot" && sent ? (
+          <>
+            <div className="login-success" role="status">
+              If an account exists for that email, a reset link is on its way.
+            </div>
+            <Button
+              type="default"
+              block
+              onClick={() => { setMode("login"); setSent(false); }}
+            >
+              Back to sign in
+            </Button>
+          </>
+        ) : (
+          <Button
+            type="primary"
+            htmlType="submit"
+            block
+            loading={busy}
+            disabled={!email.trim() || (mode !== "forgot" && !password)}
+          >
+            {mode === "login"
+              ? "Sign in"
+              : mode === "forgot"
+                ? "Email me a reset link"
+                : "Create account"}
+          </Button>
+        )}
       </form>
     </div>
   );

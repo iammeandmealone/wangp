@@ -195,6 +195,21 @@ AUTH_SECRET = (
     or "antwan-dev-secret-change-me"
 )
 AUTH_TOKEN_TTL_SECONDS = 30 * 24 * 3600
+# Password-reset email (SMTP via stdlib). Unconfigured by default:
+# forgot-password still mints tokens, but no mail is sent. SITE_URL is
+# the public base used to build reset links in outgoing mail.
+SITE_URL = os.environ.get("ANTWAN_SITE_URL", "").strip()
+SMTP_HOST = os.environ.get("WANGP_SMTP_HOST", "").strip()
+SMTP_PORT = _env_int("WANGP_SMTP_PORT", 587)
+SMTP_USER = os.environ.get("WANGP_SMTP_USER", "").strip()
+SMTP_PASSWORD = os.environ.get("WANGP_SMTP_PASSWORD", "")
+SMTP_FROM = os.environ.get("WANGP_SMTP_FROM", "").strip()
+SMTP_TLS = os.environ.get("WANGP_SMTP_TLS", "1").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
 MAX_UPLOAD_MB = _env_int("WANGP_MAX_UPLOAD_MB", 512)
 MAX_AGENT_UPLOAD_FILES = 10  # per chat message (see main._save_agent_uploads)
 MAX_JOB_UPLOAD_FILES = 10  # per job form submission (see main._save_form_uploads)

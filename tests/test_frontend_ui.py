@@ -597,3 +597,22 @@ def test_saas_admin_panel_and_history():
 
     css = _read("index.css")
     assert ".admin-stat" in css and ".billing-history-bars" in css
+
+
+def test_saas_password_reset_ui():
+    # Forgot mode on the login gate + the standalone reset landing page.
+    api_src = _read("api.ts")
+    assert "/api/auth/forgot-password" in api_src
+    assert "/api/auth/reset-password" in api_src
+
+    login = _read("components/LoginView.tsx")
+    assert "Forgot password?" in login and "Email me a reset link" in login
+
+    reset = _read("components/ResetPasswordView.tsx")
+    assert "Set a new password" in reset and "resetPassword" in reset
+
+    app_src = _read("App.tsx")
+    assert "/reset-password" in app_src and "ResetPasswordView" in app_src
+
+    css = _read("index.css")
+    assert ".login-forgot-link" in css and ".login-success" in css
