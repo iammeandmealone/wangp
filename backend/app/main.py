@@ -293,6 +293,9 @@ def auth_register(payload: dict = Body(default={})):
     user = db.create_user(
         email, auth.hash_password(password), is_admin=db.count_users() == 0
     )
+    token = auth.create_verification_token(user["id"])
+    if token:
+        mailer.send_verification_email(email, token)
     return {"token": auth.issue_token(user["id"]), "user": auth.public_user(user)}
 
 
@@ -335,6 +338,24 @@ def auth_reset_password(payload: dict = Body(default={})):
         raise HTTPException(422, "password must be at least 8 characters")
     if not auth.consume_reset_token(str(payload.get("token") or ""), password):
         raise HTTPException(400, "invalid or expired reset token")
+    return {"ok": True}
+
+
+@app.post("/api/auth/verify-email")
+def auth_verify_email(payload: dict = Body(default={})):
+    if not auth.consume_verification_token(str((payload or {}).get("token") or "")):
+        raise HTTPException(400, "invalid or expired verification token")
+    return {"ok": True}
+
+
+@app.post("/api/auth/resend-verification")
+def auth_resend_verification(payload: dict = Body(default={})):
+    # Always 200 (no enumeration); mail is sent only when the account
+    # exists, is enabled, and is not yet verified.
+    email = str((payload or {}).get("email") or "")
+    token = auth.verification_token_for_email(email)
+    if token:
+        mailer.send_verification_email(email, token)
     return {"ok": True}
 
 

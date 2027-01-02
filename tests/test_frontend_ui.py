@@ -616,3 +616,19 @@ def test_saas_password_reset_ui():
 
     css = _read("index.css")
     assert ".login-forgot-link" in css and ".login-success" in css
+
+
+def test_saas_email_verification_ui():
+    # Verify landing page + resend mode on the login gate + App routing.
+    api_src = _read("api.ts")
+    assert "/api/auth/verify-email" in api_src
+    assert "/api/auth/resend-verification" in api_src
+
+    verify = _read("components/VerifyEmailView.tsx")
+    assert "Verify your email" in verify and "verifyEmail" in verify
+
+    login = _read("components/LoginView.tsx")
+    assert "Resend verification email" in login
+
+    app_src = _read("App.tsx")
+    assert "/verify-email" in app_src and "VerifyEmailView" in app_src

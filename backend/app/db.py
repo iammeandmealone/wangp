@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     is_admin INTEGER NOT NULL DEFAULT 0,
     is_disabled INTEGER NOT NULL DEFAULT 0,
+    is_verified INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
 """
@@ -70,6 +71,10 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS password_resets (
+    token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+    expires_at TEXT NOT NULL, used_at TEXT
+);
+CREATE TABLE IF NOT EXISTS email_verifications (
     token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
     expires_at TEXT NOT NULL, used_at TEXT
 );
@@ -142,6 +147,10 @@ def _connect_and_migrate(conn: sqlite3.Connection) -> None:
     if "is_disabled" not in user_cols:
         conn.execute(
             "ALTER TABLE users ADD COLUMN is_disabled INTEGER NOT NULL DEFAULT 0"
+        )
+    if "is_verified" not in user_cols:
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0"
         )
     return conn
 
@@ -720,3 +729,40 @@ def count_jobs_by_day(user_id: int, since_iso: str) -> dict[str, int]:
             (user_id, since_iso),
         ).fetchall()
     return {r["day"]: int(r["n"]) for r in rows}
+
+
+def set_user_verified(user_id: int) -> None:
+    with _lock, connect() as conn:
+        conn.execute("UPDATE users SET is_verified = 1 WHERE id = ?", (user_id,))
+        conn.commit()
+
+
+def store_verification_token(user_id: int, token_hash: str, expires_at: str) -> None:
+    with _lock, connect() as conn:
+        conn.execute(
+            "INSERT INTO email_verifications"
+            " (token_hash, user_id, expires_at, used_at)"
+            " VALUES (?, ?, ?, NULL)"
+            " ON CONFLICT(token_hash) DO UPDATE SET user_id = excluded.user_id,"
+            " expires_at = excluded.expires_at, used_at = NULL",
+            (token_hash, user_id, expires_at),
+        )
+        conn.commit()
+
+
+def consume_verification_token(token_hash: str) -> int | None:
+    """Return the user_id for a live verification token and burn it."""
+    with _lock, connect() as conn:
+        row = conn.execute(
+            "SELECT user_id, expires_at, used_at FROM email_verifications"
+            " WHERE token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+        if not row or row["used_at"] or row["expires_at"] <= _now():
+            return None
+        conn.execute(
+            "UPDATE email_verifications SET used_at = ? WHERE token_hash = ?",
+            (_now(), token_hash),
+        )
+        conn.commit()
+    return int(row["user_id"])

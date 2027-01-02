@@ -221,6 +221,16 @@ export const api = {
     }),
   me: () => apiJson<{ user: User }>("/api/auth/me"),
   logout: () => apiJson<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+  verifyEmail: (token: string) =>
+    apiJson<{ ok: boolean }>("/api/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    }),
+  resendVerification: (email: string) =>
+    apiJson<{ ok: boolean }>("/api/auth/resend-verification", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
   forgotPassword: (email: string) =>
     apiJson<{ ok: boolean }>("/api/auth/forgot-password", {
       method: "POST",

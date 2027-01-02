@@ -186,6 +186,11 @@ REQUIRE_AUTH = os.environ.get("ANTWAN_REQUIRE_AUTH", "").strip().lower() in (
     "yes",
     "on",
 )
+# When on, login also requires a verified email (see /api/auth/verify-email).
+# Off by default; only meaningful with SMTP configured so links can arrive.
+REQUIRE_VERIFIED_EMAIL = os.environ.get(
+    "ANTWAN_REQUIRE_VERIFIED_EMAIL", ""
+).strip().lower() in ("1", "true", "yes", "on")
 # HMAC secret for user tokens. Falls back to the service API key, then a
 # dev-only constant — set ANTWAN_AUTH_SECRET in any real deployment
 # (rotating it invalidates outstanding user tokens).

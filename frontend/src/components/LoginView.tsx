@@ -10,7 +10,7 @@ import type { User } from "../types";
  * the single-tenant default never sees it.
  */
 export default function LoginView({ onSuccess }: { onSuccess: (user: User) => void }) {
-  const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
+  const [mode, setMode] = useState<"login" | "register" | "forgot" | "resend">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -23,6 +23,11 @@ export default function LoginView({ onSuccess }: { onSuccess: (user: User) => vo
     try {
       if (mode === "forgot") {
         await api.forgotPassword(email.trim());
+        setSent(true);
+        return;
+      }
+      if (mode === "resend") {
+        await api.resendVerification(email.trim());
         setSent(true);
         return;
       }
@@ -56,14 +61,16 @@ export default function LoginView({ onSuccess }: { onSuccess: (user: User) => vo
           </div>
         </div>
         <Typography.Title level={3} style={{ margin: "4px 0 2px" }}>
-          {mode === "login" ? "Welcome back" : mode === "forgot" ? "Reset your password" : "Create your account"}
+          {mode === "login" ? "Welcome back" : mode === "forgot" ? "Reset your password" : mode === "resend" ? "Resend verification email" : "Create your account"}
         </Typography.Title>
         <Typography.Text type="secondary">
           {mode === "login"
             ? "Sign in to your studio."
             : mode === "forgot"
               ? "Enter your email and we'll send you a reset link."
-              : "Your jobs and chats stay private to your account."}
+              : mode === "resend"
+                ? "We'll send a fresh verification link if the account still needs one."
+                : "Your jobs and chats stay private to your account."}
         </Typography.Text>
 
         <div className="login-mode-switch" role="tablist" aria-label="Sign in or create account">
@@ -99,7 +106,7 @@ export default function LoginView({ onSuccess }: { onSuccess: (user: User) => vo
             required
           />
         </label>
-        {mode !== "forgot" && (
+        {(mode === "login" || mode === "register") && (
           <label className="login-field">
             <span>Password</span>
             <Input.Password
@@ -121,6 +128,15 @@ export default function LoginView({ onSuccess }: { onSuccess: (user: User) => vo
             Forgot password?
           </button>
         )}
+        {mode === "login" && (
+          <button
+            type="button"
+            className="login-forgot-link"
+            onClick={() => { setMode("resend"); setError(""); setSent(false); }}
+          >
+            Resend verification email
+          </button>
+        )}
 
         {error && (
           <div className="login-error" role="alert">
@@ -128,10 +144,12 @@ export default function LoginView({ onSuccess }: { onSuccess: (user: User) => vo
           </div>
         )}
 
-        {mode === "forgot" && sent ? (
+        {sent && (mode === "forgot" || mode === "resend") ? (
           <>
             <div className="login-success" role="status">
-              If an account exists for that email, a reset link is on its way.
+              {mode === "resend"
+                ? "If the account still needs verification, a new link is on its way."
+                : "If an account exists for that email, a reset link is on its way."}
             </div>
             <Button
               type="default"
@@ -147,13 +165,15 @@ export default function LoginView({ onSuccess }: { onSuccess: (user: User) => vo
             htmlType="submit"
             block
             loading={busy}
-            disabled={!email.trim() || (mode !== "forgot" && !password)}
+            disabled={!email.trim() || ((mode === "login" || mode === "register") && !password)}
           >
             {mode === "login"
               ? "Sign in"
               : mode === "forgot"
                 ? "Email me a reset link"
-                : "Create account"}
+                : mode === "resend"
+                  ? "Resend verification email"
+                  : "Create account"}
           </Button>
         )}
       </form>

@@ -109,9 +109,15 @@ def test_forgot_email_reset_loop(client, fake_smtp, smtp_on):
 
     forgot = client.post("/api/auth/forgot-password", json={"email": email})
     assert forgot.status_code == 200 and forgot.json() == {"ok": True}
-    assert len(fake_smtp.instances) == 1
-    sent = fake_smtp.instances[0].sent
-    assert len(sent) == 1 and sent[0]["To"] == email
+    # Signup already mailed a verification link; the reset mail is the
+    # later message addressed to the user with the reset subject.
+    sent = [
+        msg
+        for server in fake_smtp.instances
+        for msg in server.sent
+        if msg["To"] == email and "Reset your Antwan password" in msg["Subject"]
+    ]
+    assert len(sent) == 1
 
     token = re.search(r"token=([A-Za-z0-9_-]+)", sent[0].get_content()).group(1)
     reset = client.post(
@@ -131,6 +137,4 @@ def test_forgot_ghost_sends_no_mail(client, fake_smtp, smtp_on):
         json={"email": f"ghost-{uuid.uuid4().hex[:8]}@example.com"},
     )
     assert r.status_code == 200 and r.json() == {"ok": True}
-    assert fake_smtp.instances == [] or all(
-        not s.sent for s in fake_smtp.instances
-    )
+    assert fake_smtp.instances == [] or all(not s.sent for s in fake_smtp.instances)

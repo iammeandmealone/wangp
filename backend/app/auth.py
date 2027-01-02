@@ -66,6 +66,8 @@ def authenticate(email: str, password: str) -> dict | None:
     stored = user["password_hash"] if user else _dummy_hash()
     ok = verify_password(password or "", stored)
     if user and ok and not user.get("is_disabled"):
+        if config.REQUIRE_VERIFIED_EMAIL and not user.get("is_verified"):
+            return None
         return user
     return None
 
@@ -102,6 +104,7 @@ def public_user(user: dict) -> dict:
         "id": user["id"],
         "email": user["email"],
         "is_admin": bool(user.get("is_admin")),
+        "is_verified": bool(user.get("is_verified")),
     }
 
 
@@ -136,6 +139,41 @@ def consume_reset_token(token: str, new_password: str) -> bool:
     return True
 
 
+VERIFY_TTL_SECONDS = 24 * 3600
+
+
+def create_verification_token(user_id: int) -> str | None:
+    """Mint a single-use email-verification token (stored hashed, 24h).
+
+    None when the user is missing or already verified."""
+    user = db.user_by_id(user_id)
+    if not user or user.get("is_verified"):
+        return None
+    token = secrets.token_urlsafe(32)
+    expires = datetime.now(timezone.utc) + timedelta(seconds=VERIFY_TTL_SECONDS)
+    db.store_verification_token(user_id, _hash_reset_token(token), expires.isoformat())
+    return token
+
+
+def consume_verification_token(token: str) -> bool:
+    """Mark the token's user verified if the token is live; single-use."""
+    uid = db.consume_verification_token(_hash_reset_token(token or ""))
+    if uid is None:
+        return False
+    db.set_user_verified(uid)
+    return True
+
+
+def verification_token_for_email(email: str) -> str | None:
+    """Mint a verification token by email (resend flow); None when the
+    account is unknown, disabled, or already verified — the endpoint
+    answers identically in every case (no enumeration)."""
+    user = db.user_by_email(email or "")
+    if not user or user.get("is_disabled") or user.get("is_verified"):
+        return None
+    return create_verification_token(user["id"])
+
+
 # Paths reachable without identity even when REQUIRE_AUTH is on.
 PUBLIC_PATHS = frozenset(
     {
@@ -145,6 +183,8 @@ PUBLIC_PATHS = frozenset(
         "/api/auth/logout",
         "/api/auth/forgot-password",
         "/api/auth/reset-password",
+        "/api/auth/verify-email",
+        "/api/auth/resend-verification",
     }
 )
 

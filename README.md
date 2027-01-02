@@ -176,6 +176,8 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `POST /api/billing/cancel` | Cancel at period end (paid plan stays active until then) |
 | `POST /api/auth/forgot-password` | Start a password reset (always 200, no account enumeration; emails the link when SMTP is configured) |
 | `POST /api/auth/reset-password` | Complete a reset with the single-use token (min 8-char password) |
+| `POST /api/auth/verify-email` | Confirm an email with the single-use token from the signup mail (24h) |
+| `POST /api/auth/resend-verification` | Resend the verification email (always 200; only unverified accounts are mailed) |
 | `GET /api/billing/usage-history` | Last N days (default 7, max 90) of per-day job + Oris message counts for the current user |
 | `GET /api/admin/users` | Admin: all accounts with plan + today's jobs (admin token or service key) |
 | `GET /api/admin/overview` | Admin: instance totals (users, admins, disabled, Pro subscriptions, jobs today) |
@@ -406,6 +408,7 @@ export WANGP_ROOT=/path/to/WanGP
 export WANGP_PYTHON=python3                 # interpreter with WanGP deps (its install env!)
 # export WANGP_API_KEY=change-me-long-random-string   # recommended if exposed
 # export ANTWAN_REQUIRE_AUTH=1             # SaaS core: per-user accounts required on /api
+# export ANTWAN_REQUIRE_VERIFIED_EMAIL=1   # optional: block login until the email is verified
 # export ANTWAN_AUTH_SECRET=long-random-string  # signs user tokens (required in prod when auth is on)
 # export WANGP_SMTP_HOST=smtp.example.com WANGP_SMTP_FROM=no-reply@example.com  # password-reset mail
 # export ANTWAN_SITE_URL=https://studio.example.com  # public base for reset links

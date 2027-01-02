@@ -15,6 +15,7 @@ import SetupView from "./components/SetupView";
 import NodesView from "./components/NodesView";
 import LoginView from "./components/LoginView";
 import ResetPasswordView from "./components/ResetPasswordView";
+import VerifyEmailView from "./components/VerifyEmailView";
 
 /** A job (or a prompt from Oris) loaded into Create; _nonce re-fires the prefill. */
 type ReuseJob = Partial<Job> & { _nonce?: number };
@@ -157,6 +158,10 @@ export default function App() {
 
   if (pathname === "/reset-password") {
     return <ResetPasswordView />;
+  }
+
+  if (pathname === "/verify-email") {
+    return <VerifyEmailView />;
   }
 
   if (saasRequired && !currentUser) {
