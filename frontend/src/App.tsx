@@ -19,8 +19,7 @@ import VerifyEmailView from "./components/VerifyEmailView";
 import ShowcaseView from "./components/ShowcaseView";
 import ShowcaseWall from "./components/ShowcaseWall";
 import PricingView from "./components/PricingView";
-import ModelsView from "./components/ModelsView";
-import ModelView from "./components/ModelView";
+import OfferingView from "./components/OfferingView";
 
 /** A job (or a prompt from Oris) loaded into Create; _nonce re-fires the prefill. */
 type ReuseJob = Partial<Job> & { _nonce?: number };
@@ -181,12 +180,8 @@ export default function App() {
     return <ShowcaseView jobId={decodeURIComponent(pathname.slice(3))} />;
   }
 
-  if (pathname === "/models") {
-    return <ModelsView />;
-  }
-
-  if (pathname.startsWith("/models/")) {
-    return <ModelView modelType={decodeURIComponent(pathname.slice(8))} />;
+  if (pathname === "/offering") {
+    return <OfferingView />;
   }
 
   if (saasRequired && !currentUser) {

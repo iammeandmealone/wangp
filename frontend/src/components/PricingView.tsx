@@ -30,7 +30,7 @@ export default function PricingView() {
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <Button href="/showcase">Showcase</Button>
-            <Button href="/models">Models</Button>
+            <Button href="/offering">Offering</Button>
             <Button type="primary" href="/">
               Create a video
             </Button>

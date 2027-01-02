@@ -695,29 +695,32 @@ def test_saas_showcase_and_pricing_ui():
     assert ".showcase-wall-grid" in css and ".plan-card.featured" in css
 
 
-def test_saas_model_pages_ui():
-    # Public model directory + per-model landing pages (anonymous).
-    models_view = _read("components/ModelsView.tsx")
-    assert "Every model Antwan can run" in models_view
-    assert "model-card" in models_view
+def test_offering_page_ui():
+    # Public offering page presents Antwan's offering; the models are
+    # other makers' and get no pages of their own.
+    offering = _read("components/OfferingView.tsx")
+    assert "Everything around the engine" in offering
+    assert "They are not ours" in offering  # honest attribution to makers
+    assert "offering-card" in offering
 
-    model_view = _read("components/ModelView.tsx")
-    assert "Made with" in model_view
-    assert "Model not found" in model_view
-    assert "publicJobs(12, modelType)" in model_view
+    assert not (ROOT / "components" / "ModelsView.tsx").exists()
+    assert not (ROOT / "components" / "ModelView.tsx").exists()
 
     app_src = _read("App.tsx")
-    assert 'pathname === "/models"' in app_src
-    assert 'pathname.startsWith("/models/")' in app_src
+    assert 'pathname === "/offering"' in app_src
+    assert 'pathname === "/models"' not in app_src
+    assert 'pathname.startsWith("/models/")' not in app_src
 
     api_src = _read("api.ts")
-    assert "modelUrl" in api_src and "model_type=" in api_src
+    assert "modelUrl" not in api_src
 
-    # Showcase shows the friendly title, not the raw id.
+    # Showcase still shows the friendly model label — as a plain tag,
+    # linking nowhere (the model is not ours to land pages for).
     page = _read("components/ShowcaseView.tsx")
-    assert "model_name" in page and "modelUrl" in page
+    assert "model_name" in page and "modelUrl" not in page
+    assert "/offering" in page
     wall = _read("components/ShowcaseWall.tsx")
-    assert "model_name" in wall
+    assert "model_name" in wall and 'href="/offering"' in wall
 
     css = _read("index.css")
-    assert ".model-card" in css and ".models-grid" in css
+    assert ".offering-card" in css and ".model-card" not in css

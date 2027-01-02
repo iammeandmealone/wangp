@@ -621,15 +621,9 @@ def share_job(
 
 
 @app.get("/api/public/jobs")
-def list_public_showcase(limit: int = 24, model_type: str | None = None):
-    """Showcase wall: recent shared, finished jobs (anonymous).
-
-    `?model_type=` narrows the wall to one model's examples (model
-    landing pages); unknown ids simply yield an empty list.
-    """
-    jobs = db.get_public_jobs(
-        max(1, min(limit, 48)), model_type=(model_type or "").strip() or None
-    )
+def list_public_showcase(limit: int = 24):
+    """Showcase wall: recent shared, finished jobs (anonymous)."""
+    jobs = db.get_public_jobs(max(1, min(limit, 48)))
     return {"jobs": [_showcase_job(j) for j in jobs]}
 
 
@@ -1646,6 +1640,8 @@ from starlette.exceptions import HTTPException as _StarletteHTTPException  # noq
 # Link unfurlers (X/Discord/Telegram/WhatsApp) and search crawlers do not
 # run JavaScript, so public pages get their OpenGraph/Twitter/JSON-LD tags
 # injected into index.html on the server. Studio routes are untouched.
+# (The video models themselves belong to their makers — Antwan pages
+# present Antwan's offering, never the models as ours.)
 
 _SOCIAL_GENERIC = {
     "title": "Antwan — AI video studio",
@@ -1667,7 +1663,7 @@ def _meta_text(value: str, limit: int) -> str:
 
 
 def _social_meta_for(path: str, origin: str) -> dict | None:
-    """Meta for a public page path ("/s/…", "/models…", …); None elsewhere.
+    """Meta for a public page path ("/s/…", "/offering", …); None elsewhere.
 
     Only shared, finished jobs contribute video/prompt data — an unshared
     or unknown id falls back to the generic site card (no leaks).
@@ -1702,25 +1698,15 @@ def _social_meta_for(path: str, origin: str) -> dict | None:
                     }
                     break
         return meta
-    if path == "/models" or path.startswith("/models/"):
+    if path == "/offering":
         meta = dict(_SOCIAL_GENERIC)
-        meta["title"] = "Models — Antwan"
+        meta["title"] = "The Antwan offering — AI video studio"
         meta["description"] = (
-            "Every model Antwan can run: Wan 2.2, MiniMax H3, LTX 2.5, "
-            "Bernini, VACE and more — text-to-video, image-to-video and "
-            "video recreate on your own GPU or a free Colab GPU."
+            "One studio for text-to-video, image-to-video and video "
+            "recreate: Oris plans your shots, WanGP engines render on "
+            "a GPU you control, and nothing is public unless you "
+            "share it."
         )
-        entry = (
-            find_model(path[len("/models/") :]) if path.startswith("/models/") else None
-        )
-        if entry:
-            title, _, blurb = entry["name"].partition(" — ")
-            meta["title"] = f"{title} — Antwan model"
-            if blurb:
-                meta["description"] = _meta_text(
-                    f"{blurb}. Run {title} free in Antwan — no per-second credits.",
-                    300,
-                )
         return meta
     if path == "/showcase":
         meta = dict(_SOCIAL_GENERIC)
@@ -1810,7 +1796,7 @@ def _inject_social_meta(html_text: str, meta: dict, origin: str, path: str) -> s
 class _SPAFiles(StaticFiles):
     """Serve the built React app. Client routes (/jobs, /flow, ...) fall back to
     index.html; unknown /api paths and asset-looking paths stay real 404s.
-    Public pages (/s/…, /models…, /showcase, /pricing) additionally get
+    Public pages (/s/…, /offering, /showcase, /pricing) additionally get
     server-injected social meta so link unfurlers see real previews."""
 
     async def get_response(self, path: str, scope):  # type: ignore[override]

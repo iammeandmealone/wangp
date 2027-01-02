@@ -32,9 +32,12 @@ export default function ShowcaseView({ jobId }: { jobId: string }) {
               <div className="studio-brand-sub">AI video studio</div>
             </div>
           </div>
-          <Button type="primary" href="/">
-            Make your own — it&apos;s free
-          </Button>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Button href="/offering">Our offering</Button>
+            <Button type="primary" href="/">
+              Make your own — it&apos;s free
+            </Button>
+          </div>
         </div>
 
         {failed ? (
@@ -66,9 +69,7 @@ export default function ShowcaseView({ jobId }: { jobId: string }) {
             </Typography.Title>
             <div className="showcase-meta">
               {(job.model_name || job.model_type) && (
-                <a href={job.model_type ? api.modelUrl(job.model_type) : undefined}>
-                  <Tag>{job.model_name || job.model_type}</Tag>
-                </a>
+                <Tag>{job.model_name || job.model_type}</Tag>
               )}
               {job.mode && <Tag>{job.mode}</Tag>}
               {job.resolution && <Tag>{job.resolution}</Tag>}

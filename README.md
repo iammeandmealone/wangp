@@ -149,7 +149,7 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | Endpoint | Description |
 |---|---|
 | `GET /api/health` | `{mode, wangp_root, wangp_found, auth_required, oris:{planner,tools}}` |
-| `GET /api/models` | Model catalog: verified `model_type` ids with friendly names + modes (free text in UI; public, no auth) |
+| `GET /api/models` | Suggested `model_type` ids (free text in UI) |
 | `GET /api/presets` | Custom video model presets (optional `?mode=` filter) |
 | `POST /api/jobs` (multipart) | `mode` (`text_to_video`\|`image_to_video`\|`video_recreate`), `prompt`, `negative_prompt`, `model_type`, `resolution`, `video_length`, `num_inference_steps`, `seed`, `settings` (JSON passthrough), `files[]` |
 | `GET /api/jobs` / `GET /api/jobs/{id}` | Job list/detail incl. `progress`, `stage`, `status`, `output_names` |
@@ -188,7 +188,7 @@ leaves it running in the background, `--no-tunnel` for local/LAN only). `--slow`
 | `POST /api/admin/users/{user_id}/enable` | Admin: re-enable a disabled account |
 | `GET /api/admin/audit` | Admin: recent security/account events, newest first (`?limit=` up to 500) |
 | `POST /api/jobs/{job_id}/share` | Owner: make a finished job public/private (`{public}`) for showcase links |
-| `GET /api/public/jobs` | Public showcase wall: recent shared, finished jobs (no auth; `?model_type=` filters to one model's examples) |
+| `GET /api/public/jobs` | Public showcase wall: recent shared, finished jobs (no auth) |
 | `GET /api/public/jobs/{job_id}` | Public view of one shared job (prompt, mode, model, output names) |
 | `GET /api/public/jobs/{job_id}/files/{filename}` | Public file download for a shared job |
 | `GET /api/pipeline-bundle/status` | Pipeline-bundle install state (idle/running/succeeded/failed) |

@@ -158,37 +158,37 @@ def _finished_job_with_model(user_id, model_type, prompt="model job"):
     return db.get_job(job["id"])
 
 
-def test_public_wall_filters_by_model_with_friendly_name(client):
+def test_showcase_shows_friendly_model_name(client):
     user, token = _register(client, "show-model")
     h3 = _finished_job_with_model(user["id"], "minimax_h3_fl2va_pruned", "h3 clip")
     wan = _finished_job_with_model(user["id"], "t2v_2_2", "wan clip")
+    custom = _finished_job_with_model(user["id"], "my_custom_v9", "custom clip")
     _share(client, token, h3["id"])
     _share(client, token, wan["id"])
+    _share(client, token, custom["id"])
 
-    filtered = client.get("/api/public/jobs?model_type=minimax_h3_fl2va_pruned").json()[
-        "jobs"
-    ]
-    # Membership, not exact equality: the shared test DB may hold other
-    # tests' shared jobs with the same model.
-    ids = {j["id"] for j in filtered}
-    assert h3["id"] in ids and wan["id"] not in ids
-    entry = next(j for j in filtered if j["id"] == h3["id"])
-    # Friendly catalog title for display; raw id still available for links.
-    assert entry["model_name"] == "MiniMax H3 FL2VA Pruned"
-    assert entry["model_type"] == "minimax_h3_fl2va_pruned"
+    # Friendly catalog title for display; raw id still rides along.
+    # (Membership, not exact lists: the shared test DB holds other
+    # tests' shared jobs too.)
+    wall = {j["id"]: j for j in client.get("/api/public/jobs").json()["jobs"]}
+    assert wall[h3["id"]]["model_name"] == "MiniMax H3 FL2VA Pruned"
+    assert wall[h3["id"]]["model_type"] == "minimax_h3_fl2va_pruned"
+    assert wall[wan["id"]]["model_name"] == "Wan 2.2 T2V"
+    # Unknown/free-text ids pass through untouched.
+    assert wall[custom["id"]]["model_name"] == "my_custom_v9"
 
     detail = client.get(f"/api/public/jobs/{wan['id']}").json()
     assert detail["model_name"] == "Wan 2.2 T2V"
 
-    # Unknown model ids filter to empty, never error.
-    assert client.get("/api/public/jobs?model_type=nope").json()["jobs"] == []
 
-
-def test_models_catalog_public_under_require_auth(client, monkeypatch):
+def test_models_catalog_gated_under_require_auth(client, monkeypatch):
+    # The catalog is studio-internal again (no public model pages):
+    # anonymous reads 401 under REQUIRE_AUTH, signed-in reads work.
     monkeypatch.setattr(config, "REQUIRE_AUTH", True)
-    r = client.get("/api/models")
+    assert client.get("/api/models").status_code == 401
+    _user, token = _register(client, "cat-gated")
+    r = client.get("/api/models", headers=_auth(token))
     assert r.status_code == 200, r.text
     ids = {m["model_type"] for m in r.json()["models"]}
     assert "minimax_h3_fl2va_pruned" in ids
     assert "t2v_2_2" in ids
-    assert client.get("/api/jobs").status_code == 401  # studio stays gated

@@ -30,7 +30,7 @@ export default function ShowcaseWall() {
             </div>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <Button href="/models">Models</Button>
+            <Button href="/offering">Offering</Button>
             <Button href="/pricing">Pricing</Button>
             <Button type="primary" href="/">
               Create a video

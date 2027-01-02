@@ -1,7 +1,8 @@
 """Social-share meta: public pages ship OG/Twitter/JSON-LD in the HTML.
 
-Link unfurlers don't run JS, so /s/<id>, /models/<id>, /showcase and
-/pricing must carry real preview tags server-side. Private jobs must
+Link unfurlers don't run JS, so /s/<id>, /offering, /showcase and
+/pricing must carry real preview tags server-side
+(the models are not ours, so there are no per-model pages). Private jobs must
 leak nothing (generic card only), and prompts are escaped.
 """
 
@@ -70,19 +71,21 @@ def test_unshared_job_link_is_generic_only(client):
     assert "Antwan — AI video studio" in html  # generic card
 
 
-def test_model_and_listing_pages_have_meta(client):
-    html = client.get("/models/minimax_h3_fl2va_pruned").text
-    assert "MiniMax H3 FL2VA Pruned" in html
+def test_offering_and_listing_pages_have_meta(client):
+    html = client.get("/offering").text
+    assert "The Antwan offering" in html
+    assert "GPU you control" in html
     assert 'property="og:title"' in html
-
-    listing = client.get("/models").text
-    assert "Models — Antwan" in listing
-    assert "Every model Antwan can run" in listing
 
     showcase = client.get("/showcase").text
     assert "Showcase — Made with Antwan" in showcase
     pricing = client.get("/pricing").text
     assert "Pricing — Antwan" in pricing
+
+    # The old /models pages are gone: orphan paths get only the static
+    # default shell meta, never a per-model card.
+    orphan = client.get("/models/minimax_h3_fl2va_pruned").text
+    assert "Antwan model" not in orphan
 
 
 def test_prompt_is_escaped_in_meta(client):
