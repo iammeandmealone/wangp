@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     user_id INTEGER,
     error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    is_public INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -147,6 +148,7 @@ def _connect_and_migrate(conn: sqlite3.Connection) -> None:
         "shot_count": "INTEGER NOT NULL DEFAULT 0",
         "instance_id": "TEXT NOT NULL DEFAULT 'default'",
         "user_id": "INTEGER",
+        "is_public": "INTEGER NOT NULL DEFAULT 0",
     }.items():
         if col not in cols:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {ddl}")
@@ -200,6 +202,7 @@ def create_job(**kw) -> dict:
         shot_index=0,
         shot_count=0,
         user_id=None,
+        is_public=0,
         error="",
         created_at=now,
         updated_at=now,
@@ -816,3 +819,33 @@ def list_audit(limit: int = 100) -> list[dict]:
             "SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def set_job_public(job_id: str, public: bool) -> None:
+    with _lock, connect() as conn:
+        conn.execute(
+            "UPDATE jobs SET is_public = ? WHERE id = ?",
+            (1 if public else 0, job_id),
+        )
+        conn.commit()
+
+
+def get_public_job(job_id: str) -> dict | None:
+    """A shared, finished job for the public showcase (else None)."""
+    with _lock, connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM jobs WHERE id = ? AND is_public = 1"
+            " AND status = 'succeeded'",
+            (job_id,),
+        ).fetchone()
+    return _row_to_job(row) if row else None
+
+
+def get_public_jobs(limit: int = 24) -> list[dict]:
+    with _lock, connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM jobs WHERE is_public = 1 AND status = 'succeeded'"
+            " ORDER BY created_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [_row_to_job(r) for r in rows]

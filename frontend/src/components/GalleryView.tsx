@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { Button, Card, Col, Modal, Row, Space, Typography } from "antd";
-import { DownloadOutlined, ExpandOutlined } from "@ant-design/icons";
+import { ShareAltOutlined, DownloadOutlined, ExpandOutlined } from "@ant-design/icons";
 import { Images } from "lucide-react";
 
 import { api } from "../api";
@@ -13,6 +13,7 @@ interface GalleryItem {
   url: string;
   prompt: string;
   jobId: string;
+  isPublic: boolean;
 }
 
 interface GalleryViewProps {
@@ -31,6 +32,8 @@ export default function GalleryView({ jobs = [], loading = false, onGoCreate }: 
   // below: if the job/output disappears, the modal closes itself instead
   // of showing a dead video from a stale snapshot.
   const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const [sharingId, setSharingId] = useState<string | null>(null);
+  const [shareOverrides, setShareOverrides] = useState<Record<string, boolean>>({});
 
   const items = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -42,13 +45,24 @@ export default function GalleryView({ jobs = [], loading = false, onGoCreate }: 
       // The jobs list exposes output basenames (output_names); files are served per job.
       for (const name of j.output_names || []) {
         if (!VIDEO_FILE_RE.test(name)) continue;
-        out.push({ key: `${j.id}-${name}`, url: api.jobOutputUrl(j.id, name), prompt: j.prompt || "", jobId: j.id });
+        out.push({ key: `${j.id}-${name}`, url: api.jobOutputUrl(j.id, name), prompt: j.prompt || "", jobId: j.id, isPublic: Boolean(j.is_public) });
       }
     }
     return out;
   }, [jobs, modeFilter, search]);
 
   const previewItem = previewKey ? items.find((i) => i.key === previewKey) || null : null;
+
+  const toggleShare = async (item: GalleryItem) => {
+    const next = !(shareOverrides[item.jobId] ?? item.isPublic);
+    setSharingId(item.jobId);
+    try {
+      await api.setJobShare(item.jobId, next);
+      setShareOverrides((m) => ({ ...m, [item.jobId]: next }));
+    } catch { /* the API layer toasts failures */ } finally {
+      setSharingId(null);
+    }
+  };
 
   const hasCompleted = jobs.some(
     (j) => j.status === "completed" && (j.output_names || []).some((n) => VIDEO_FILE_RE.test(n)),
@@ -98,6 +112,15 @@ export default function GalleryView({ jobs = [], loading = false, onGoCreate }: 
                 </Button>
                 <Button size="small" icon={<DownloadOutlined />} href={item.url} download>
                   Download
+                </Button>
+                <Button
+                  size="small"
+                  icon={<ShareAltOutlined />}
+                  type={(shareOverrides[item.jobId] ?? item.isPublic) ? "primary" : "default"}
+                  loading={sharingId === item.jobId}
+                  onClick={() => void toggleShare(item)}
+                >
+                  {(shareOverrides[item.jobId] ?? item.isPublic) ? "Shared" : "Share"}
                 </Button>
                 <CopyButton
                   text={new URL(item.url, window.location.origin).href}

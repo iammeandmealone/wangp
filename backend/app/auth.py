@@ -249,6 +249,7 @@ PUBLIC_PATHS = frozenset(
         "/api/auth/reset-password",
         "/api/auth/verify-email",
         "/api/auth/resend-verification",
+        "/api/billing/plans",
     }
 )
 
@@ -295,6 +296,7 @@ class SaaSAuthMiddleware:
             config.REQUIRE_AUTH
             and path.startswith("/api/")
             and path not in PUBLIC_PATHS
+            and not path.startswith("/api/public/")
             and not is_service
             and user_id is None
         ):

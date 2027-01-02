@@ -21,6 +21,7 @@ export interface Job {
   stage?: string;
   input_names?: string[];
   output_names?: string[];
+  is_public?: boolean;
   settings_json?: string;
   series_id?: string;
   series_title?: string;
@@ -203,6 +204,16 @@ export interface AuditEvent {
   target: string;
   detail: string;
   created_at: string;
+}
+
+export interface ShowcaseJob {
+  id: string;
+  prompt: string;
+  mode: string;
+  model_type: string;
+  resolution: string;
+  created_at: string;
+  outputs: string[];
 }
 
 export interface Health {

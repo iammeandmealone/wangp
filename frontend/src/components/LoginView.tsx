@@ -187,6 +187,9 @@ export default function LoginView({ onSuccess }: { onSuccess: (user: User) => vo
                   : "Create account"}
           </Button>
         )}
+        <a className="login-showcase-link" href="/showcase">
+          Browse the showcase →
+        </a>
       </form>
     </div>
   );

@@ -600,6 +600,57 @@ def admin_get_audit(limit: int = 100, x_api_key: str | None = Header(default=Non
     return {"events": db.list_audit(max(1, min(limit, 500)))}
 
 
+@app.post("/api/jobs/{job_id}/share")
+def share_job(
+    job_id: str,
+    payload: dict = Body(default={}),
+    x_api_key: str | None = Header(default=None),
+):
+    """Owner toggle: make a finished job public for showcase links."""
+    _check_key(x_api_key)
+    _visible_job(job_id)
+    public = bool((payload or {}).get("public"))
+    db.set_job_public(job_id, public)
+    uid = auth.current_user_id.get()
+    _audit(
+        db.user_by_id(uid) if uid is not None else None,
+        "job.shared" if public else "job.unshared",
+        target=job_id,
+    )
+    return {"id": job_id, "is_public": public}
+
+
+@app.get("/api/public/jobs")
+def list_public_showcase(limit: int = 24):
+    """Showcase wall: recent shared, finished jobs (anonymous)."""
+    jobs = db.get_public_jobs(max(1, min(limit, 48)))
+    return {"jobs": [_showcase_job(j) for j in jobs]}
+
+
+@app.get("/api/public/jobs/{job_id}")
+def get_public_showcase_job(job_id: str):
+    job = db.get_public_job(job_id)
+    if not job:
+        raise HTTPException(404, "not found")
+    return _showcase_job(job)
+
+
+@app.get("/api/public/jobs/{job_id}/files/{filename}")
+def serve_public_file(job_id: str, filename: str):
+    """Showcase twin of serve_file for shared jobs (anonymous)."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", job_id):
+        raise HTTPException(404, "file not found")
+    if not db.get_public_job(job_id):
+        raise HTTPException(404, "file not found")
+    name = Path(filename).name  # strips any ../ traversal
+    for base in (db.job_output_dir(job_id), db.job_dir(job_id)):
+        candidate = (base / name).resolve()
+        if candidate.is_file() and candidate.parent == base.resolve():
+            media = mimetypes.guess_type(name)[0] or "application/octet-stream"
+            return FileResponse(candidate, media_type=media, filename=name)
+    raise HTTPException(404, "file not found")
+
+
 @app.get("/api/presets")
 def get_presets(mode: str | None = None):
     return {"presets": presets.list_presets(mode)}
@@ -741,6 +792,20 @@ def _public_job(job: dict) -> dict:
         Path(p).name for p in job.get("outputs", []) if Path(p).is_file()
     ]
     return out
+
+
+def _showcase_job(job: dict) -> dict:
+    """Public-safe showcase view: no paths, owner, or settings."""
+    pub = _public_job(job)
+    return {
+        "id": pub["id"],
+        "prompt": pub.get("prompt") or "",
+        "mode": pub.get("mode") or "",
+        "model_type": pub.get("model_type") or "",
+        "resolution": pub.get("resolution") or "",
+        "created_at": pub.get("created_at") or "",
+        "outputs": pub.get("output_names") or [],
+    }
 
 
 def _visible_job(job_id: str) -> dict:

@@ -665,3 +665,31 @@ def test_saas_registration_gate_ui():
     # Login gate hides the Create-account tab when registration is closed.
     login = _read("components/LoginView.tsx")
     assert "registration_open" in login and "regOpen" in login
+
+
+def test_saas_showcase_and_pricing_ui():
+    # Public surfaces: showcase wall/page, pricing page, gallery share.
+    api_src = _read("api.ts")
+    assert "/api/public/jobs" in api_src and "setJobShare" in api_src
+    assert "publicJobUrl" in api_src
+
+    wall = _read("components/ShowcaseWall.tsx")
+    assert "Made with Antwan" in wall
+    page = _read("components/ShowcaseView.tsx")
+    assert "isn&apos;t public" in page or "isn't public" in page
+    pricing = _read("components/PricingView.tsx")
+    assert "plan-card" in pricing and "featured" in pricing
+
+    gallery = _read("components/GalleryView.tsx")
+    assert "ShareAltOutlined" in gallery and "setJobShare" in gallery
+
+    app_src = _read("App.tsx")
+    assert 'pathname === "/pricing"' in app_src
+    assert 'pathname === "/showcase"' in app_src
+    assert 'pathname.startsWith("/s/")' in app_src
+
+    login = _read("components/LoginView.tsx")
+    assert "Browse the showcase" in login
+
+    css = _read("index.css")
+    assert ".showcase-wall-grid" in css and ".plan-card.featured" in css

@@ -2,7 +2,8 @@
 import type {
   Credentials, Health, Job, ModelInfo, NodeBlock, NodeCheck, NodeGraph, NodeRun,
   AdminOverview, AdminUser, AuditEvent, NodeKinds, OrisSession, OrisTemplate,
-  PipelineBundleStatus, PlanInfo, Preset, Subscription, UsageDay, User,
+  PipelineBundleStatus, PlanInfo, Preset, ShowcaseJob, Subscription, UsageDay,
+  User,
 } from "./types";
 
 const INSTANCE_STORAGE = "antwan.instanceId";
@@ -296,6 +297,15 @@ export const api = {
   nodeOutputUrl: (id: string) => `/api/nodes/runs/${encodeURIComponent(id)}/output`,
   /** Served file for one job output (jobs list exposes output basenames). */
   jobOutputUrl: (id: string, name: string) => `/api/jobs/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`,
+  publicJobUrl: (id: string) => `/s/${encodeURIComponent(id)}`,
+  publicJobFileUrl: (id: string, name: string) => `/api/public/jobs/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`,
+  setJobShare: (id: string, pub: boolean) =>
+    apiJson<{ id: string; is_public: boolean }>(`/api/jobs/${encodeURIComponent(id)}/share`, {
+      method: "POST",
+      body: JSON.stringify({ public: pub }),
+    }),
+  publicJobs: (limit = 24) => apiJson<{ jobs: ShowcaseJob[] }>(`/api/public/jobs?limit=${limit}`),
+  publicJob: (id: string) => apiJson<ShowcaseJob>(`/api/public/jobs/${encodeURIComponent(id)}`),
   credentials: () => apiJson<Credentials>("/api/credentials"),
   saveCredentials: (payload: Record<string, unknown>) =>
     apiJson<Credentials>("/api/credentials", {
