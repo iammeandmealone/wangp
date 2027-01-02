@@ -11,7 +11,7 @@
 #
 # ## Just do this
 # 1. Runtime → **Change runtime type → GPU** (L4/A100/H100 if your tier allows; T4 works but is slow), then **Run all cells**.
-# 2. When the **last cell** prints the ✅ READY box, copy its two values.
+# 2. When the **Verify** cell (8) prints the ✅ READY box, copy its two values. The optional cells after it can run later.
 # 3. In Antwan: **Setup → Credentials** → mode **colab**, paste **URL** + **token**, **Save credentials**, then **Test Colab bridge** (it should show your GPU name).
 # 4. Keep this session alive while generating. Done — jobs run here on the GPU.
 #
@@ -1151,86 +1151,6 @@ else:
         print("No Ollama tunnel. Oris chat will reply with setup help until a model is configured. Fix (optional): run cell 6 again.")
 
 # %%
-# 7) OPTIONAL: tela — the low-VRAM MiniMax-H3 engine (alternative to the bridge).
-#    Installs the release binary (sm_86/sm_89/sm_120 fatbins) and runs `tela doctor`.
-#    On a T4 (sm_75) or A100 (sm_80) runtime it stops with instructions instead:
-#    the release binary will not run there (source build only; see docs/TELA.md).
-import shutil, subprocess
-
-PULL_WEIGHTS = False   # <-- True also downloads the weights recipe (tens of GB, resumable)
-TELA_FAMILY = "fl2va"  # or "ref2va"
-
-def _run(cmd, what, tries=2):
-    """Run a command, retry once, and print what failed. Returns True on success."""
-    for n in range(1, tries + 1):
-        r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True)
-        if r.returncode == 0:
-            return True
-        print(f"  {what}: attempt {n}/{tries} failed:", (r.stderr or r.stdout or "").strip()[-300:])
-    print(f"  FAILED: {what}")
-    return False
-
-def _gpu_capability():
-    try:
-        import torch
-        if torch.cuda.is_available():
-            return torch.cuda.get_device_capability()
-    except Exception:
-        pass
-    r = subprocess.run("nvidia-smi --query-gpu=compute_cap --format=csv,noheader",
-                       shell=True, capture_output=True, text=True)
-    try:
-        major, minor = r.stdout.strip().splitlines()[0].split(".")
-        return int(major), int(minor)
-    except Exception:
-        return None
-
-cap = _gpu_capability()
-print("GPU compute capability:", cap)
-if cap not in {(8, 6), (8, 9), (12, 0)}:
-    print("tela's release binary needs sm_86/sm_89/sm_120 (RTX 30/40/50, L4, ...); this runtime "
-          "reports %s (T4 = 7.5 and A100 = 8.0 are not supported by the release fatbin). "
-          "Fix: keep using the WanGP bridge above, or build tela from source with "
-          "-DCMAKE_CUDA_ARCHITECTURES=75 for Turing/T4 (see docs/TELA.md)." % (cap,))
-else:
-    tela = shutil.which("tela")
-    if not tela:
-        # Pinned to a commit, not "main", so upstream changes can't silently
-        # change what runs here. The download must also match git's blob id
-        # for that commit before it is executed. Bump both together to upgrade.
-        import hashlib
-        import urllib.request
-        _TELA_INSTALL_URL = ("https://raw.githubusercontent.com/sfumato-ai/tela/"
-                             "4d3d1c55779b0a8007c13522db038dd539e9a568/install.sh")
-        _TELA_INSTALL_BLOB = "ac80605ae217d2bc1ac01cd13f8fb38fea2bd725"
-        try:
-            _body = urllib.request.urlopen(_TELA_INSTALL_URL, timeout=60).read()
-            _blob = hashlib.sha1(b"blob %d\0" % len(_body) + _body).hexdigest()
-        except Exception as _e:
-            _body, _blob = b"", "download failed: %s" % _e
-        if _blob == _TELA_INSTALL_BLOB:
-            with open("/tmp/tela-install.sh", "wb") as _f:
-                _f.write(_body)
-            _run("sh /tmp/tela-install.sh", "install tela")
-        else:
-            print("tela installer did not match its pinned checksum (%s); not running it." % _blob)
-        tela = shutil.which("tela")
-    if not tela:
-        print("tela install did not complete. Fix: check the connection and run cell 7 again "
-              "(the installer also runs `tela doctor` and prints what it needs).")
-    else:
-        print("tela:", tela)
-        _run([tela, "doctor"], "tela doctor")
-        if PULL_WEIGHTS:
-            print("pulling %s weights (tens of GB; resumable)..." % TELA_FAMILY)
-            _run([tela, "pull", TELA_FAMILY, "--yes"], "pull tela weights")
-        else:
-            print("(weights not pulled: set PULL_WEIGHTS = True above and re-run to download them)")
-        print("tela is ready. To generate with it instead of the bridge, set Pipeline mode = tela "
-              "in Antwan Setup -> Credentials (this runtime hosts tela + weights), or run Antwan "
-              "locally with WANGP_MODE=tela TELA_BIN=%s. MiniMax-H3 models only; see docs/TELA.md." % tela)
-
-# %%
 # 8) Verify locally AND through the public tunnel, then the READY box.
 import json, time, urllib.request
 TOKEN = globals().get("TOKEN", "change-me-to-a-long-secret")
@@ -1318,6 +1238,86 @@ elif ANTWAN_URL:
         print("WARNING: automatic Antwan push/test failed:", _e, "Fix: paste the READY box into Setup by hand.")
 else:
     print("(Tip: set ANTWAN_URL at the top of this cell to your Antwan server URL and this cell pushes credentials + sends the test job automatically.)")
+
+# %%
+# 7) OPTIONAL (runs after READY, so it never delays it): tela — the low-VRAM MiniMax-H3 engine (alternative to the bridge).
+#    Installs the release binary (sm_86/sm_89/sm_120 fatbins) and runs `tela doctor`.
+#    On a T4 (sm_75) or A100 (sm_80) runtime it stops with instructions instead:
+#    the release binary will not run there (source build only; see docs/TELA.md).
+import shutil, subprocess
+
+PULL_WEIGHTS = False   # <-- True also downloads the weights recipe (tens of GB, resumable)
+TELA_FAMILY = "fl2va"  # or "ref2va"
+
+def _run(cmd, what, tries=2):
+    """Run a command, retry once, and print what failed. Returns True on success."""
+    for n in range(1, tries + 1):
+        r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True)
+        if r.returncode == 0:
+            return True
+        print(f"  {what}: attempt {n}/{tries} failed:", (r.stderr or r.stdout or "").strip()[-300:])
+    print(f"  FAILED: {what}")
+    return False
+
+def _gpu_capability():
+    try:
+        import torch
+        if torch.cuda.is_available():
+            return torch.cuda.get_device_capability()
+    except Exception:
+        pass
+    r = subprocess.run("nvidia-smi --query-gpu=compute_cap --format=csv,noheader",
+                       shell=True, capture_output=True, text=True)
+    try:
+        major, minor = r.stdout.strip().splitlines()[0].split(".")
+        return int(major), int(minor)
+    except Exception:
+        return None
+
+cap = _gpu_capability()
+print("GPU compute capability:", cap)
+if cap not in {(8, 6), (8, 9), (12, 0)}:
+    print("tela's release binary needs sm_86/sm_89/sm_120 (RTX 30/40/50, L4, ...); this runtime "
+          "reports %s (T4 = 7.5 and A100 = 8.0 are not supported by the release fatbin). "
+          "Fix: keep using the WanGP bridge above, or build tela from source with "
+          "-DCMAKE_CUDA_ARCHITECTURES=75 for Turing/T4 (see docs/TELA.md)." % (cap,))
+else:
+    tela = shutil.which("tela")
+    if not tela:
+        # Pinned to a commit, not "main", so upstream changes can't silently
+        # change what runs here. The download must also match git's blob id
+        # for that commit before it is executed. Bump both together to upgrade.
+        import hashlib
+        import urllib.request
+        _TELA_INSTALL_URL = ("https://raw.githubusercontent.com/sfumato-ai/tela/"
+                             "4d3d1c55779b0a8007c13522db038dd539e9a568/install.sh")
+        _TELA_INSTALL_BLOB = "ac80605ae217d2bc1ac01cd13f8fb38fea2bd725"
+        try:
+            _body = urllib.request.urlopen(_TELA_INSTALL_URL, timeout=60).read()
+            _blob = hashlib.sha1(b"blob %d\0" % len(_body) + _body).hexdigest()
+        except Exception as _e:
+            _body, _blob = b"", "download failed: %s" % _e
+        if _blob == _TELA_INSTALL_BLOB:
+            with open("/tmp/tela-install.sh", "wb") as _f:
+                _f.write(_body)
+            _run("sh /tmp/tela-install.sh", "install tela")
+        else:
+            print("tela installer did not match its pinned checksum (%s); not running it." % _blob)
+        tela = shutil.which("tela")
+    if not tela:
+        print("tela install did not complete. Fix: check the connection and run cell 7 again "
+              "(the installer also runs `tela doctor` and prints what it needs).")
+    else:
+        print("tela:", tela)
+        _run([tela, "doctor"], "tela doctor")
+        if PULL_WEIGHTS:
+            print("pulling %s weights (tens of GB; resumable)..." % TELA_FAMILY)
+            _run([tela, "pull", TELA_FAMILY, "--yes"], "pull tela weights")
+        else:
+            print("(weights not pulled: set PULL_WEIGHTS = True above and re-run to download them)")
+        print("tela is ready. To generate with it instead of the bridge, set Pipeline mode = tela "
+              "in Antwan Setup -> Credentials (this runtime hosts tela + weights), or run Antwan "
+              "locally with WANGP_MODE=tela TELA_BIN=%s. MiniMax-H3 models only; see docs/TELA.md." % tela)
 
 # %%
 # 9) Optional: host the full Antwan Studio website + backend inside Colab.
