@@ -127,7 +127,10 @@ def test_change_password_requires_auth_and_is_rate_limited(client, monkeypatch):
     for _ in range(2):
         r = client.post(
             "/api/auth/change-password",
-            json={"current_password": "wrong-password", "new_password": "brand-new-password"},
+            json={
+                "current_password": "wrong-password",
+                "new_password": "brand-new-password",
+            },
             headers=_auth(token),
         )
         assert r.status_code == 401

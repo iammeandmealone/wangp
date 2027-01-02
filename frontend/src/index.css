@@ -768,6 +768,8 @@ body .ant-select-item { border-radius: 10px; }
 .wv-msg-user .wv-msg-body { background: var(--accent-gradient); border-color: transparent; color: var(--text-on-fill); padding: 10px 14px; border-radius: 18px 18px 6px 18px; display: inline-block; max-width: 90%; box-shadow: var(--accent-shadow); }
 .wv-chat-composer { background: var(--surface); border: 1px solid var(--border-soft); border-radius: 18px; padding: 12px; box-shadow: var(--shadow-card); transition: border-color 140ms ease, box-shadow 140ms ease; }
 .wv-chat-composer:focus-within { border-color: var(--fill-primary); box-shadow: 0 0 0 3px var(--focus-ring), var(--shadow-card); }
+.wv-chat-composer .ant-segmented { max-width: 100%; }
+.wv-chat-composer .ant-segmented-item-label { white-space: nowrap; }
 /* inside the chat panel the box is the frame — bubbles go borderless;
    user bubbles align right like every other chat surface */
 .wv-chat-box .wv-msg-body { border: 0; box-shadow: none; background: var(--hover-bg); }
@@ -1043,6 +1045,10 @@ body .ant-select-item { border-radius: 10px; }
   .wv-session-list {
     flex-direction: row;
     overflow-x: auto;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    scroll-padding-inline: 8px;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
     padding: 8px;
@@ -1051,8 +1057,8 @@ body .ant-select-item { border-radius: 10px; }
     margin-bottom: 8px;
   }
   .wv-session-list::-webkit-scrollbar { display: none; }
-  .wv-session-item { flex: none; max-width: 70vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 40px; }
-  .wv-chat-box { min-height: 0; max-height: calc(100dvh - 300px); }
+  .wv-session-item { flex: none; width: auto; max-width: 70vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 40px; }
+  .wv-chat-box { min-height: 0; max-height: calc(100dvh - 340px); }
   .wv-chat-empty { padding: 36px 8px; }
   .wv-chat-composer .ant-btn { min-height: 44px; }
   /* dock the composer above the floating tab bar (Create submit-dock pattern) */
@@ -1067,6 +1073,14 @@ body .ant-select-item { border-radius: 10px; }
   .wv-job-head { flex-wrap: wrap; gap: 6px; }
   .wv-toolbar { margin-bottom: 12px; }
   .wv-toolbar .ant-select, .wv-toolbar .ant-input-affix-wrapper { min-width: 0; }
+
+  /* AntD Row's negative gutters bleed past the viewport on phones —
+     columns already stack, so drop the negative margins (Col padding
+     keeps the gutters). Session strip and composer stay contained. */
+  .wv-section-wrap .ant-row { margin-inline: 0 !important; }
+  .wv-section-wrap .ant-col { min-width: 0; }
+  .wv-chat-composer .ant-segmented-item-label { font-size: 12px; padding-inline: 6px; }
+  .wv-chat-composer .ant-space { max-width: 100%; }
 }
 
 @media (max-width: 560px) {

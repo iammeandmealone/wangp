@@ -60,10 +60,23 @@ def test_phone_touch_targets_and_oris_chips():
     assert "min-height: 50px" in phone  # floating-pill tab bar targets
     assert "min-height: 40px" in phone  # topbar/chip targets
     assert ".wv-session-list" in phone and "overflow-x: auto" in phone
-    assert "max-height: calc(100dvh - 300px)" in phone
+    assert "max-height: calc(100dvh - 340px)" in phone
 
 
 def test_no_sideways_scroll_on_phones():
     css = _read("src/index.css")
     assert "overflow-x: clip" in css
     assert ".wv-msg-body" in _phone_block(css)
+
+
+def test_oris_phone_strip_and_tabs_do_not_bleed_or_wrap():
+    css = _read("src/index.css")
+    phone = _phone_block(css)
+    # AntD gutter bleed removed; the session strip is width-contained
+    # and its chips drop the desktop width:100%.
+    assert ".wv-section-wrap .ant-row" in phone and "margin-inline: 0" in phone
+    assert "width: auto" in phone
+    assert "max-width: 100%" in phone
+    # Composer mode tabs never wrap labels onto two lines.
+    assert ".wv-chat-composer .ant-segmented-item-label" in css
+    assert "white-space: nowrap" in css
